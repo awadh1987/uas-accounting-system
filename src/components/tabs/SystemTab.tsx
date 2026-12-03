@@ -1865,6 +1865,14 @@ export function SystemTab({
 
       {activeSubTab === "security" && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <div className="lg:col-span-2">
+            <TenantDevicesPanel
+              lang={lang}
+              currentUser={currentUser}
+              readOnly={readOnly || !canManageUsers}
+              onToast={onToast}
+            />
+          </div>
           <div className="card-surface rounded-2xl p-5 space-y-4 text-xs">
             <h3 className="text-sm font-extrabold border-b pb-2">
               إعدادات النظام والشعار (System Settings &amp; Logo)

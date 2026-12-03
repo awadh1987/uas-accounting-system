@@ -2048,4 +2048,26 @@ CREATE INDEX "ClientPaymentReceipt_tenantSlug_status_createdAt_idx" ON "ClientPa
 CREATE INDEX "ClientPaymentReceipt_customerId_status_idx" ON "ClientPaymentReceipt"("customerId", "status");
 
 -- CreateIndex
-CREATE UNIQUE INDEX "ClientPaymentReceipt_tenantSlug_channelId_normalizedReference_key" ON "ClientPaymentReceipt"("tenantSlug", "channelId", "normalizedReference");`;
+CREATE UNIQUE INDEX "ClientPaymentReceipt_tenantSlug_channelId_normalizedReference_key" ON "ClientPaymentReceipt"("tenantSlug", "channelId", "normalizedReference");
+
+CREATE TABLE IF NOT EXISTS "LicenseSeatDeviceRequest" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "licenseId" TEXT NOT NULL,
+    "userEmail" TEXT NOT NULL,
+    "deviceId" TEXT NOT NULL,
+    "hwid" TEXT NOT NULL,
+    "deviceName" TEXT NOT NULL DEFAULT '',
+    "platform" TEXT NOT NULL,
+    "userAgent" TEXT NOT NULL DEFAULT '',
+    "ipAddress" TEXT NOT NULL DEFAULT '',
+    "requestedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "lastSeenAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "status" TEXT NOT NULL DEFAULT 'PENDING_APPROVAL',
+    "reviewedBy" TEXT,
+    "reviewedAt" DATETIME,
+    "reviewNote" TEXT
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS "LicenseSeatDeviceRequest_licenseId_userEmail_platform_hwid_key" ON "LicenseSeatDeviceRequest"("licenseId", "userEmail", "platform", "hwid");
+
+CREATE INDEX IF NOT EXISTS "LicenseSeatDeviceRequest_licenseId_status_idx" ON "LicenseSeatDeviceRequest"("licenseId", "status");`;

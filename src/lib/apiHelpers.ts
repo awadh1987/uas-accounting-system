@@ -500,7 +500,7 @@ export async function authorizeApiAction(
       const runtimeConfig = getRuntimeConfig();
       const seatToken = req.headers.get("x-uas-seat-token") || undefined;
       const clientIp =
-        req.headers.get("x-forwarded-for") || req.headers.get("x-real-ip") || "127.0.0.1";
+        req.headers.get("x-forwarded-for") || req.headers.get("x-real-ip") || "local";
       const deviceName = req.headers.get("x-uas-device-name") || undefined;
       const guard = await checkLicenseAndClock(runtimeConfig.mode, seatToken, clientIp, deviceName);
       if (!guard.allowed) {
@@ -608,7 +608,7 @@ export function forbiddenError(message = "⛔ غير مصرح لك بهذا ال
 export function lockedError() {
   return NextResponse.json(
     {
-      error: "🔒 هذه القطفة مغلقة محاسبياً! لا يمكن التعديل أو الحذف إلا بعد فتح القطفة أو عبر قيد تسوية",
+      error: "🔒 هذه الفترة المحاسبية مغلقة! لا يمكن التعديل أو الحذف إلا بعد فتح الفترة أو عبر قيد تسوية",
       code: "HARVEST_LOCKED",
     },
     { status: 423 }

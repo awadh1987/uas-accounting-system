@@ -22,7 +22,11 @@ import { getRuntimeConfig } from "@/lib/runtimeMode";
 import { createPrismaSeatStore } from "@/lib/licensing/prismaSeatStore";
 import { createPrismaProfileRepo } from "@/lib/licensing/companyLockServer";
 import { enforceActivationPolicy } from "@/lib/licensing/activationPolicy";
-import { normalizePlatform } from "@/lib/licensing/seatService";
+import {
+  isLoopbackHostname,
+  resolveTenantSeatActor,
+} from "@/lib/licensing/seatContext";
+import { normalizePlatform, toDeviceRequestSummary } from "@/lib/licensing/seatService";
 import { evaluateLicenseGovernance } from "@/lib/controlPanel/governanceStore";
 import {
   buildTenantWorkspaceUrl,
@@ -139,8 +143,14 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
           !/^UASKEY-/i.test(key) || Boolean(envActivationUrl) || body.verifyOnline === true;
         if (shouldQueryOnline) {
           try {
+            let isLoopbackEnv = false;
+            try {
+              isLoopbackEnv = envActivationUrl ? isLoopbackHostname(new URL(envActivationUrl).hostname) : false;
+            } catch {
+              isLoopbackEnv = false;
+            }
             const serverBase =
-              envActivationUrl && !/^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(envActivationUrl)
+              envActivationUrl && !isLoopbackEnv
                 ? envActivationUrl
                 : "https://qat.world";
             const seatHwid = customHwid || getMachineHwid();
@@ -392,6 +402,12 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       }
 
       // 1. Company-name lock (EnterpriseProfile) + activating user's seat
+      const seatActor = await resolveTenantSeatActor(req, {}, userEmail);
+      const userAgent = (req.headers.get("user-agent") || "").trim();
+      const ipAddress =
+        (req.headers.get("x-forwarded-for") || req.headers.get("x-real-ip") || "local")
+          .split(",")[0]
+          ?.trim() || "local";
       const policy = await enforceActivationPolicy(
         {
           license: licenseObj,
@@ -400,6 +416,10 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
           platform,
           hwid: seatHwid,
           deviceName: deviceName || process.env.COMPUTERNAME || process.env.HOSTNAME || undefined,
+          userRole: seatActor.effectiveRole,
+          unlimitedDevices: seatActor.unlimitedDevices,
+          userAgent,
+          ipAddress,
         },
         { profileRepo: createPrismaProfileRepo(), seatStore: createPrismaSeatStore() }
       );
@@ -623,8 +643,19 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
           ? {
               user_email: policy.seat.binding.userEmail,
               platform: policy.seat.binding.platform,
-              hwid: policy.seat.binding.hwid,
+              hwid:
+                policy.seat.status === "PENDING_APPROVAL"
+                  ? policy.seat.deviceRequest?.hwid || seatHwid
+                  : policy.seat.binding.hwid,
               status: policy.seat.status,
+              ...(policy.seat.status === "PENDING_APPROVAL"
+                ? {
+                    pending_approval: true,
+                    device_request: policy.seat.deviceRequest
+                      ? toDeviceRequestSummary(policy.seat.deviceRequest)
+                      : undefined,
+                  }
+                : {}),
             }
           : null,
         auto_login: Boolean(autoLoginPayload),

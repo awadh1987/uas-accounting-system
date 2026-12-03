@@ -23,7 +23,7 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
   const tenantId = getActiveTenantId();
   const meta = getTenantMetadata(tenantId);
   const seatToken = req.headers.get("x-uas-seat-token") || undefined;
-  const clientIp = req.headers.get("x-forwarded-for") || req.headers.get("x-real-ip") || "127.0.0.1";
+  const clientIp = req.headers.get("x-forwarded-for") || req.headers.get("x-real-ip") || "local";
 
   const guardResult = await checkLicenseAndClock(runtimeConfig.mode, seatToken, clientIp);
   const { license } = loadInstalledLicense(tenantId);

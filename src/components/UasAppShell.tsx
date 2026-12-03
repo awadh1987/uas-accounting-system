@@ -201,6 +201,7 @@ export function UasAppShell() {
   const [pendingConflictsCount, setPendingConflictsCount] = useState(0);
   const [licenseStatus, setLicenseStatus] = useState<LicenseStatusData | null>(null);
   const [licenseModalOpen, setLicenseModalOpen] = useState(false);
+  const [seatPendingNotice, setSeatPendingNotice] = useState<string | null>(null);
   const [quickSheetOpen, setQuickSheetOpen] = useState(false);
   const [activeTradingSector, setActiveTradingSector] = useState<"HARVEST" | "COMMERCIAL">("HARVEST");
   const [voucherModal, setVoucherModal] = useState<VoucherModalPayload | null>(null);
@@ -1222,6 +1223,10 @@ export function UasAppShell() {
     }
     // Bind or refresh this user's device seat (7 users × [1 Windows + 1 Android])
     if (u.email) {
+      const onNativeAndroid = isNativeAndroid();
+      const hostname = typeof window !== "undefined" ? window.location.hostname.toLowerCase() : "";
+      const onLocalDesktop = hostname === "localhost" || hostname === "::1" || /^127(?:\.\d{1,3}){3}$/.test(hostname);
+      const clientType = !onNativeAndroid && !onLocalDesktop ? "web" : "native";
       fetch("/api/licensing/seats", {
         method: "POST",
         headers: {
@@ -1232,14 +1237,25 @@ export function UasAppShell() {
         body: JSON.stringify({
           userEmail: u.email,
           platform: detectClientPlatform(),
+          clientType,
           deviceId: getClientDeviceHwid(),
         }),
       })
         .then(async (res) => {
-          if (!res.ok && (res.status === 403 || res.status === 409)) {
-            const data = await res.json().catch(() => ({}));
-            if (data?.error) showToast(String(data.error));
-            setLicenseModalOpen(true);
+          const data = await res.json().catch(() => ({}));
+          if (res.ok && (data?.seat_status === "PENDING_APPROVAL" || data?.pending_approval)) {
+            const pendingMsg =
+              lang === "ar"
+                ? "⏳ تم إرسال طلب تفعيل هذا الجهاز الإضافي وهو بانتظار موافقة مدير المنشأة."
+                : "⏳ This additional device has been queued and is awaiting tenant administrator approval.";
+            setSeatPendingNotice(pendingMsg);
+            showToast(pendingMsg);
+          } else {
+            setSeatPendingNotice(null);
+            if (!res.ok && (res.status === 403 || res.status === 409)) {
+              if (data?.error) showToast(String(data.error));
+              setLicenseModalOpen(true);
+            }
           }
           checkLicensingStatus();
         })
@@ -1675,6 +1691,26 @@ export function UasAppShell() {
               {loading && (
                 <div className="card-surface rounded-2xl p-3 text-xs text-center text-slate-500">
                   جاري تحميل البيانات المحاسبية...
+                </div>
+              )}
+
+              {/* Pending 2nd+ Device Approval Notice */}
+              {seatPendingNotice && (
+                <div
+                  data-testid="seat-pending-approval-banner"
+                  className="rounded-2xl border border-amber-300 dark:border-amber-700/60 bg-amber-50/90 dark:bg-amber-950/35 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900 dark:text-amber-200"
+                >
+                  <div className="flex items-center gap-2 font-bold">
+                    <Lock className="w-4 h-4 shrink-0 text-amber-600" />
+                    <span>{seatPendingNotice}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSeatPendingNotice(null)}
+                    className="px-2.5 py-1 rounded-lg bg-amber-200/70 dark:bg-amber-900/50 font-bold text-[11px]"
+                  >
+                    {lang === "ar" ? "إغلاق" : "Dismiss"}
+                  </button>
                 </div>
               )}
 

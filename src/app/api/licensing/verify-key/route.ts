@@ -1,9 +1,11 @@
 import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
-import { withTenantRoute } from "@/lib/prisma";
+import { defaultPrisma, withTenantRoute } from "@/lib/prisma";
 import { ensureSqliteDatabaseReady, isSqliteRuntime } from "@/lib/sqliteBootstrap";
 import { createPrismaSeatStore } from "@/lib/licensing/prismaSeatStore";
 import { releaseKeySeat, verifyKeyRequest } from "@/lib/licensing/licenseAuthority";
+import { isTenantAdminRole } from "@/lib/licensing/seatContext";
+import { normalizeUserEmail } from "@/lib/licensing/seatService";
 import { decodeLicenseInput, verifyLicenseSignature } from "@/lib/licensing/verifier";
 import { evaluateLicenseGovernance } from "@/lib/controlPanel/governanceStore";
 import {
@@ -105,7 +107,31 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       }
     }
 
-    const out = await verifyKeyRequest(body, { store });
+    let targetUserRole: string | null = null;
+    let targetUnlimitedDevices = false;
+    const normalizedEmail = normalizeUserEmail(typeof body.user_email === "string" ? body.user_email : "");
+    if (normalizedEmail) {
+      try {
+        const matchedUser = await defaultPrisma.user.findFirst({
+          where: { email: normalizedEmail },
+          select: { role: true, active: true, isActive: true, archivedAt: true },
+        });
+        if (matchedUser && matchedUser.active !== false && matchedUser.isActive !== false && !matchedUser.archivedAt) {
+          targetUserRole = matchedUser.role;
+          targetUnlimitedDevices = isTenantAdminRole(matchedUser.role);
+        }
+      } catch {
+        // Non-fatal
+      }
+    }
+
+    const out = await verifyKeyRequest(body, {
+      store,
+      userRole: targetUserRole,
+      unlimitedDevices: targetUnlimitedDevices,
+      userAgent: (req.headers.get("user-agent") || "").trim(),
+      ipAddress: ip,
+    });
     if (out.status === 200 && out.body.success && out.body.license) {
       const lic = out.body.license as {
         company_name?: string;

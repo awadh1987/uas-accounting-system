@@ -552,10 +552,42 @@ async function provisionIsolatedSqliteDb({
     if (!existingTables.includes("User") || !existingTables.includes("EnterpriseProfile") || !existingTables.includes("Account")) {
       const migrationName = "20261117000000_init";
       const migrationPath = path.join(projectRoot, "prisma", "migrations", migrationName, "migration.sql");
-      if (!fs.existsSync(migrationPath)) {
-        fail(`SQLite migration SQL not found at ${migrationPath}`);
+      let rawMigrationSql = "";
+      if (fs.existsSync(migrationPath)) {
+        rawMigrationSql = fs.readFileSync(migrationPath, "utf8");
+      } else {
+        const embeddedPath = path.join(projectRoot, "src", "lib", "sqliteInitSql.ts");
+        if (fs.existsSync(embeddedPath)) {
+          const embeddedSrc = fs.readFileSync(embeddedPath, "utf8");
+          const marker = "EMBEDDED_SQLITE_MIGRATION_SQL";
+          const mIdx = embeddedSrc.indexOf(marker);
+          const tickStart = mIdx !== -1 ? embeddedSrc.indexOf("`", mIdx) : -1;
+          let tickEnd = -1;
+          if (tickStart !== -1) {
+            for (let i = tickStart + 1; i < embeddedSrc.length; i++) {
+              if (embeddedSrc[i] === "\\") {
+                i++;
+                continue;
+              }
+              if (embeddedSrc[i] === "`") {
+                tickEnd = i;
+                break;
+              }
+            }
+          }
+          if (tickStart !== -1 && tickEnd !== -1) {
+            const rawLiteral = embeddedSrc.slice(tickStart + 1, tickEnd);
+            rawMigrationSql = rawLiteral
+              .replace(/\\\$/g, "$")
+              .replace(/\\`/g, "`")
+              .replace(/\\\\/g, "\\");
+          }
+        }
       }
-      const rawMigrationSql = fs.readFileSync(migrationPath, "utf8");
+      if (!rawMigrationSql) {
+        fail(`SQLite migration SQL not found at ${migrationPath} or embedded fallback`);
+      }
+
       const statements = splitSqlStatements(rawMigrationSql);
       for (const stmt of statements) {
         const idempotentStmt = makeStatementIdempotent(stmt);
