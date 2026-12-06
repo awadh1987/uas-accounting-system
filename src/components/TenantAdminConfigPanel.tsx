@@ -237,7 +237,7 @@ export function TenantAdminConfigPanel({
   }
 
   return (
-    <form onSubmit={handleSave} className="space-y-6 text-xs">
+    <form onSubmit={handleSave} className="space-y-6 pb-20 md:pb-12 text-xs">
       {/* Subdomain Workspace Banner */}
       <div className="card-surface rounded-2xl p-5 border border-emerald-500/30 bg-emerald-50/40 dark:bg-emerald-950/20 flex flex-wrap items-center justify-between gap-4">
         <div className="space-y-1">
@@ -507,25 +507,52 @@ export function TenantAdminConfigPanel({
             </div>
           </div>
 
-          <div className="flex flex-wrap gap-4 pt-1">
-            <label className="inline-flex items-center gap-2 font-bold cursor-pointer">
-              <input
-                type="checkbox"
-                checked={config.showPublicVerify}
-                onChange={(e) => setConfig({ ...config, showPublicVerify: e.target.checked })}
-                disabled={readOnly}
-              />
-              <span>{isAr ? "إظهار التحقق العام QR" : "Show Public QR Verification"}</span>
-            </label>
-            <label className="inline-flex items-center gap-2 font-bold cursor-pointer">
-              <input
-                type="checkbox"
-                checked={config.showPublicMetrics}
-                onChange={(e) => setConfig({ ...config, showPublicMetrics: e.target.checked })}
-                disabled={readOnly}
-              />
-              <span>{isAr ? "إظهار مؤشرات البوابة العامة" : "Show Public Portal Metrics"}</span>
-            </label>
+          <div className="p-3.5 rounded-xl border border-emerald-200/80 dark:border-emerald-900/50 bg-emerald-50/30 dark:bg-emerald-950/20 space-y-2.5">
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2.5">
+              <label className="inline-flex items-center gap-2 font-bold cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={config.showPublicVerify}
+                  onChange={(e) => setConfig({ ...config, showPublicVerify: e.target.checked })}
+                  disabled={readOnly || saving}
+                  className="w-4 h-4 accent-emerald-600 rounded"
+                />
+                <span>{isAr ? "إظهار التحقق العام QR" : "Show Public QR Verification"}</span>
+              </label>
+              <label className="inline-flex items-center gap-2 font-bold cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={config.showPublicMetrics}
+                  onChange={(e) => setConfig({ ...config, showPublicMetrics: e.target.checked })}
+                  disabled={readOnly || saving}
+                  className="w-4 h-4 accent-emerald-600 rounded"
+                />
+                <span>{isAr ? "إظهار مؤشرات البوابة العامة" : "Show Public Portal Metrics"}</span>
+              </label>
+              <label className="inline-flex items-center gap-2 font-bold cursor-pointer">
+                <input
+                  type="checkbox"
+                  disabled={readOnly || saving}
+                  checked={config.showOnHomepage !== false}
+                  onChange={(e) =>
+                    setConfig((prev) =>
+                      prev ? { ...prev, showOnHomepage: e.target.checked } : prev
+                    )
+                  }
+                  className="w-4 h-4 accent-emerald-600 rounded"
+                />
+                <span>
+                  {isAr
+                    ? "إظهار المنشأة في الصفحة الرئيسية للمنصة"
+                    : "Show Organization on Platform Homepage"}
+                </span>
+              </label>
+            </div>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              {isAr
+                ? "يتيح لمدير المنشأة إظهار المنشأة أو إخفاءها من دليل المنشآت العشوائي في الصفحة الرئيسية للمنصة."
+                : "Allows the tenant admin to opt in or hide this organization on the randomized homepage directory."}
+            </p>
           </div>
         </div>
 

@@ -6,7 +6,7 @@ import { appendAuditLogTx, getBootstrapState } from "@/lib/serverBootstrap";
 import {
   buildTenantWorkspaceUrl,
   getActiveTenantId,
-  getTenantMetadata,
+  getTenantMetadata, updateTenantMetadata,
 } from "@/lib/tenant";
 import { checkProfileUpdateAgainstLock } from "@/lib/licensing/companyLock";
 import { loadActiveLockedLicense } from "@/lib/licensing/companyLockServer";
@@ -56,6 +56,7 @@ function buildTenantAdminConfig(params: {
     requireDeviceApproval: Boolean(settings?.requireDeviceApproval),
     showPublicMetrics: profile?.showPublicMetrics ?? true,
     showPublicVerify: profile?.showPublicVerify ?? true,
+    showOnHomepage: getTenantMetadata(tenantId)?.showOnHomepage !== false,
   };
 }
 
@@ -333,6 +334,9 @@ async function handleSaveTenantConfig(req: NextRequest) {
         details: `تحديث إعدادات البوابة والتشغيل والمزامنة والأجهزة لنطاق المنشأة (${meta?.slug || tenantId})`,
       });
 
+      if (boolOpt("showOnHomepage") !== undefined && meta?.slug) {
+        updateTenantMetadata(meta.slug, { showOnHomepage: boolOpt("showOnHomepage") });
+      }
       return { profile: savedProfile, settings: savedSettings };
     });
 

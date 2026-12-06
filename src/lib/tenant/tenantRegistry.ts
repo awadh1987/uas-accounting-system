@@ -12,6 +12,7 @@ export interface TenantMetadata {
   nameAr?: string;
   nameEn?: string;
   tenantUrl?: string;
+  showOnHomepage?: boolean;
   licenseId?: string;
   plan?: string;
   isolationMode?: TenantIsolationMode;
@@ -460,6 +461,7 @@ export function updateTenantMetadata(
       | "companyName"
       | "nameAr"
       | "nameEn"
+      | "showOnHomepage"
       | "isolationMode"
     >
   >
@@ -480,6 +482,7 @@ export function updateTenantMetadata(
     ...(patch.companyName !== undefined ? { companyName: patch.companyName } : {}),
     ...(patch.nameAr !== undefined ? { nameAr: patch.nameAr } : {}),
     ...(patch.nameEn !== undefined ? { nameEn: patch.nameEn } : {}),
+    ...(patch.showOnHomepage !== undefined ? { showOnHomepage: Boolean(patch.showOnHomepage) } : {}),
     ...(patch.isolationMode !== undefined ? { isolationMode: patch.isolationMode } : {}),
     updatedAt: new Date().toISOString(),
   };

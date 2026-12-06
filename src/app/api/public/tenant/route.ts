@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { randomInt } from "node:crypto";
 import type { EnterpriseProfile } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import {
@@ -69,6 +70,16 @@ function mapPublicProfile(profile: EnterpriseProfile | null, effectiveSlug: stri
  * Never leaks data across tenants or from the root qat.world marketing portal.
  * Supports `?slug=<slug>` on root/IP hosts to resolve a matching registered tenant workspace.
  */
+
+function shufflePublicTenants<T>(items: T[]): T[] {
+  const copy = [...items];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = randomInt(0, i + 1);
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
 export async function GET(req: NextRequest) {
   try {
     const lookup = await resolvePublicTenantFromRequest(req);
@@ -123,21 +134,22 @@ export async function GET(req: NextRequest) {
     const brandInfo = resolveEffectiveBrandInfo(profile, effectiveSlug);
 
     const activeTenants = !isTenantWorkspace
-      ? listRegisteredTenants()
-          .filter(
-            (t) =>
-              t.status === "ACTIVE" &&
-              t.slug &&
-              t.slug !== "default" &&
-              !t.slug.includes("-test-") &&
-              !t.tenantId.includes("-test-")
-          )
-          .map((t) => ({
-            slug: t.slug,
-            nameAr: t.nameAr || t.companyName || t.slug,
-            nameEn: t.nameEn || t.companyName || t.slug,
-            tenantUrl: t.tenantUrl || buildTenantWorkspaceUrl(t.slug),
-          }))
+      ? shufflePublicTenants(
+          listRegisteredTenants()
+            .filter(
+              (t) =>
+                t.status === "ACTIVE" &&
+                t.slug &&
+                t.slug !== "default" &&
+                t.showOnHomepage !== false
+            )
+            .map((t) => ({
+              slug: t.slug,
+              nameAr: t.nameAr || t.companyName || t.slug,
+              nameEn: t.nameEn || t.companyName || t.slug,
+              tenantUrl: t.tenantUrl || buildTenantWorkspaceUrl(t.slug),
+            }))
+        )
       : [];
 
     const clientCards = isTenantWorkspace
