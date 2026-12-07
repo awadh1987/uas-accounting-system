@@ -83,7 +83,18 @@ describe("Tenant Branding, Custom Favicon/Logo, Editable Tagline & English-Only 
     assert.equal(buildEnglishTabTitle(null, null), DEFAULT_TAB_TITLE);
     assert.equal(
       buildEnglishTabTitle({ legalNameAr: "النظام المحاسبي الموحد", legalNameEn: "Unified Accounting System" }, "default"),
-      "UAS Accounting System"
+      "UAS"
+    );
+    assert.equal(
+      buildEnglishTabTitle(
+        { legalNameAr: "النظام المحاسبي الموحد (Default)", legalNameEn: "النظام المحاسبي الموحد (Default)" },
+        "default"
+      ),
+      "UAS"
+    );
+    assert.equal(
+      buildEnglishTabTitle({ legalNameAr: "النظام المحاسبي الموحد (Default)", legalNameEn: "(Default)" }, null),
+      "UAS"
     );
     assert.equal(HAS_ARABIC_REGEX.test(DEFAULT_TAB_TITLE), false);
 

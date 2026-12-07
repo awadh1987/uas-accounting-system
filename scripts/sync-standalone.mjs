@@ -12,6 +12,9 @@ if (!fs.existsSync(standaloneDir)) {
 
 function copyDirClean(src, dest) {
   if (!fs.existsSync(src)) return;
+  if (fs.existsSync(dest)) {
+    fs.rmSync(dest, { recursive: true, force: true });
+  }
   fs.mkdirSync(path.dirname(dest), { recursive: true });
   fs.cpSync(src, dest, { recursive: true, force: true });
 }
@@ -31,6 +34,15 @@ const sqliteSrc = path.join(rootDir, "prisma", "dev.db");
 if (fs.existsSync(sqliteSrc)) {
   fs.mkdirSync(path.join(standaloneDir, "prisma"), { recursive: true });
   fs.copyFileSync(sqliteSrc, path.join(standaloneDir, "prisma", "dev.db"));
+}
+
+for (const stalePath of [
+  path.join(standaloneDir, "prisma", "tenants_registry.json"),
+  path.join(standaloneDir, "backups"),
+]) {
+  if (fs.existsSync(stalePath)) {
+    fs.rmSync(stalePath, { recursive: true, force: true });
+  }
 }
 
 // Verify all binaries and manifest in public/downloads/ were preserved cleanly in standalone

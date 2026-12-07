@@ -163,6 +163,17 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         );
       }
       const companyName = (lic.company_name || lic.customer_name || "").trim();
+      if (isPostgresRuntime() && (!existingBySlug || existingBySlug.status !== "ACTIVE")) {
+        return NextResponse.json(
+          {
+            success: false,
+            code: "TENANT_NOT_REGISTERED",
+            error:
+              "هذه المنشأة غير مسجلة على المنصة السحابية / Tenant workspace is not registered on the cloud platform.",
+          },
+          { status: 403 }
+        );
+      }
       if (companyName) {
         try {
           const derivedSlug =

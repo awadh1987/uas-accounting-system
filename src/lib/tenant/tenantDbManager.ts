@@ -11,7 +11,7 @@ import {
   ensureDefaultPortalSettingsRow,
 } from "@/lib/clientPortal/ensurePortalSchema";
 import { normalizeTenantId } from "./tenantContext";
-import { ensureTenantRegistered, findTenantBySlug, getTenantMetadata } from "./tenantRegistry";
+import { findTenantBySlug, getTenantMetadata } from "./tenantRegistry";
 
 export interface TenantInitOptions {
   adminUsername?: string;
@@ -905,7 +905,19 @@ async function initializeTenantDatabase(
   tenantId: string,
   options?: TenantInitOptions
 ): Promise<void> {
-  const meta = getTenantMetadata(tenantId) || ensureTenantRegistered(tenantId);
+  const registered = getTenantMetadata(tenantId) || findTenantBySlug(tenantId);
+  if (!registered && tenantId !== "default" && !isSqliteRuntime()) {
+    throw new Error(`Refusing to initialize unregistered cloud tenant "${tenantId}"`);
+  }
+  const meta = registered || {
+    tenantId,
+    slug: tenantId === "default" ? "default" : tenantId.replace(/_/g, "-"),
+    companyName: tenantId === "default" ? "النظام المحاسبي الموحد" : `منشأة ${tenantId}`,
+    nameAr: undefined,
+    nameEn: undefined,
+    postgresDb: undefined,
+    isolationMode: "DEDICATED_DB" as const,
+  };
   const companyName = meta.companyName || (tenantId === "default" ? "النظام المحاسبي الموحد" : `منشأة ${tenantId}`);
 
   if (isSqliteRuntime()) {
@@ -1311,6 +1323,9 @@ export async function getTenantPrisma(
 
   const initPromise = (async (): Promise<PrismaClient> => {
     const meta = getTenantMetadata(tenantId) || findTenantBySlug(rawTenantId);
+    if (isPostgresRuntime() && tenantId !== "default" && !meta) {
+      throw new Error(`Refusing database connection for unregistered cloud tenant "${tenantId}"`);
+    }
     if (
       isPostgresRuntime() &&
       tenantId !== "default" &&

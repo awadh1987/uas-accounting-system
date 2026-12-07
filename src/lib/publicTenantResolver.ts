@@ -34,6 +34,26 @@ export async function resolvePublicTenantFromRequest(
   const url = new URL(req.url, "http://localhost");
   const explicitQuerySlug = (url.searchParams.get("slug") || "").trim().toLowerCase();
 
+  if (hostSubSlug) {
+    const matchedHost = (await resolveTenantBySlugAsync(hostSubSlug)) || findTenantBySlug(hostSubSlug);
+    if (!matchedHost || matchedHost.status !== "ACTIVE") {
+      return {
+        found: false,
+        tenantId: "default",
+        resolvedSlug: hostSubSlug,
+        resolutionSource: "subdomain",
+        explicitQuerySlug: explicitQuerySlug || hostSubSlug,
+      };
+    }
+    return {
+      found: true,
+      tenantId: matchedHost.tenantId,
+      resolvedSlug: matchedHost.slug || hostSubSlug,
+      resolutionSource: "subdomain",
+      explicitQuerySlug,
+    };
+  }
+
   if (!hostSubSlug && explicitQuerySlug) {
     if (explicitQuerySlug === "default") {
       return {
@@ -66,14 +86,45 @@ export async function resolvePublicTenantFromRequest(
   }
 
   const resolution = extractTenantResolutionFromRequest(req);
+  if (resolution.tenantId === "default") {
+    return {
+      found: true,
+      tenantId: "default",
+      resolvedSlug: null,
+      resolutionSource: "default",
+      explicitQuerySlug,
+    };
+  }
+
   const meta =
     (resolution.slug ? await resolveTenantBySlugAsync(resolution.slug) : null) ||
-    getTenantMetadata(resolution.tenantId);
+    getTenantMetadata(resolution.tenantId) ||
+    (await resolveTenantBySlugAsync(resolution.tenantId));
+
+  if (!meta || meta.status !== "ACTIVE") {
+    if (resolution.source === "session") {
+      return {
+        found: true,
+        tenantId: "default",
+        resolvedSlug: null,
+        resolutionSource: "default",
+        explicitQuerySlug,
+      };
+    }
+    return {
+      found: false,
+      tenantId: "default",
+      resolvedSlug: resolution.slug || resolution.tenantId,
+      resolutionSource: resolution.source,
+      explicitQuerySlug: explicitQuerySlug || resolution.slug || resolution.tenantId,
+    };
+  }
+
   return {
     found: true,
-    tenantId: meta?.tenantId || resolution.tenantId,
+    tenantId: meta.tenantId,
     resolvedSlug:
-      resolution.slug || (meta?.slug && meta.slug !== "default" ? meta.slug : null),
+      resolution.slug || (meta.slug && meta.slug !== "default" ? meta.slug : null),
     resolutionSource: resolution.source,
     explicitQuerySlug,
   };

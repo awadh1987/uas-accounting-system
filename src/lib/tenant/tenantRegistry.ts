@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { normalizeTenantId } from "./tenantContext";
-import { buildTenantWorkspaceUrl, generateTenantSlug } from "./tenantSlug";
+import { buildTenantWorkspaceUrl, generateTenantSlug, RESERVED_TENANT_SLUGS } from "./tenantSlug";
 
 export type TenantIsolationMode = "DEDICATED_DB" | "SCHEMA" | "POOLED_RLS";
 
@@ -66,7 +66,7 @@ function createDefaultTenantMetadata(): TenantMetadata {
   return {
     tenantId: "default",
     slug: "default",
-    companyName: "النظام المحاسبي الموحد (Default)",
+    companyName: "النظام المحاسبي الموحد",
     schemaOrDb: "default",
     status: "ACTIVE",
     createdAt: now,
@@ -337,6 +337,12 @@ export async function syncTenantRegistryWithDb(force = false): Promise<void> {
     const dbByTenantId = new Map<string, TenantMetadata>();
     for (const r of rows) {
       const mapped = mapDbRowToTenantMetadata(r);
+      const prev =
+        inMemoryRegistry.get(normalizeTenantId(mapped.tenantId)) ||
+        slugIndexMap.get(mapped.slug.toLowerCase());
+      if (prev?.showOnHomepage !== undefined && mapped.showOnHomepage === undefined) {
+        mapped.showOnHomepage = prev.showOnHomepage;
+      }
       dbByTenantId.set(mapped.tenantId, mapped);
       indexTenantMetadata(mapped);
     }
@@ -365,7 +371,7 @@ export async function resolveTenantBySlugAsync(rawSlug?: string | null): Promise
   const isWarm = centralDbSyncedOnce && isRegistryInitialized && Date.now() - cacheLoadedAtMs < ttl;
   ensureRegistryInitialized();
   if (!isWarm) {
-    await syncTenantRegistryWithDb(true).catch(() => {});
+    await syncTenantRegistryWithDb(true).catch(() => { });
   }
 
   const hit = slugIndexMap.get(clean) || inMemoryRegistry.get(normalizeTenantId(clean));
@@ -426,6 +432,7 @@ export function unregisterTenant(rawTenantId?: string | null): boolean {
   ensureRegistryInitialized();
   const normId = normalizeTenantId(rawTenantId);
   if (normId === "default") return false;
+  const existing = inMemoryRegistry.get(normId);
   const existed = removeTenantFromIndexes(normId);
   if (existed) {
     saveRegistryToDisk();
@@ -439,7 +446,14 @@ export function unregisterTenant(rawTenantId?: string | null): boolean {
           );
           if (!exists || exists.length === 0) return;
         }
-        await defaultPrisma.tenantRegistry.deleteMany({ where: { tenantId: normId } });
+        await defaultPrisma.tenantRegistry.deleteMany({
+          where: {
+            OR: [
+              { tenantId: normId },
+              ...(existing?.slug ? [{ slug: existing.slug }] : []),
+            ],
+          },
+        });
       } catch {
         // Non-fatal
       }
@@ -567,6 +581,14 @@ export function registerTenant(params: {
         existingSlugs,
         preferredSlug: normId.replace(/_/g, "-"),
       }).slug);
+
+  if (
+    normId !== "default" &&
+    (RESERVED_TENANT_SLUGS.has(resolvedSlug) ||
+      RESERVED_TENANT_SLUGS.has(resolvedSlug.replace(/_/g, "-")))
+  ) {
+    throw new Error(`Tenant slug "${resolvedSlug}" is reserved or blocked.`);
+  }
 
   const resolvedUrl =
     params.tenantUrl ||

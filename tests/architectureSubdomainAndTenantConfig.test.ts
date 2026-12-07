@@ -11,6 +11,7 @@ import {
   extractSubdomainSlugFromHost,
   extractTenantResolutionFromRequest,
   generateTenantSlug,
+  listRegisteredTenants,
   normalizeTenantId,
   resetTenantClientsForTests,
   resolveTenantDbFilePath,
@@ -20,6 +21,7 @@ import {
   validateTenantSlug,
 } from "../src/lib/tenant";
 import { GET as publicTenantGET } from "../src/app/api/public/tenant/route";
+import { GET as publicVerifyGET } from "../src/app/api/public/verify/route";
 import {
   OPTIONS as provisionOPTIONS,
   POST as provisionPOST,
@@ -49,6 +51,7 @@ const TEST_SLUG_TENANT = `al-jabri-test-${Date.now().toString().slice(-6)}`;
 
 describe("Multi-Tenant Subdomain-on-Key, Slug Validation & Tenant Routing", () => {
   after(async () => {
+    unregisterTenant(TEST_SLUG_TENANT);
     await resetTenantClientsForTests();
     const dbPath = resolveTenantDbFilePath(TEST_SLUG_TENANT);
     if (dbPath && fs.existsSync(dbPath)) {
@@ -277,6 +280,11 @@ describe("Multi-Tenant Subdomain-on-Key, Slug Validation & Tenant Routing", () =
   });
 
   it("isolates tenant EnterpriseProfile welcome notices & sync settings inside tenant DB", async () => {
+    ensureTenantRegistered(TEST_SLUG_TENANT, "شركة الجبري للاختبار", {
+      slug: TEST_SLUG_TENANT,
+      nameAr: "شركة الجبري للاختبار",
+      nameEn: "Aljabri Test Co",
+    });
     await runWithTenant(TEST_SLUG_TENANT, async () => {
       await prisma.enterpriseProfile.update({
         where: { id: "default" },
@@ -535,9 +543,30 @@ describe("Multi-Tenant Subdomain-on-Key, Slug Validation & Tenant Routing", () =
         nameEn: "Other Unlicensed Tenant",
       });
 
-      const rootLicPath = path.resolve(process.cwd(), "license.uas");
-      assert.ok(fs.existsSync(rootLicPath), "Repo root license.uas required for signed activation test");
-      const validSignedLic = JSON.parse(fs.readFileSync(rootLicPath, "utf8")) as UasSignedLicense;
+      const privPath = path.resolve(process.cwd(), "keys", "uas-license-private.pem");
+      assert.ok(fs.existsSync(privPath), "keys/uas-license-private.pem required for signed activation test");
+      const privateKey = crypto.createPrivateKey(fs.readFileSync(privPath, "utf8"));
+      const licBase = {
+        license_id: `UAS-ISO-${Date.now()}`,
+        customer_name: "شركة الجابري للاختبار",
+        company_name: "شركة الجابري للاختبار",
+        name_ar: "شركة الجابري للاختبار",
+        name_en: "Aljabri License Isolation Test",
+        tenant_slug: aljabriSlug,
+        tenant_url: `https://${aljabriSlug}.qat.world`,
+        hwid: "*",
+        allowed_modes: ["local" as const, "lan" as const, "cloud" as const],
+        max_branches: 3,
+        max_lan_seats: 10,
+        max_users: 7,
+        per_user_devices: { windows: 1, android: 1 },
+        issued_at: new Date(Date.now() - 60_000).toISOString(),
+        expires_at: new Date(Date.now() + 86400_000 * 30).toISOString(),
+      };
+      const licSig = crypto
+        .sign(null, Buffer.from(canonicalizeLicensePayload(licBase), "utf8"), privateKey)
+        .toString("base64");
+      const validSignedLic: UasSignedLicense = { ...licBase, signature: licSig };
       const validUasKey = `UASKEY-${Buffer.from(JSON.stringify(validSignedLic), "utf8").toString("base64")}`;
 
       await runWithTenant(aljabriId, async () => {
@@ -643,5 +672,41 @@ describe("Multi-Tenant Subdomain-on-Key, Slug Validation & Tenant Routing", () =
         try { fs.rmSync(tmpDataDir, { recursive: true, force: true }); } catch {}
       }
     }
+  });
+
+  it("blocks scanner/infra slugs and rejects unregistered wildcard subdomains without auto-provisioning", async () => {
+    for (const blocked of ["email", "xintai", "uas-ye", "checkout", "autodiscover", "phpmyadmin"]) {
+      assert.equal(validateTenantSlug(blocked).valid, false, `Blocked slug '${blocked}' must fail validation`);
+      assert.equal(extractSubdomainSlugFromHost(`${blocked}.qat.world`), null);
+    }
+
+    const probeSlug = `unregistered-probe-${Date.now().toString().slice(-6)}`;
+    const subPublicRes = await publicTenantGET(
+      new NextRequest(`https://${probeSlug}.qat.world/api/public/tenant`, {
+        headers: { host: `${probeSlug}.qat.world` },
+      })
+    );
+    assert.equal(subPublicRes.status, 404);
+    const subPublicJson = await subPublicRes.json();
+    assert.equal(subPublicJson.code, "TENANT_NOT_FOUND");
+
+    const subVerifyRes = await publicVerifyGET(
+      new NextRequest(`https://${probeSlug}.qat.world/api/public/verify`, {
+        headers: { host: `${probeSlug}.qat.world` },
+      })
+    );
+    assert.equal(subVerifyRes.status, 404);
+    const subVerifyJson = await subVerifyRes.json();
+    assert.equal(subVerifyJson.code, "TENANT_NOT_FOUND");
+
+    const hdrVerifyRes = await publicVerifyGET(
+      new NextRequest("https://qat.world/api/public/verify", {
+        headers: { host: "qat.world", "x-uas-tenant-id": probeSlug },
+      })
+    );
+    assert.equal(hdrVerifyRes.status, 404);
+
+    const registeredSlugs = listRegisteredTenants().map((t) => t.slug);
+    assert.equal(registeredSlugs.includes(probeSlug), false);
   });
 });

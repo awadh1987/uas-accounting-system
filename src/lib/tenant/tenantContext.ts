@@ -284,8 +284,55 @@ export function withTenantRoute<Args extends unknown[]>(
 ): (req: NextRequest, ...args: Args) => Promise<NextResponse> {
   return async (req: NextRequest, ...args: Args): Promise<NextResponse> => {
     const resolution = extractTenantResolutionFromRequest(req);
-    const tenantId = resolution.tenantId;
-    return runWithTenant(resolution.slug || tenantId, async () => {
+    let effectiveTenantId = resolution.tenantId;
+    let effectiveSlug = resolution.slug;
+
+    if (effectiveTenantId !== "default") {
+      try {
+        const {
+          findTenantBySlug,
+          getTenantMetadata,
+          resolveTenantBySlugAsync,
+        } = await import("./tenantRegistry");
+        const lookupKey = effectiveSlug || effectiveTenantId;
+        const meta =
+          getTenantMetadata(effectiveTenantId) ||
+          findTenantBySlug(lookupKey) ||
+          (await resolveTenantBySlugAsync(lookupKey).catch(() => null));
+
+        if (!meta) {
+          const isCookieOnlySession =
+            resolution.source === "session" &&
+            !extractSessionTokenFromRequest(req).payload?.tid &&
+            !req.headers.get("x-uas-session-tenant");
+          if (isCookieOnlySession) {
+            effectiveTenantId = "default";
+            effectiveSlug = null;
+          } else {
+            return NextResponse.json(
+              {
+                success: false,
+                code: "TENANT_NOT_FOUND",
+                clearStoredTenant: true,
+                error:
+                  "لم يتم العثور على مساحة منشأة مسجلة لهذا النطاق / Registered tenant workspace not found.",
+              },
+              {
+                status: 404,
+                headers: {
+                  "Cache-Control": "no-store, no-cache, must-revalidate",
+                },
+              }
+            );
+          }
+        }
+      } catch {
+        // Non-fatal fallback
+      }
+    }
+
+    const tenantId = effectiveTenantId;
+    return runWithTenant(effectiveSlug || tenantId, async () => {
       let pathname = "";
       try {
         pathname = req.nextUrl?.pathname || new URL(req.url, "http://localhost").pathname;
@@ -320,7 +367,7 @@ export function withTenantRoute<Args extends unknown[]>(
                   status: 403,
                   headers: {
                     "x-uas-tenant-id": tenantId,
-                    ...(resolution.slug ? { "x-uas-tenant-slug": resolution.slug } : {}),
+                    ...(effectiveSlug ? { "x-uas-tenant-slug": effectiveSlug } : {}),
                   },
                 }
               );
@@ -336,7 +383,7 @@ export function withTenantRoute<Args extends unknown[]>(
                   status: 403,
                   headers: {
                     "x-uas-tenant-id": tenantId,
-                    ...(resolution.slug ? { "x-uas-tenant-slug": resolution.slug } : {}),
+                    ...(effectiveSlug ? { "x-uas-tenant-slug": effectiveSlug } : {}),
                   },
                 }
               );
@@ -377,7 +424,7 @@ export function withTenantRoute<Args extends unknown[]>(
                 status: 403,
                 headers: {
                   "x-uas-tenant-id": tenantId,
-                  ...(resolution.slug ? { "x-uas-tenant-slug": resolution.slug } : {}),
+                  ...(effectiveSlug ? { "x-uas-tenant-slug": effectiveSlug } : {}),
                 },
               }
             );
@@ -390,8 +437,8 @@ export function withTenantRoute<Args extends unknown[]>(
       const res = await handler(req, ...args);
       try {
         res.headers.set("x-uas-tenant-id", tenantId);
-        if (resolution.slug) {
-          res.headers.set("x-uas-tenant-slug", resolution.slug);
+        if (effectiveSlug) {
+          res.headers.set("x-uas-tenant-slug", effectiveSlug);
         }
       } catch {
         // Response may be immutable in some contexts

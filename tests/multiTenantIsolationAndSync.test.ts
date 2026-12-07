@@ -20,6 +20,7 @@ import {
   getTenantMetadata,
   registerTenant,
   ensureTenantRegistered,
+  unregisterTenant,
 } from "../src/lib/tenant";
 import { safeDeleteOrArchiveUser } from "../src/lib/userLifecycle";
 import { hashPassword, verifyPassword } from "../src/lib/serverBootstrap";
@@ -251,7 +252,7 @@ describe("Isolated Multi-Tenant Databases, Multi-Device Sync & Notification Fixe
         const targetAdmin = superAdmins[0];
         if (superAdmins.length > 1) {
           for (let i = 1; i < superAdmins.length; i++) {
-            await prisma.user.delete({ where: { id: superAdmins[i].id } }).catch(() => {});
+            await prisma.user.delete({ where: { id: superAdmins[i].id } }).catch(() => { });
           }
         }
 
@@ -368,7 +369,7 @@ describe("Isolated Multi-Tenant Databases, Multi-Device Sync & Notification Fixe
       assert.equal(inspection.ok, false, "Cross-company validation must fail");
       assert.ok(
         inspection.error?.includes("اسم المنشأة") ||
-          inspection.error?.includes("غير متطابقة"),
+        inspection.error?.includes("غير متطابقة"),
         "Error must describe company name mismatch protection"
       );
 
@@ -444,7 +445,8 @@ describe("Isolated Multi-Tenant Databases, Multi-Device Sync & Notification Fixe
 
       // Default tenant continues using public schema without alteration
       const defaultUrl = resolveTenantDatabaseUrl("default", pgUrl);
-      assert.equal(defaultUrl, pgUrl);
+      assert.ok(defaultUrl.startsWith(pgUrl));
+      assert.ok(!defaultUrl.includes("schema=tenant_"));
     });
 
     it("converts SQLite migration DDL statements into PostgreSQL-compliant schema statements", () => {
@@ -688,23 +690,27 @@ describe("Isolated Multi-Tenant Databases, Multi-Device Sync & Notification Fixe
 
     it("registers and retrieves tenant metadata safely at runtime", () => {
       const testTenantId = `dynamic_reg_${Date.now()}`;
-      const registered = registerTenant({
-        tenantId: testTenantId,
-        companyName: "Dynamic Registry Test Company",
-        slug: testTenantId,
-        maxSeats: 5,
-      });
+      try {
+        const registered = registerTenant({
+          tenantId: testTenantId,
+          companyName: "Dynamic Registry Test Company",
+          slug: testTenantId,
+          maxSeats: 5,
+        });
 
-      assert.equal(registered.tenantId, testTenantId);
-      assert.equal(registered.companyName, "Dynamic Registry Test Company");
-      assert.equal(registered.maxSeats, 5);
+        assert.equal(registered.tenantId, testTenantId);
+        assert.equal(registered.companyName, "Dynamic Registry Test Company");
+        assert.equal(registered.maxSeats, 5);
 
-      const retrieved = getTenantMetadata(testTenantId);
-      assert.ok(retrieved, "Registered tenant must be retrievable");
-      assert.equal(retrieved.companyName, "Dynamic Registry Test Company");
+        const retrieved = getTenantMetadata(testTenantId);
+        assert.ok(retrieved, "Registered tenant must be retrievable");
+        assert.equal(retrieved.companyName, "Dynamic Registry Test Company");
 
-      const ensured = ensureTenantRegistered(testTenantId, "Updated Company Name");
-      assert.equal(ensured.companyName, "Updated Company Name");
+        const ensured = ensureTenantRegistered(testTenantId, "Updated Company Name");
+        assert.equal(ensured.companyName, "Updated Company Name");
+      } finally {
+        unregisterTenant(testTenantId);
+      }
     });
   });
 });

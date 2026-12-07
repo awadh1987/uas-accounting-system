@@ -277,6 +277,17 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     const companyForTenant = (licenseObj.company_name || licenseObj.customer_name || confirmCompanyName || "").trim();
     if (activeTenantId === "default" && licenseObj.tenant_slug) {
       const existingBySlug = findTenantBySlug(licenseObj.tenant_slug);
+      if (isPostgresRuntime() && (!existingBySlug || existingBySlug.status !== "ACTIVE")) {
+        return NextResponse.json(
+          {
+            success: false,
+            code: "TENANT_NOT_FOUND",
+            error:
+              "المنشأة غير مسجلة على المنصة السحابية / Tenant workspace is not registered on the cloud platform.",
+          },
+          { status: 404 }
+        );
+      }
       const resolvedSlug = existingBySlug?.slug || licenseObj.tenant_slug.trim().toLowerCase();
       const resolvedId = existingBySlug?.tenantId || normalizeTenantId(resolvedSlug);
       const resolvedPgDb =
@@ -319,7 +330,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       });
       tenantSlug = meta.slug;
       tenantUrl = meta.tenantUrl || buildTenantWorkspaceUrl(meta.slug);
-    } else if (companyForTenant && activeTenantId === "default") {
+    } else if (companyForTenant && activeTenantId === "default" && !isPostgresRuntime()) {
       try {
         const resolvedSlug = generateTenantSlug(licenseObj.name_en || companyForTenant, {
           existingSlugs: listExistingSlugs(),

@@ -28,6 +28,7 @@ import {
   ROOT_CLOUD_URL,
   resolveTenantCloudUrl,
 } from "@/lib/serverConnection";
+import { extractSubdomainSlugFromHost } from "@/lib/tenant/tenantSlug";
 import type { UasBootstrapState, UasUser } from "@/types/uas";
 
 export const SERVER_URL_STORAGE_KEY = "uas_server_url";
@@ -678,10 +679,25 @@ export async function fetchBootstrapState(): Promise<{
     if (sessionTok) {
       headers["x-uas-session-token"] = sessionTok;
     }
-    const res = await fetch(`${base}/api/bootstrap`, {
+    let res = await fetch(`${base}/api/bootstrap`, {
       cache: "no-store",
       headers,
     });
+    if (
+      res.status === 404 &&
+      tid &&
+      tid !== "default" &&
+      typeof window !== "undefined" &&
+      !extractSubdomainSlugFromHost(window.location.host)
+    ) {
+      setStoredTenantId("default");
+      const retryHeaders = { ...headers };
+      delete retryHeaders["x-uas-tenant-id"];
+      res = await fetch(`${base}/api/bootstrap`, {
+        cache: "no-store",
+        headers: retryHeaders,
+      });
+    }
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const contentType = (res.headers.get("content-type") || "").toLowerCase();
     if (!contentType.includes("application/json")) {

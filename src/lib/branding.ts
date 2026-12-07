@@ -2,7 +2,7 @@ import type { LanguageCode, UasEnterpriseProfile } from "@/types/uas";
 
 export const DEFAULT_TAGLINE_AR = "منظومة مالية ومحاسبية مؤسسية";
 export const DEFAULT_TAGLINE_EN = "Financial & Accounting Enterprise System";
-export const DEFAULT_TAB_TITLE = "UAS Accounting System";
+export const DEFAULT_TAB_TITLE = "UAS";
 export const DEFAULT_UAS_LOGO_URL = "/uas-logo.png";
 export const DEFAULT_UAS_FAVICON_URL = "/favicon-32x32.png";
 export const DEFAULT_UAS_APPLE_ICON_URL = "/apple-touch-icon.png";
@@ -39,6 +39,7 @@ const GENERIC_EN_PLACEHOLDERS = new Set<string>([
   "uas accounting system",
   "accounting system",
   "default",
+  "(default)",
 ]);
 
 export function isDefaultUasAssetUrl(rawUrl?: string | null): boolean {
@@ -197,7 +198,11 @@ export function buildEnglishTabTitle(
   const cleanSlug = (tenantSlug || profile?.tenantSlug || "").trim().toLowerCase();
   const isTenantWorkspace = Boolean(cleanSlug && cleanSlug !== "default");
 
-  const rawEn = stripArabicChars(String(profile?.legalNameEn || ""));
+  const rawEn = stripArabicChars(String(profile?.legalNameEn || ""))
+    .replace(/\(\s*default\s*\)/gi, " ")
+    .replace(/\s+/g, " ")
+    .replace(/^[\s|•\-–—/]+|[\s|•\-–—/]+$/g, "")
+    .trim();
   const isMeaningfulEn =
     Boolean(rawEn) && !GENERIC_EN_PLACEHOLDERS.has(rawEn.toLowerCase());
 
