@@ -20,6 +20,15 @@ import {
   resolveEffectiveBrandInfo,
 } from "@/lib/branding";
 import { PhoneContactInput } from "@/components/PhoneContactInput";
+import {
+  AGRICULTURE_SECTOR_CODES,
+  AGRICULTURE_SECTOR_PROFILES,
+  MARKETPLACE_PARTICIPANT_ROLE_LABELS,
+  MARKETPLACE_PARTICIPANT_ROLES,
+  TENANT_BUSINESS_TYPE_LABELS,
+  TENANT_BUSINESS_TYPES,
+  type AgricultureSectorCode,
+} from "@/lib/agriculture/agriSectorEngine";
 import type { UasTenantAdminConfig, UasUser } from "@/types/uas";
 
 interface TenantAdminConfigPanelProps {
@@ -630,6 +639,96 @@ export function TenantAdminConfigPanel({
                 </span>
               </label>
             </div>
+          </div>
+
+          <div className="p-3.5 rounded-xl border border-emerald-200 dark:border-emerald-900/50 bg-emerald-50/40 dark:bg-emerald-950/20 space-y-3">
+            <div className="font-extrabold text-emerald-800 dark:text-emerald-300 flex items-center gap-1.5">
+              <Building2 className="w-4 h-4" />
+              <span>
+                {isAr
+                  ? "عزل القطاعات الزراعية ونوع النشاط المستقل"
+                  : "Agricultural Sector Separation & Onboarding Profile"}
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block font-bold mb-1">
+                  {isAr ? "نوع النشاط" : "Tenant Business Type"}
+                </label>
+                <select
+                  value={config.tenantType || "INTEGRATED_AGRI_ENTERPRISE"}
+                  onChange={(e) => setConfig({ ...config, tenantType: e.target.value })}
+                  disabled={readOnly}
+                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2"
+                >
+                  {TENANT_BUSINESS_TYPES.map((bt) => (
+                    <option key={bt} value={bt}>
+                      {isAr ? TENANT_BUSINESS_TYPE_LABELS[bt].ar : TENANT_BUSINESS_TYPE_LABELS[bt].en}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block font-bold mb-1">
+                  {isAr ? "صفة المشارك" : "Participant Role"}
+                </label>
+                <select
+                  value={config.participantRole || "TENANT"}
+                  onChange={(e) => setConfig({ ...config, participantRole: e.target.value })}
+                  disabled={readOnly}
+                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2"
+                >
+                  {MARKETPLACE_PARTICIPANT_ROLES.map((pr) => (
+                    <option key={pr} value={pr}>
+                      {isAr ? MARKETPLACE_PARTICIPANT_ROLE_LABELS[pr].ar : MARKETPLACE_PARTICIPANT_ROLE_LABELS[pr].en}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {AGRICULTURE_SECTOR_CODES.map((secCode) => {
+                const prof = AGRICULTURE_SECTOR_PROFILES[secCode];
+                const currentList = (config.enabledSectors || ["QAT"]) as AgricultureSectorCode[];
+                const enabled = currentList.includes(secCode);
+                return (
+                  <button
+                    key={secCode}
+                    type="button"
+                    disabled={readOnly}
+                    onClick={() => {
+                      const next = enabled
+                        ? currentList.length > 1
+                          ? currentList.filter((s) => s !== secCode)
+                          : currentList
+                        : [...currentList, secCode];
+                      setConfig({ ...config, enabledSectors: next });
+                    }}
+                    className={`px-2.5 py-1 rounded-lg border text-[11px] font-extrabold transition ${
+                      enabled
+                        ? "border-emerald-600 bg-emerald-600 text-white"
+                        : "border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+                    }`}
+                  >
+                    {isAr ? prof.arName : prof.enName}
+                  </button>
+                );
+              })}
+            </div>
+            {config.isolatedScopes && (
+              <div className="text-[10px] font-mono text-slate-600 dark:text-slate-300 flex flex-wrap gap-1.5" dir="ltr">
+                {config.isolatedScopes.warehouses.map((sc) => (
+                  <span key={sc} className="px-1.5 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
+                    {sc}
+                  </span>
+                ))}
+                {config.isolatedScopes.ledger.map((sc) => (
+                  <span key={sc} className="px-1.5 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
+                    {sc}
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="p-3.5 rounded-xl border border-indigo-200 dark:border-indigo-900/50 bg-indigo-50/40 dark:bg-indigo-950/20 space-y-3">

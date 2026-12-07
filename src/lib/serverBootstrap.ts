@@ -16,6 +16,8 @@ import type {
 } from "@prisma/client";
 import { formatAuditTimestamp, type CurrencyCode } from "@/lib/formulas";
 import { resolveEffectiveDiskThresholdPercent } from "@/lib/accountingSettings";
+import { getActiveTenantId, getTenantMetadata } from "@/lib/tenant";
+import { resolveTenantSectorConfigFromRecords } from "@/lib/agriculture/sectorWorkspaceServer";
 import { issueSessionToken } from "@/lib/authSession";
 import {
   canApprove,
@@ -249,6 +251,12 @@ function mapEnterpriseProfile(
 }
 
 function mapSettings(settingsRow: SystemSettings | null): UasSystemSettings {
+  const tenantId = getActiveTenantId();
+  const sectorCfg = resolveTenantSectorConfigFromRecords({
+    tenantId,
+    tenantAdminConfigJson: settingsRow?.tenantAdminConfigJson,
+    tenantMeta: getTenantMetadata(tenantId),
+  });
   return {
     orgName:
       settingsRow?.orgName || "النظام المحاسبي الموحد (UAS Enterprise)",
@@ -271,6 +279,10 @@ function mapSettings(settingsRow: SystemSettings | null): UasSystemSettings {
       settingsRow?.defaultDeviceSyncMode === "MANUAL" ? "MANUAL" : "AUTO",
     requireDeviceApproval: settingsRow?.requireDeviceApproval ?? false,
     diskAlertThresholdPercent: resolveEffectiveDiskThresholdPercent(settingsRow),
+    tenantType: sectorCfg.tenantType,
+    participantRole: sectorCfg.participantRole,
+    enabledSectors: sectorCfg.enabledSectors,
+    primarySector: sectorCfg.primarySector,
   };
 }
 

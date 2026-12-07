@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import {
   Activity,
   AlertTriangle,
@@ -41,6 +42,17 @@ import type {
   IssuedSuperadminLicenseView,
   LicensePlanId,
 } from "@/components/SuperadminLicenseGeneratorPanel";
+import {
+  AGRICULTURE_SECTOR_CODES,
+  AGRICULTURE_SECTOR_PROFILES,
+  MARKETPLACE_PARTICIPANT_ROLE_LABELS,
+  MARKETPLACE_PARTICIPANT_ROLES,
+  TENANT_BUSINESS_TYPE_LABELS,
+  TENANT_BUSINESS_TYPES,
+  type AgricultureSectorCode,
+  type MarketplaceParticipantRole,
+  type TenantBusinessType,
+} from "@/lib/agriculture/agriSectorEngine";
 
 export interface ControlPanelTenantItem {
   slug: string;
@@ -305,6 +317,9 @@ export function PlatformControlPanel({
   const [newAdminEmailTouched, setNewAdminEmailTouched] = useState(false);
   const [newPlan, setNewPlan] = useState<LicensePlanId>("enterprise");
   const [newExpiresAt, setNewExpiresAt] = useState("2027-12-31");
+  const [newTenantType, setNewTenantType] = useState<TenantBusinessType>("MARKET_COMMISSION_AGENT");
+  const [newParticipantRole, setNewParticipantRole] = useState<MarketplaceParticipantRole>("TRADER");
+  const [newEnabledSectors, setNewEnabledSectors] = useState<AgricultureSectorCode[]>(["QAT"]);
   const [issuing, setIssuing] = useState(false);
   const [issuedResult, setIssuedResult] = useState<IssuedSuperadminLicenseView | null>(null);
 
@@ -666,6 +681,9 @@ export function PlatformControlPanel({
           adminEmail: newAdminEmail.trim() || `admin@${cleanSlug}.${DEFAULT_ROOT_DOMAIN}`,
           plan: newPlan,
           expiresAt: newExpiresAt,
+          tenantType: newTenantType,
+          participantRole: newParticipantRole,
+          enabledSectors: newEnabledSectors,
         }),
       });
       if (!res.ok || !res.data?.success || !res.data.license) {
@@ -706,13 +724,13 @@ export function PlatformControlPanel({
 
         {showStandaloneLinks && (
           <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <a
+            <Link
               href="/control-panel"
               className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl bg-emerald-600 text-white font-bold text-xs hover:bg-emerald-700 transition"
             >
               <ExternalLink className="w-3.5 h-3.5" />
               <span>{isAr ? "فتح لوحة التحكم المستقلة" : "Open /control-panel"}</span>
-            </a>
+            </Link>
           </div>
         )}
       </div>
@@ -1908,6 +1926,77 @@ export function PlatformControlPanel({
                   onChange={(e) => setNewExpiresAt(e.target.value)}
                   className="w-full min-h-[42px] rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 text-xs font-mono"
                 />
+              </div>
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/40 dark:bg-emerald-950/20 p-3.5 space-y-3">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-bold mb-1">
+                  {isAr ? "نوع نشاط المنشأة" : "Tenant Business Type"}
+                </label>
+                <select
+                  value={newTenantType}
+                  onChange={(e) => setNewTenantType(e.target.value as TenantBusinessType)}
+                  className="w-full min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-xs font-bold"
+                >
+                  {TENANT_BUSINESS_TYPES.map((bt) => (
+                    <option key={bt} value={bt}>
+                      {isAr ? TENANT_BUSINESS_TYPE_LABELS[bt].ar : TENANT_BUSINESS_TYPE_LABELS[bt].en}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-bold mb-1">
+                  {isAr ? "صفة المشارك" : "Participant Role"}
+                </label>
+                <select
+                  value={newParticipantRole}
+                  onChange={(e) => setNewParticipantRole(e.target.value as MarketplaceParticipantRole)}
+                  className="w-full min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-xs font-bold"
+                >
+                  {MARKETPLACE_PARTICIPANT_ROLES.map((pr) => (
+                    <option key={pr} value={pr}>
+                      {isAr ? MARKETPLACE_PARTICIPANT_ROLE_LABELS[pr].ar : MARKETPLACE_PARTICIPANT_ROLE_LABELS[pr].en}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs font-bold mb-1.5">
+                {isAr ? "القطاعات المفعّلة للمنشأة" : "Enabled Agricultural Sectors"}
+              </label>
+              <div className="flex flex-wrap gap-2">
+                {AGRICULTURE_SECTOR_CODES.map((secCode) => {
+                  const prof = AGRICULTURE_SECTOR_PROFILES[secCode];
+                  const active = newEnabledSectors.includes(secCode);
+                  return (
+                    <button
+                      key={secCode}
+                      type="button"
+                      onClick={() =>
+                        setNewEnabledSectors((prev) =>
+                          prev.includes(secCode)
+                            ? prev.length > 1
+                              ? prev.filter((s) => s !== secCode)
+                              : prev
+                            : [...prev, secCode]
+                        )
+                      }
+                      className={`px-3 py-1.5 rounded-xl border text-xs font-extrabold transition inline-flex items-center gap-1.5 ${
+                        active
+                          ? "border-emerald-600 bg-emerald-600 text-white"
+                          : "border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+                      }`}
+                    >
+                      {active && <Check className="w-3.5 h-3.5 shrink-0" />}
+                      <span>{isAr ? prof.arName : prof.enName}</span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
           </div>

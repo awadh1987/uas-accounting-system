@@ -371,6 +371,36 @@ export async function registerOrHeartbeatDevice(
       },
     });
 
+  if (!input.isTenantAdmin && saved.status === "PENDING_APPROVAL" && input.userEmail?.trim()) {
+    try {
+      const installed = loadInstalledLicense(ctx.tenantId).license;
+      const platKey = platform === "windows" || platform === "android" ? platform : null;
+      if (installed && isCompanyLockedPayload(installed) && platKey) {
+        const seatStore = createPrismaSeatStore();
+        if (seatStore.upsertDeviceRequest) {
+          await seatStore.upsertDeviceRequest({
+            licenseId: installed.license_id,
+            userEmail: input.userEmail.trim().toLowerCase(),
+            deviceId,
+            hwid: normalizeSeatHwid(deviceId),
+            deviceName: saved.deviceLabel || `${platform.toUpperCase()} Device`,
+            platform: platKey,
+            userAgent: input.userAgent || "",
+            ipAddress: input.ipAddress || "local",
+            requestedAt: now,
+            lastSeenAt: now,
+            status: "PENDING_APPROVAL",
+            reviewedBy: null,
+            reviewedAt: null,
+            reviewNote: null,
+          });
+        }
+      }
+    } catch {
+      // Non-fatal if seat request table is unavailable in minimal test DB
+    }
+  }
+
   return {
     device: mapTenantDevice(saved, latestCursor, { ctx }),
     latestCursor,
@@ -384,12 +414,14 @@ export async function listTenantDevices(): Promise<{
   activeTenantSlug: string;
   activeTenantName: string;
   workspaceLicenseKey: string | null;
+  requireDeviceApproval: boolean;
+  unlimitedAdminDevices: boolean;
 }> {
   await ensureTenantDeviceColumns();
   const ctx = resolveWorkspaceActivationInfo();
   const seatStore = createPrismaSeatStore();
 
-  const [rows, latestCursor, activeBindings, rawSeatRequests] = await Promise.all([
+  const [rows, latestCursor, activeBindings, rawSeatRequests, settings] = await Promise.all([
     prisma.tenantDevice.findMany({
       where: { tenantSlug: ctx.tenantSlug },
       orderBy: { lastSeenAt: "desc" },
@@ -404,6 +436,9 @@ export async function listTenantDevices(): Promise<{
     ctx.workspaceLicenseKey && seatStore.listDeviceRequests
       ? seatStore.listDeviceRequests(ctx.workspaceLicenseKey).catch(() => [] as SeatDeviceRequestRecord[])
       : Promise.resolve([] as SeatDeviceRequestRecord[]),
+    prisma.systemSettings
+      .findUnique({ where: { id: "default" }, select: { requireDeviceApproval: true } })
+      .catch(() => null),
   ]);
 
   return {
@@ -430,6 +465,8 @@ export async function listTenantDevices(): Promise<{
     activeTenantSlug: ctx.tenantSlug,
     activeTenantName: ctx.tenantName,
     workspaceLicenseKey: ctx.workspaceLicenseKey,
+    requireDeviceApproval: Boolean(settings?.requireDeviceApproval),
+    unlimitedAdminDevices: true,
   };
 }
 

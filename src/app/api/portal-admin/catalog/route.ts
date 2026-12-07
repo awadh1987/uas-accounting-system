@@ -4,6 +4,7 @@ import { authorizeApiAction, corsOptionsResponse, jsonError } from "@/lib/apiHel
 import { ensurePortalSchemaReady } from "@/lib/clientPortal/ensurePortalSchema";
 import { resolveRequestTenantScope } from "@/lib/clientPortal/clientAuth";
 import {
+  computeClientCatalogBoardStats,
   deleteStaffCatalogBoardItem,
   listStaffCatalogBoard,
   seedCatalogBoardFromInventory,
@@ -14,6 +15,15 @@ import {
   publishHarvestBatchesToCatalogBoard,
   syncPublishedCatalogStockTx,
 } from "@/lib/clientPortal/catalogStockSync";
+import {
+  assertInternalSectorAccess,
+  isAgricultureSectorCode,
+  SectorIsolationError,
+} from "@/lib/agriculture/agriSectorEngine";
+import {
+  getActiveTenantSectorConfig,
+  isSectorItemVisibleForTenantInternalPortal,
+} from "@/lib/agriculture/sectorWorkspaceServer";
 
 export const dynamic = "force-dynamic";
 
@@ -33,12 +43,27 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     if (!auth.ok) return auth.response;
 
     const scope = resolveRequestTenantScope(req);
-    const data = await listStaffCatalogBoard();
+    const [data, sectorCfg] = await Promise.all([
+      listStaffCatalogBoard(),
+      getActiveTenantSectorConfig(),
+    ]);
+
+    const items = data.items.filter((it) =>
+      isSectorItemVisibleForTenantInternalPortal(it.sectorType, sectorCfg)
+    );
+    const inventorySuggestions = data.inventorySuggestions.filter((it) =>
+      isSectorItemVisibleForTenantInternalPortal(it.sectorType, sectorCfg)
+    );
+    const stats = computeClientCatalogBoardStats(items.filter((i) => i.isPublished));
 
     return NextResponse.json({
       success: true,
       tenantSlug: scope.tenantSlug,
-      ...data,
+      enabledSectors: sectorCfg.enabledSectors,
+      primarySector: sectorCfg.primarySector,
+      items,
+      stats,
+      inventorySuggestions,
     });
   } catch (err) {
     console.error("GET /api/portal-admin/catalog error:", err);
@@ -148,6 +173,24 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       });
     }
 
+    const sectorCfg = await getActiveTenantSectorConfig();
+    const rawRequestedSector = body.sectorType ? String(body.sectorType).trim().toUpperCase() : "";
+    if (rawRequestedSector && isAgricultureSectorCode(rawRequestedSector)) {
+      try {
+        assertInternalSectorAccess(sectorCfg.scope, rawRequestedSector, "portal_admin_catalog:UPSERT");
+      } catch (e) {
+        if (e instanceof SectorIsolationError) {
+          return jsonError(e.message, e.status);
+        }
+        throw e;
+      }
+    }
+    const effectiveSectorType = rawRequestedSector
+      ? rawRequestedSector
+      : sectorCfg.scope.isSpecializedSingleSector
+      ? sectorCfg.primarySector
+      : undefined;
+
     const item = await upsertStaffCatalogBoardItem({
       id: body.id ? String(body.id) : undefined,
       inventoryItemId: body.inventoryItemId ? String(body.inventoryItemId) : null,
@@ -159,7 +202,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       titleEn: body.titleEn ? String(body.titleEn) : null,
       gradeLabel: body.gradeLabel ? String(body.gradeLabel) : undefined,
       categoryLabel: body.categoryLabel ? String(body.categoryLabel) : undefined,
-      sectorType: body.sectorType ? String(body.sectorType) : undefined,
+      sectorType: effectiveSectorType,
       categoryGroup: body.categoryGroup ? String(body.categoryGroup) : undefined,
       saleMode: body.saleMode ? String(body.saleMode) : undefined,
       unitCode: body.unitCode ? String(body.unitCode) : undefined,

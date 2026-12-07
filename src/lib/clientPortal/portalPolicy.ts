@@ -10,6 +10,24 @@
 export type SectorType = "HARVEST" | "COMMERCIAL";
 export type SectorMode = "BOTH" | "HARVEST_ONLY" | "COMMERCIAL_ONLY";
 
+const AGRI_SECTOR_CODES_FOR_PORTAL = [
+  "QAT",
+  "VEGETABLES",
+  "FRUITS",
+  "CROPS_GRAINS",
+  "LIVESTOCK",
+  "DAIRY",
+  "HERBS_SPICES_INPUTS",
+] as const;
+
+export function expandAllowedRequestSectors(sectors: SectorType[]): string[] {
+  const out = new Set<string>(sectors);
+  if (out.has("HARVEST")) {
+    for (const c of AGRI_SECTOR_CODES_FOR_PORTAL) out.add(c);
+  }
+  return Array.from(out);
+}
+
 export const SECTOR_LABEL_AR: Record<SectorType, string> = {
   HARVEST: "القطاع الزراعي",
   COMMERCIAL: "القطاع التجاري",

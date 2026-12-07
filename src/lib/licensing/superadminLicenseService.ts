@@ -11,7 +11,7 @@ import {
   resolveLicenseDataDirectory,
   resolveWritableProjectRoot,
 } from "@/lib/licensing/verifier";
-import { defaultPrisma } from "@/lib/prisma";
+import { defaultPrisma, prisma } from "@/lib/prisma";
 import {
   buildTenantWorkspaceUrl,
   ensureRegistryInitialized,
@@ -21,8 +21,11 @@ import {
   listRegisteredTenants,
   normalizeTenantId,
   resetRegistryForTests,
+  runWithTenant,
+  updateTenantMetadata,
   validateTenantSlug,
 } from "@/lib/tenant";
+import { saveTenantSectorOnboardingTx } from "@/lib/agriculture/sectorWorkspaceServer";
 
 const execFileAsync = promisify(execFile);
 
@@ -518,6 +521,34 @@ export async function issueSuperadminTenantLicense(rawInput: Record<string, unkn
   // Refresh in-memory registry so the running process immediately recognizes the new subdomain
   resetRegistryForTests();
   ensureRegistryInitialized();
+
+  const rawSectorsInput = Array.isArray(rawInput.selectedSectors)
+    ? rawInput.selectedSectors
+    : Array.isArray(rawInput.enabledSectors)
+    ? rawInput.enabledSectors
+    : null;
+  if (rawInput.tenantType || rawInput.participantRole || (rawSectorsInput && rawSectorsInput.length > 0)) {
+    const normTid = normalizeTenantId(slug);
+    const savedCfg = await runWithTenant(normTid, async () =>
+      prisma.$transaction(async (tx) =>
+        saveTenantSectorOnboardingTx(tx, {
+          tenantId: normTid,
+          tenantType: rawInput.tenantType,
+          participantRole: rawInput.participantRole,
+          selectedSectors: rawSectorsInput,
+          strictSectorIsolation: true,
+          provisionInfrastructure: true,
+        })
+      )
+    );
+    updateTenantMetadata(slug, {
+      tenantType: savedCfg.tenantType,
+      participantRole: savedCfg.participantRole,
+      enabledSectors: savedCfg.enabledSectors,
+      primarySector: savedCfg.primarySector,
+    });
+    mirrorArtifactsToStandalone(projectRoot, slug);
+  }
 
   const slugUasPath = path.join(/*turbopackIgnore: true*/ dataDir, "licenses", slug, `${slug}.uas`);
   const slugTxtPath = path.join(/*turbopackIgnore: true*/ dataDir, "licenses", slug, `${slug}.uaskey.txt`);

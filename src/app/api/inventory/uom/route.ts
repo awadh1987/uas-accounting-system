@@ -8,14 +8,16 @@ import { hasGranularPermission } from "@/lib/permissions";
 export const dynamic = "force-dynamic";
 
 export async function ensureDefaultUomsSeeded() {
-  const count = await prisma.unitOfMeasure.count();
-  if (count > 0) return;
+  const existing = await prisma.unitOfMeasure.findMany({ select: { code: true } });
+  const existingCodes = new Set(existing.map((u) => u.code.toUpperCase()));
   for (const u of DEFAULT_UOMS) {
-    await prisma.unitOfMeasure.upsert({
-      where: { code: u.code },
-      update: {},
-      create: u,
-    });
+    if (!existingCodes.has(u.code.toUpperCase())) {
+      await prisma.unitOfMeasure.upsert({
+        where: { code: u.code },
+        update: {},
+        create: u,
+      });
+    }
   }
 }
 

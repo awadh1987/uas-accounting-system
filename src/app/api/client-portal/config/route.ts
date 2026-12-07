@@ -3,9 +3,13 @@ import { prisma, withTenantRoute } from "@/lib/prisma";
 import { corsOptionsResponse, jsonError } from "@/lib/apiHelpers";
 import { ensurePortalSchemaReady } from "@/lib/clientPortal/ensurePortalSchema";
 import { resolveRequestTenantScope } from "@/lib/clientPortal/clientAuth";
-import { listPublishedClientCatalogBoard } from "@/lib/clientPortal/catalogBoard";
+import { computeClientCatalogBoardStats, listPublishedClientCatalogBoard } from "@/lib/clientPortal/catalogBoard";
 import { getTenantFormConfig } from "@/lib/clientPortal/portalConfig";
 import { resolveEffectiveBrandInfo } from "@/lib/branding";
+import {
+  getActiveTenantSectorConfig,
+  isSectorItemVisibleForTenantInternalPortal,
+} from "@/lib/agriculture/sectorWorkspaceServer";
 
 export const dynamic = "force-dynamic";
 
@@ -22,7 +26,7 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
   try {
     await ensurePortalSchemaReady();
     const scope = resolveRequestTenantScope(req);
-    const [formConfig, profile, catalogItems, publishedBoard] = await Promise.all([
+    const [formConfig, profile, catalogItemsRaw, publishedBoard, sectorCfg] = await Promise.all([
       getTenantFormConfig(),
       prisma.enterpriseProfile.findUnique({ where: { id: "default" } }).catch(() => null),
       prisma.inventoryItem.findMany({
@@ -50,13 +54,24 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
         take: 150,
       }),
       listPublishedClientCatalogBoard(),
+      getActiveTenantSectorConfig(),
     ]);
+
+    const filteredBoardItems = publishedBoard.items.filter((it) =>
+      isSectorItemVisibleForTenantInternalPortal(it.sectorType, sectorCfg)
+    );
+    const catalogItems = catalogItemsRaw.filter((it) =>
+      isSectorItemVisibleForTenantInternalPortal(it.sectorType, sectorCfg)
+    );
 
     const brand = resolveEffectiveBrandInfo(profile, scope.tenantSlug === "default" ? null : scope.tenantSlug);
 
     return NextResponse.json({
       success: true,
       tenantSlug: scope.tenantSlug,
+      enabledSectors: sectorCfg.enabledSectors,
+      primarySector: sectorCfg.primarySector,
+      isSpecializedSingleSector: sectorCfg.scope.isSpecializedSingleSector,
       tenantNameAr: profile?.legalNameAr || "النظام المحاسبي الموحد",
       tenantNameEn: profile?.legalNameEn || "Unified Accounting System",
       brandColor: profile?.brandColor || "#059669",
@@ -64,8 +79,8 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
       contactPhone: profile?.contactPhone || "",
       contactAddress: profile?.contactAddress || "",
       formConfig,
-      boardItems: publishedBoard.items,
-      boardStats: publishedBoard.stats,
+      boardItems: filteredBoardItems,
+      boardStats: computeClientCatalogBoardStats(filteredBoardItems),
       items: catalogItems.map((it) => {
         const basePrice = Number(it.wholesalePrice || it.retailPrice || 0);
         const unitPrices: Record<string, number> = {};

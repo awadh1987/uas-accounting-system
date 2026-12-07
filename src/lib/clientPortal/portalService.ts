@@ -25,6 +25,7 @@ import {
   type ClientAccountAction,
   type SectorMode,
 } from "@/lib/clientPortal/portalPolicy";
+import { isAgricultureSectorCode, YEMENI_AGRI_UNITS } from "@/lib/agriculture/agriSectorEngine";
 import { emitNotification } from "@/lib/notifications/notificationService";
 import {
   consumeClientResetRateLimit,
@@ -723,7 +724,7 @@ export async function authenticateClientPortalAccount(params: {
 
       const unitLabel = isOtherUnit
         ? customUnitLabel || "أخرى"
-        : String(raw.unitLabel || unitOption?.labelAr || "علاقية قات").trim();
+        : String(raw.unitLabel || unitOption?.labelAr || YEMENI_AGRI_UNITS[unitCode]?.arLabel || "علاقية قات").trim();
       const { totalAmount: lineTotal } = computeSaleTotals(qty, unitPrice, 0);
       const validExistingId =
         raw.id && opts?.allowedLineIds?.has(String(raw.id)) ? String(raw.id) : undefined;
@@ -775,10 +776,14 @@ export async function authenticateClientPortalAccount(params: {
       (account as { sectorMode?: string | null }).sectorMode,
       tenantCfg.defaultSectorMode
     );
-    const sectorType = assertSectorAllowed(
+    const requestedSectorRaw = String(params.sectorType || "").trim().toUpperCase();
+    const policySectorType = assertSectorAllowed(
       effectiveSectorMode,
-      String(params.sectorType || "").trim() ? params.sectorType : lockedSectorForMode(effectiveSectorMode) || "HARVEST"
+      requestedSectorRaw ? requestedSectorRaw : lockedSectorForMode(effectiveSectorMode) || "HARVEST"
     );
+    const sectorType = isAgricultureSectorCode(requestedSectorRaw)
+      ? requestedSectorRaw
+      : policySectorType;
     const submissionType =
       String(params.submissionType || "").trim() === "client_goods_registration"
         ? "client_goods_registration"

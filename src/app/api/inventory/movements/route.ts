@@ -16,6 +16,15 @@ import { syncPublishedCatalogStockTx } from "@/lib/clientPortal/catalogStockSync
 import { formatIsoToDmyTime } from "@/lib/uiFormatters";
 
 import { convertToBaseQty } from "@/lib/multiUnitInventoryEngine";
+import {
+  assertInternalSectorAccess,
+  assertSameSectorIsolation,
+  isAgricultureSectorCode,
+  parseWarehouseSectorLocation,
+  resolveSectorCostCenterCode,
+  SectorIsolationError,
+} from "@/lib/agriculture/agriSectorEngine";
+import { getActiveTenantSectorConfig } from "@/lib/agriculture/sectorWorkspaceServer";
 
 export const dynamic = "force-dynamic";
 
@@ -25,11 +34,18 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     const auth = await authorizeApiAction({}, req, { moduleId: "inventory" });
     if (!auth.ok) return auth.response;
 
+    const sectorCfg = await getActiveTenantSectorConfig();
     const itemId = req.nextUrl.searchParams.get("itemId")?.trim() || undefined;
     const warehouseId = req.nextUrl.searchParams.get("warehouseId")?.trim() || undefined;
     const rawSector = (req.nextUrl.searchParams.get("sectorType") || "").trim().toUpperCase();
     const sectorType =
-      rawSector === "COMMERCIAL" || rawSector === "HARVEST" ? rawSector : undefined;
+      rawSector === "COMMERCIAL" || rawSector === "HARVEST" || isAgricultureSectorCode(rawSector)
+        ? rawSector
+        : undefined;
+
+    if (sectorType && isAgricultureSectorCode(sectorType) && sectorCfg.strictSectorIsolation) {
+      assertInternalSectorAccess(sectorCfg.scope, sectorType, "inventory_movements:GET");
+    }
 
     const movements = await prisma.stockMovement.findMany({
       where: {
@@ -46,7 +62,17 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
       },
     });
 
-    const formatted = movements.map((m) => ({
+    const allowedSet = new Set<string>(sectorCfg.enabledSectors);
+    const scopedMovements = movements.filter((m) => {
+      if (!sectorCfg.strictSectorIsolation) return true;
+      const st = String(m.item?.sectorType || "").trim().toUpperCase();
+      if (isAgricultureSectorCode(st)) {
+        return allowedSet.has(st);
+      }
+      return true;
+    });
+
+    const formatted = scopedMovements.map((m) => ({
       ...m,
       enteredQty: Number(m.enteredQty),
       factorToBase: Number(m.factorToBase),
@@ -59,6 +85,9 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
 
     return NextResponse.json({ movements: formatted });
   } catch (error) {
+    if (error instanceof SectorIsolationError) {
+      return jsonError(error.message, error.status);
+    }
     console.error("GET /api/inventory/movements error:", error);
     return jsonError("تعذر تحميل حركات المخزون / Failed to load stock movements", 500);
   }
@@ -147,8 +176,34 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
 
         const absBaseQty = convertToBaseQty(enteredQty, factorToBase);
         const baseQtyDelta = isOutgoing ? -absBaseQty : absBaseQty;
-        const whForCc = await tx.warehouse.findUnique({ where: { id: warehouseId }, select: { costCenterId: true } });
-        const resolvedCostCenterId = body.costCenterId ? String(body.costCenterId) : whForCc?.costCenterId ?? null;
+        const whForCc = await tx.warehouse.findUnique({
+          where: { id: warehouseId },
+          select: { code: true, location: true, costCenterId: true },
+        });
+        const itemSectorRaw = String(item.sectorType || "").trim().toUpperCase();
+        const sectorCfg = await getActiveTenantSectorConfig(tx);
+        if (isAgricultureSectorCode(itemSectorRaw)) {
+          if (sectorCfg.strictSectorIsolation) {
+            assertInternalSectorAccess(sectorCfg.scope, itemSectorRaw, "inventory_movements:POST");
+          }
+          if (whForCc) {
+            const whMeta = parseWarehouseSectorLocation(whForCc.location, whForCc.code);
+            if (whMeta.sectorCode) {
+              assertSameSectorIsolation(whMeta.sectorCode, itemSectorRaw, `movement:${whForCc.code}`);
+            }
+          }
+        }
+        let sectorCostCenterId: string | null = null;
+        if (!body.costCenterId && !whForCc?.costCenterId && isAgricultureSectorCode(itemSectorRaw)) {
+          const ccRow = await tx.costCenter.findUnique({
+            where: { code: resolveSectorCostCenterCode(itemSectorRaw) },
+            select: { id: true },
+          });
+          sectorCostCenterId = ccRow?.id ?? null;
+        }
+        const resolvedCostCenterId = body.costCenterId
+          ? String(body.costCenterId)
+          : whForCc?.costCenterId ?? sectorCostCenterId ?? null;
         const projectId = body.projectId ? String(body.projectId).trim() : null;
         const postGl = body.postGl !== false;
         const contraAccountCode = body.contraAccountCode ? String(body.contraAccountCode).trim() : undefined;
@@ -176,6 +231,10 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
               costCenterId: resolvedCostCenterId,
               notes: body.notes ? String(body.notes) : null,
               date: moveDate,
+              allocationMode:
+                String(body.allocationMode || "").trim().toUpperCase() === "FEFO"
+                  ? "FEFO"
+                  : "FIFO",
               postGl,
               contraAccountCode,
               contraAccountId,
@@ -279,6 +338,9 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
 
       return NextResponse.json({ success: true, ...result }, { status: 201 });
     } catch (error) {
+      if (error instanceof SectorIsolationError) {
+        return jsonError(error.message, error.status);
+      }
       console.error("POST /api/inventory/movements error:", error);
       return jsonError("تعذر تسجيل الحركة المخزنية / Failed to record stock movement", 500);
     }

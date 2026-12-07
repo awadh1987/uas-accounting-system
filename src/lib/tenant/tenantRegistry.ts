@@ -24,6 +24,10 @@ export interface TenantMetadata {
   createdAt: string;
   updatedAt: string;
   maxSeats?: number;
+  tenantType?: string;
+  participantRole?: string;
+  enabledSectors?: string[];
+  primarySector?: string;
 }
 
 const inMemoryRegistry = new Map<string, TenantMetadata>();
@@ -477,6 +481,10 @@ export function updateTenantMetadata(
       | "nameEn"
       | "showOnHomepage"
       | "isolationMode"
+      | "tenantType"
+      | "participantRole"
+      | "enabledSectors"
+      | "primarySector"
     >
   >
 ): TenantMetadata | null {
@@ -498,6 +506,10 @@ export function updateTenantMetadata(
     ...(patch.nameEn !== undefined ? { nameEn: patch.nameEn } : {}),
     ...(patch.showOnHomepage !== undefined ? { showOnHomepage: Boolean(patch.showOnHomepage) } : {}),
     ...(patch.isolationMode !== undefined ? { isolationMode: patch.isolationMode } : {}),
+    ...(patch.tenantType !== undefined ? { tenantType: patch.tenantType } : {}),
+    ...(patch.participantRole !== undefined ? { participantRole: patch.participantRole } : {}),
+    ...(patch.enabledSectors !== undefined ? { enabledSectors: patch.enabledSectors } : {}),
+    ...(patch.primarySector !== undefined ? { primarySector: patch.primarySector } : {}),
     updatedAt: new Date().toISOString(),
   };
 
@@ -564,6 +576,10 @@ export function registerTenant(params: {
   allowedModes?: ("local" | "lan" | "cloud")[];
   maxSeats?: number;
   schemaOrDb?: string;
+  tenantType?: string;
+  participantRole?: string;
+  enabledSectors?: string[];
+  primarySector?: string;
 }): TenantMetadata {
   ensureRegistryInitialized();
   const normId = normalizeTenantId(params.tenantId);
@@ -642,6 +658,16 @@ export function registerTenant(params: {
     createdAt: existing?.createdAt || now,
     updatedAt: now,
     maxSeats: params.maxSeats ?? existing?.maxSeats ?? 10,
+    ...(params.tenantType ?? existing?.tenantType ? { tenantType: params.tenantType ?? existing?.tenantType } : {}),
+    ...(params.participantRole ?? existing?.participantRole
+      ? { participantRole: params.participantRole ?? existing?.participantRole }
+      : {}),
+    ...(params.enabledSectors ?? existing?.enabledSectors
+      ? { enabledSectors: params.enabledSectors ?? existing?.enabledSectors }
+      : {}),
+    ...(params.primarySector ?? existing?.primarySector
+      ? { primarySector: params.primarySector ?? existing?.primarySector }
+      : {}),
   };
 
   indexTenantMetadata(meta);
@@ -664,6 +690,10 @@ export function ensureTenantRegistered(
     sqliteDbPath?: string;
     allowedModes?: ("local" | "lan" | "cloud")[];
     maxSeats?: number;
+    tenantType?: string;
+    participantRole?: string;
+    enabledSectors?: string[];
+    primarySector?: string;
   }
 ): TenantMetadata {
   ensureRegistryInitialized();
@@ -721,6 +751,22 @@ export function ensureTenantRegistered(
       existing.maxSeats = extra.maxSeats;
       changed = true;
     }
+    if (extra?.tenantType && extra.tenantType !== existing.tenantType) {
+      existing.tenantType = extra.tenantType;
+      changed = true;
+    }
+    if (extra?.participantRole && extra.participantRole !== existing.participantRole) {
+      existing.participantRole = extra.participantRole;
+      changed = true;
+    }
+    if (extra?.enabledSectors && JSON.stringify(extra.enabledSectors) !== JSON.stringify(existing.enabledSectors)) {
+      existing.enabledSectors = extra.enabledSectors;
+      changed = true;
+    }
+    if (extra?.primarySector && extra.primarySector !== existing.primarySector) {
+      existing.primarySector = extra.primarySector;
+      changed = true;
+    }
     if (!existing.postgresDb && existing.isolationMode !== "POOLED_RLS") {
       const expectedSchemaOrDb = resolveSchemaOrDbIdentifier(normId);
       if (existing.schemaOrDb !== expectedSchemaOrDb) {
@@ -750,5 +796,9 @@ export function ensureTenantRegistered(
     sqliteDbPath: extra?.sqliteDbPath,
     allowedModes: extra?.allowedModes,
     maxSeats: extra?.maxSeats,
+    tenantType: extra?.tenantType,
+    participantRole: extra?.participantRole,
+    enabledSectors: extra?.enabledSectors,
+    primarySector: extra?.primarySector,
   });
 }

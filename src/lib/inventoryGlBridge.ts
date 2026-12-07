@@ -6,6 +6,7 @@ import {
   computeWeightedAverageCost,
 } from "@/lib/multiUnitInventoryEngine";
 import { dAdd, dDiv, dMul, dSub, round4Decimal } from "@/lib/decimalMath";
+import { parseLotGradeMeta } from "@/lib/agriculture/agriSectorEngine";
 
 export interface StockPostJournalFn {
   (input: {
@@ -79,6 +80,7 @@ export async function recordStockLayerInTx(
     costCenterId?: string | null;
     notes?: string | null;
     date?: Date;
+    allocationMode?: "FIFO" | "FEFO";
     postGl?: boolean;
     contraAccountId?: string;
     contraAccountCode?: string;
@@ -220,6 +222,7 @@ export async function consumeStockLayersOutTx(
     costCenterId?: string | null;
     notes?: string | null;
     date?: Date;
+    allocationMode?: "FIFO" | "FEFO";
     postGl?: boolean;
     contraAccountId?: string;
     contraAccountCode?: string;
@@ -250,8 +253,8 @@ export async function consumeStockLayersOutTx(
   let totalCost = 0;
   let remainingToConsume = params.qtyBase;
 
-  // Always deplete open FIFO lots; under FIFO use exact lot unitCost, under WAC value at prevAvgCost
-  const openLots = await tx.inventoryLot.findMany({
+  // Always deplete open FIFO/FEFO lots; under FIFO/FEFO use exact lot unitCost, under WAC value at prevAvgCost
+  const rawOpenLots = await tx.inventoryLot.findMany({
     where: {
       itemId: item.id,
       warehouseId: params.warehouseId,
@@ -259,6 +262,17 @@ export async function consumeStockLayersOutTx(
     },
     orderBy: [{ receivedDate: "asc" }, { createdAt: "asc" }],
   });
+  const openLots =
+    params.allocationMode === "FEFO"
+      ? rawOpenLots.slice().sort((a, b) => {
+          const aExpRaw = parseLotGradeMeta(a.grade).meta.expiresAt;
+          const bExpRaw = parseLotGradeMeta(b.grade).meta.expiresAt;
+          const aExp = aExpRaw ? new Date(aExpRaw).getTime() : Number.MAX_SAFE_INTEGER;
+          const bExp = bExpRaw ? new Date(bExpRaw).getTime() : Number.MAX_SAFE_INTEGER;
+          if (aExp !== bExp) return aExp - bExp;
+          return a.receivedDate.getTime() - b.receivedDate.getTime();
+        })
+      : rawOpenLots;
 
   if (settings.costingMethod === "FIFO" && openLots.length > 0) {
     for (const lot of openLots) {

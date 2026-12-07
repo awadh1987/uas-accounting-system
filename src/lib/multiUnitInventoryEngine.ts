@@ -14,6 +14,15 @@ export const DEFAULT_UOMS: UomSeedDef[] = [
   { code: "KG", nameAr: "كجم", nameEn: "Kilogram", isBaseDefault: false, isCustom: false },
   { code: "GRAM", nameAr: "جرام", nameEn: "Gram", isBaseDefault: false, isCustom: false },
   { code: "TON", nameAr: "طن", nameEn: "Metric Ton", isBaseDefault: false, isCustom: false },
+  { code: "ALAQIYAH", nameAr: "علاقية", nameEn: "Alaqiyah Bundle", isBaseDefault: false, isCustom: false },
+  { code: "RABTAH", nameAr: "ربطة", nameEn: "Bundle (Rabta)", isBaseDefault: false, isCustom: false },
+  { code: "CRATE", nameAr: "صندوق", nameEn: "Produce Crate", isBaseDefault: false, isCustom: false },
+  { code: "SACK", nameAr: "جوال", nameEn: "Sack (Jowal)", isBaseDefault: false, isCustom: false },
+  { code: "QUFFAH", nameAr: "قفة", nameEn: "Woven Basket (Quffah)", isBaseDefault: false, isCustom: false },
+  { code: "HEAD", nameAr: "رأس", nameEn: "Livestock Head", isBaseDefault: false, isCustom: false },
+  { code: "HERD_LOT", nameAr: "قطيع", nameEn: "Livestock Herd / Batch", isBaseDefault: false, isCustom: false },
+  { code: "LIVE_KG", nameAr: "كجم وزن حي", nameEn: "Live-Weight Kilogram", isBaseDefault: false, isCustom: false },
+  { code: "LITER", nameAr: "لتر", nameEn: "Liter (Milk / Dairy)", isBaseDefault: false, isCustom: false },
 ];
 
 export const DEFAULT_CATEGORIES = [

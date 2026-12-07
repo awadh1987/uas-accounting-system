@@ -449,6 +449,10 @@ export interface UasSystemSettings {
   defaultDeviceSyncMode?: "AUTO" | "MANUAL" | string;
   requireDeviceApproval?: boolean;
   diskAlertThresholdPercent?: number;
+  tenantType?: string;
+  participantRole?: string;
+  enabledSectors?: string[];
+  primarySector?: string;
 }
 
 export interface UasBootstrapState {
@@ -621,6 +625,16 @@ export interface UasTenantAdminConfig {
   showPublicMetrics: boolean;
   showPublicVerify: boolean;
   showOnHomepage?: boolean;
+  tenantType?: string;
+  participantRole?: string;
+  enabledSectors?: string[];
+  primarySector?: string;
+  isolatedScopes?: {
+    warehouses: string[];
+    inventory: string[];
+    lots: string[];
+    ledger: string[];
+  };
 }
 
 export interface ExtractedDocumentLine {

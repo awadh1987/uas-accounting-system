@@ -1,7 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma, withTenantRoute } from "@/lib/prisma";
 import { corsOptionsResponse, jsonError } from "@/lib/apiHelpers";
-import { isSectorAllowed, portalErrorStatus, stripPolicyPrefix } from "@/lib/clientPortal/portalPolicy";
+import {
+  expandAllowedRequestSectors,
+  isSectorAllowed,
+  portalErrorStatus,
+  stripPolicyPrefix,
+} from "@/lib/clientPortal/portalPolicy";
 import { ensurePortalSchemaReady } from "@/lib/clientPortal/ensurePortalSchema";
 import { resolveAuthenticatedClient } from "@/lib/clientPortal/clientAuth";
 import {
@@ -49,7 +54,7 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
       ...(!includeArchived ? { isArchivedByClient: false } : {}),
       ...(sectorType && sectorType !== "ALL"
         ? { sectorType }
-        : { sectorType: { in: sectorAccess.allowedSectors } }),
+        : { sectorType: { in: expandAllowedRequestSectors(sectorAccess.allowedSectors) } }),
       ...(fromDate || toDate
         ? {
           createdAt: {

@@ -15,6 +15,10 @@ import {
   deleteTenantBrandAssetFile,
   saveTenantBrandAssetFile,
 } from "@/lib/brandingAssets";
+import {
+  resolveTenantSectorConfigFromRecords,
+  saveTenantSectorOnboardingTx,
+} from "@/lib/agriculture/sectorWorkspaceServer";
 import type { UasTenantAdminConfig } from "@/types/uas";
 
 export const dynamic = "force-dynamic";
@@ -26,6 +30,11 @@ function buildTenantAdminConfig(params: {
   settings: Awaited<ReturnType<typeof prisma.systemSettings.findUnique>>;
 }): UasTenantAdminConfig {
   const { tenantId, slug, profile, settings } = params;
+  const sectorCfg = resolveTenantSectorConfigFromRecords({
+    tenantId,
+    tenantAdminConfigJson: settings?.tenantAdminConfigJson,
+    tenantMeta: getTenantMetadata(tenantId),
+  });
   return {
     tenantId,
     slug,
@@ -57,6 +66,16 @@ function buildTenantAdminConfig(params: {
     showPublicMetrics: profile?.showPublicMetrics ?? true,
     showPublicVerify: profile?.showPublicVerify ?? true,
     showOnHomepage: getTenantMetadata(tenantId)?.showOnHomepage !== false,
+    tenantType: sectorCfg.tenantType,
+    participantRole: sectorCfg.participantRole,
+    enabledSectors: sectorCfg.enabledSectors,
+    primarySector: sectorCfg.primarySector,
+    isolatedScopes: {
+      warehouses: sectorCfg.onboarding.isolatedWarehouseScopes,
+      inventory: sectorCfg.onboarding.isolatedInventoryScopes,
+      lots: sectorCfg.onboarding.isolatedLotScopes,
+      ledger: sectorCfg.onboarding.isolatedLedgerScopes,
+    },
   };
 }
 
@@ -113,10 +132,10 @@ async function handleSaveTenantConfig(req: NextRequest) {
         lockedLicense.company_name as string,
         existingProfile
           ? {
-              legalNameAr: existingProfile.legalNameAr,
-              legalNameEn: existingProfile.legalNameEn,
-              isConfigured: existingProfile.isConfigured,
-            }
+            legalNameAr: existingProfile.legalNameAr,
+            legalNameEn: existingProfile.legalNameEn,
+            isConfigured: existingProfile.isConfigured,
+          }
           : null,
         { legalNameAr, legalNameEn }
       );
@@ -146,8 +165,8 @@ async function handleSaveTenantConfig(req: NextRequest) {
       body.periodLockDate === null || body.periodLockDate === ""
         ? null
         : typeof body.periodLockDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.periodLockDate.trim())
-        ? body.periodLockDate.trim()
-        : undefined;
+          ? body.periodLockDate.trim()
+          : undefined;
 
     const rawLogoInput =
       body.logoUrl !== undefined ? (body.logoUrl ? String(body.logoUrl).trim() : null) : undefined;
@@ -214,38 +233,38 @@ async function handleSaveTenantConfig(req: NextRequest) {
           ...(strOpt("brandColor") ? { brandColor: strOpt("brandColor") } : {}),
           ...(resetBrand
             ? {
-                logoUrl: "/uas-logo.png",
-                faviconUrl: null,
-                enterpriseLogoCustomUrl: null,
-                enterpriseLogoStyle: "agri-leaf",
-                showEnterpriseLogo: false,
-                showUasLogo: true,
-                uasLogoStyle: "official-brand",
-                uasLogoCustomUrl: "/uas-logo.png",
-                taglineAr: "",
-                taglineEn: "",
-              }
+              logoUrl: "/uas-logo.png",
+              faviconUrl: null,
+              enterpriseLogoCustomUrl: null,
+              enterpriseLogoStyle: "agri-leaf",
+              showEnterpriseLogo: false,
+              showUasLogo: true,
+              uasLogoStyle: "official-brand",
+              uasLogoCustomUrl: "/uas-logo.png",
+              taglineAr: "",
+              taglineEn: "",
+            }
             : {
-                ...(resolvedLogoUrl !== undefined
-                  ? {
-                      logoUrl: resolvedLogoUrl || "/uas-logo.png",
-                      ...(resolvedLogoUrl && resolvedLogoUrl !== "/uas-logo.png"
-                        ? {
-                            enterpriseLogoCustomUrl: resolvedLogoUrl,
-                            enterpriseLogoStyle: "custom",
-                            showEnterpriseLogo: true,
-                          }
-                        : {
-                            enterpriseLogoCustomUrl: null,
-                            enterpriseLogoStyle: "agri-leaf",
-                            showEnterpriseLogo: false,
-                          }),
+              ...(resolvedLogoUrl !== undefined
+                ? {
+                  logoUrl: resolvedLogoUrl || "/uas-logo.png",
+                  ...(resolvedLogoUrl && resolvedLogoUrl !== "/uas-logo.png"
+                    ? {
+                      enterpriseLogoCustomUrl: resolvedLogoUrl,
+                      enterpriseLogoStyle: "custom",
+                      showEnterpriseLogo: true,
                     }
-                  : {}),
-                ...(resolvedFaviconUrl !== undefined ? { faviconUrl: resolvedFaviconUrl } : {}),
-                ...(strOpt("taglineAr") !== undefined ? { taglineAr: strOpt("taglineAr") } : {}),
-                ...(strOpt("taglineEn") !== undefined ? { taglineEn: strOpt("taglineEn") } : {}),
-              }),
+                    : {
+                      enterpriseLogoCustomUrl: null,
+                      enterpriseLogoStyle: "agri-leaf",
+                      showEnterpriseLogo: false,
+                    }),
+                }
+                : {}),
+              ...(resolvedFaviconUrl !== undefined ? { faviconUrl: resolvedFaviconUrl } : {}),
+              ...(strOpt("taglineAr") !== undefined ? { taglineAr: strOpt("taglineAr") } : {}),
+              ...(strOpt("taglineEn") !== undefined ? { taglineEn: strOpt("taglineEn") } : {}),
+            }),
           ...(strOpt("welcomeNoticeAr") !== undefined
             ? { welcomeNoticeAr: strOpt("welcomeNoticeAr") }
             : {}),
@@ -337,7 +356,25 @@ async function handleSaveTenantConfig(req: NextRequest) {
       if (boolOpt("showOnHomepage") !== undefined && meta?.slug) {
         updateTenantMetadata(meta.slug, { showOnHomepage: boolOpt("showOnHomepage") });
       }
-      return { profile: savedProfile, settings: savedSettings };
+      const hasSectorChange =
+        body.tenantType !== undefined ||
+        body.participantRole !== undefined ||
+        Array.isArray(body.enabledSectors) ||
+        Array.isArray(body.selectedSectors);
+      let finalSettings = savedSettings;
+      if (hasSectorChange) {
+        await saveTenantSectorOnboardingTx(tx, {
+          tenantId,
+          tenantType: body.tenantType,
+          participantRole: body.participantRole,
+          selectedSectors: body.enabledSectors ?? body.selectedSectors,
+          strictSectorIsolation: true,
+          actorUserId: auth.actor.userId,
+          provisionInfrastructure: true,
+        });
+        finalSettings = (await tx.systemSettings.findUnique({ where: { id: "default" } })) ?? savedSettings;
+      }
+      return { profile: savedProfile, settings: finalSettings };
     });
 
     const slug = profile.tenantSlug || meta?.slug || tenantId;

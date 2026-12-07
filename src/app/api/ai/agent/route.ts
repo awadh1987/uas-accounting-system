@@ -29,6 +29,7 @@ import {
   retrieveServerCopilotMemories,
 } from "@/lib/ai/copilotMemoryStore";
 import { learnFromCopilotTurn } from "@/lib/ai/copilotLearner";
+import { getActiveTenantSectorConfig } from "@/lib/agriculture/sectorWorkspaceServer";
 
 export const dynamic = "force-dynamic";
 
@@ -139,11 +140,18 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       return true;
     });
 
+    const sectorCfg = await getActiveTenantSectorConfig().catch(() => null);
     const agentResponse = await runGeminiCopilotAgent(prompt, {
       ...serverCtx,
       workspaceContext: {
         ...workspaceContext,
         dialect,
+        ...(sectorCfg
+          ? {
+              enabledAgricultureSectors: sectorCfg.enabledSectors,
+              primaryAgricultureSector: sectorCfg.primarySector,
+            }
+          : {}),
       },
       explicitTool,
       conversationHistory,

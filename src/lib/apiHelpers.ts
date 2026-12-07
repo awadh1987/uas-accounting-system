@@ -48,6 +48,9 @@ export interface ResolvedActor {
   invalidToken?: boolean;
   sessionRevoked?: boolean;
   deviceRevoked?: boolean;
+  devicePendingApproval?: boolean;
+  deviceRejected?: boolean;
+  deviceSuspended?: boolean;
   tenantMismatch?: boolean;
   inactive?: boolean;
   spoofAttempt?: boolean;
@@ -288,6 +291,10 @@ export async function resolveVerifiedActor(
     };
   }
 
+  let devicePendingApproval = false;
+  let deviceRejected = false;
+  let deviceSuspended = false;
+
   if (requestDeviceId) {
     try {
       const devRow = await prisma.tenantDevice.findUnique({
@@ -305,6 +312,11 @@ export async function resolveVerifiedActor(
           invalidToken: true,
           deviceRevoked: true,
         };
+      }
+      if (devRow && role !== "SUPER_ADMIN") {
+        if (devRow.status === "PENDING_APPROVAL") devicePendingApproval = true;
+        else if (devRow.status === "REJECTED") deviceRejected = true;
+        else if (devRow.status === "SUSPENDED") deviceSuspended = true;
       }
     } catch {
       // Ignore if TenantDevice table is unavailable in isolated unit tests
@@ -386,6 +398,9 @@ export async function resolveVerifiedActor(
     sessionDeviceId: requestDeviceId,
     sessionVerified: actor.sessionVerified,
     authenticated: true,
+    devicePendingApproval,
+    deviceRejected,
+    deviceSuspended,
   };
 }
 
@@ -432,6 +447,59 @@ export async function authorizeApiAction(
             "🔒 تم إلغاء صلاحية هذا الجهاز نهائياً — يرجى إعادة التفعيل أو مراجعة مدير النظام / Device revoked by administrator",
           code: "DEVICE_REVOKED",
           clearCredentials: true,
+        },
+        { status: 403 }
+      ),
+    };
+  }
+
+  let reqPath = "";
+  try {
+    reqPath = req?.nextUrl?.pathname || (req?.url ? new URL(req.url, "http://localhost").pathname : "");
+  } catch {
+    reqPath = "";
+  }
+  const isDeviceLifecycleExempt =
+    reqPath.startsWith("/api/devices") ||
+    reqPath.startsWith("/api/licensing/") ||
+    reqPath.startsWith("/api/auth/");
+
+  if (!isDeviceLifecycleExempt && actor.devicePendingApproval) {
+    return {
+      ok: false,
+      response: NextResponse.json(
+        {
+          error:
+            "⏳ هذا الجهاز بانتظار موافقة مدير المنشأة / Device is awaiting administrator approval",
+          code: "DEVICE_PENDING_APPROVAL",
+          pendingApproval: true,
+        },
+        { status: 403 }
+      ),
+    };
+  }
+
+  if (!isDeviceLifecycleExempt && actor.deviceRejected) {
+    return {
+      ok: false,
+      response: NextResponse.json(
+        {
+          error: "⛔ تم رفض تفعيل هذا الجهاز من قِبل مدير المنشأة / Device request rejected",
+          code: "DEVICE_REJECTED",
+          clearCredentials: true,
+        },
+        { status: 403 }
+      ),
+    };
+  }
+
+  if (!isDeviceLifecycleExempt && actor.deviceSuspended) {
+    return {
+      ok: false,
+      response: NextResponse.json(
+        {
+          error: "🔒 تم إيقاف هذا الجهاز مؤقتاً / Device suspended by administrator",
+          code: "DEVICE_SUSPENDED",
         },
         { status: 403 }
       ),

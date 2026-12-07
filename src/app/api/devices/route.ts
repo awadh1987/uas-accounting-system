@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { withTenantRoute } from "@/lib/prisma";
+import { prisma, withTenantRoute } from "@/lib/prisma";
 import { ensureSqliteDatabaseReady, isSqliteRuntime } from "@/lib/sqliteBootstrap";
 import { listTenantDevices, registerOrHeartbeatDevice } from "@/lib/devices/deviceService";
 import { isTenantAdminRole } from "@/lib/licensing/seatContext";
 import { authorizeApiAction, forbiddenError, jsonError, resolveVerifiedActor } from "@/lib/apiHelpers";
+import { appendAuditLogTx } from "@/lib/serverBootstrap";
 
 export const dynamic = "force-dynamic";
 
@@ -121,5 +122,45 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
   } catch (err) {
     console.error("POST /api/devices error:", err);
     return jsonError("تعذر تسجيل أو تحديث الجهاز / Failed to register device", 500);
+  }
+});
+
+export const PATCH = withTenantRoute(async function PATCH(req: NextRequest) {
+  try {
+    if (isSqliteRuntime()) {
+      await ensureSqliteDatabaseReady();
+    }
+    const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+    const auth = await authorizeApiAction(body, req, { moduleId: "system", action: "edit" });
+    if (!auth.ok) return auth.response;
+
+    if (!isTenantAdminRole(auth.actor.userRole)) {
+      return forbiddenError("⛔ إعداد سياسة موافقة الأجهزة محصور بمدير المنشأة / Restricted to tenant admins");
+    }
+
+    const requireDeviceApproval = Boolean(body.requireDeviceApproval);
+    const updated = await prisma.$transaction(async (tx) => {
+      const s = await tx.systemSettings.upsert({
+        where: { id: "default" },
+        update: { requireDeviceApproval },
+        create: { id: "default", requireDeviceApproval },
+      });
+      await appendAuditLogTx(tx, {
+        ...auth.actor,
+        actionType: "تحديث سياسة اعتماد الأجهزة (Device Approval Policy)",
+        entityReference: "SystemSettings:default",
+        details: `requireDeviceApproval=${requireDeviceApproval}`,
+      });
+      return s;
+    });
+
+    return NextResponse.json({
+      success: true,
+      requireDeviceApproval: Boolean(updated.requireDeviceApproval),
+      unlimitedAdminDevices: true,
+    });
+  } catch (err) {
+    console.error("PATCH /api/devices error:", err);
+    return jsonError("تعذر تحديث سياسة اعتماد الأجهزة / Failed to update device approval policy", 500);
   }
 });

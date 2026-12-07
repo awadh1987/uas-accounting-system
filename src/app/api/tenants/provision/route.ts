@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import type { Prisma } from "@prisma/client";
 import { NextRequest, NextResponse } from "next/server";
 import { isPlatformAdminSurfaceEnabled } from "@/lib/buildTarget";
 import {
@@ -23,6 +24,15 @@ import {
   resolveVerifiedActor,
   unauthorizedError,
 } from "@/lib/apiHelpers";
+import {
+  AGRICULTURE_SECTOR_PROFILES,
+  buildOnboardingSectorSelection,
+  isAgricultureSectorCode,
+  normalizeParticipantRole,
+  normalizeTenantBusinessType,
+  type AgricultureSectorCode,
+} from "@/lib/agriculture/agriSectorEngine";
+import { saveTenantSectorOnboardingTx } from "@/lib/agriculture/sectorWorkspaceServer";
 
 export const dynamic = "force-dynamic";
 
@@ -58,12 +68,28 @@ export async function GET(req: NextRequest) {
       preferredSlug: explicitValidation?.valid ? explicitValidation.normalized : undefined,
     });
 
+    const rawSectorsParam = (searchParams.get("sectors") || "").trim();
+    const tenantTypeParam = searchParams.get("tenantType");
+    const roleParam = searchParams.get("participantRole");
+    const onboardingPreview =
+      rawSectorsParam || tenantTypeParam || roleParam
+        ? buildOnboardingSectorSelection(
+            normalizeTenantBusinessType(tenantTypeParam),
+            rawSectorsParam
+              .split(",")
+              .map((s) => s.trim().toUpperCase())
+              .filter((s): s is AgricultureSectorCode => isAgricultureSectorCode(s)),
+            normalizeParticipantRole(roleParam)
+          )
+        : undefined;
+
     return NextResponse.json({
       success: true,
       slug: generated.slug,
       tenantUrl: generated.url,
       collisionAdjusted: generated.collisionAdjusted,
       validation: explicitValidation || validateTenantSlug(generated.slug),
+      ...(onboardingPreview ? { onboardingPreview, sectorProfiles: AGRICULTURE_SECTOR_PROFILES } : {}),
     });
   } catch (err) {
     console.error("GET /api/tenants/provision error:", err);
@@ -166,15 +192,42 @@ export async function POST(req: NextRequest) {
     const tenantId = normalizeTenantId(generated.slug);
     const previousMeta = getTenantMetadata(tenantId);
 
+    const rawSectorsInput = Array.isArray(body.selectedSectors)
+      ? body.selectedSectors
+      : Array.isArray(body.enabledSectors)
+      ? body.enabledSectors
+      : null;
+    const hasSectorOnboarding = Boolean(
+      body.tenantType || body.participantRole || (rawSectorsInput && rawSectorsInput.length > 0)
+    );
+    const onboardingSelection = hasSectorOnboarding
+      ? buildOnboardingSectorSelection(
+          normalizeTenantBusinessType(body.tenantType),
+          (rawSectorsInput || [])
+            .map((s) => String(s || "").trim().toUpperCase())
+            .filter((s): s is AgricultureSectorCode => isAgricultureSectorCode(s)),
+          normalizeParticipantRole(body.participantRole)
+        )
+      : null;
+
     const meta = ensureTenantRegistered(tenantId, companyName || generated.slug, {
       slug: generated.slug,
       nameAr: nameAr || companyName || generated.slug,
       nameEn: nameEn || companyName || generated.slug,
       licenseId: typeof body.licenseId === "string" ? body.licenseId : undefined,
       maxSeats,
+      ...(onboardingSelection
+        ? {
+            tenantType: onboardingSelection.tenantType,
+            participantRole: onboardingSelection.participantRole,
+            enabledSectors: onboardingSelection.enabledSectors,
+            primarySector: onboardingSelection.primarySector,
+          }
+        : {}),
     });
 
     let tenantPrisma;
+    let savedSectorConfig: Awaited<ReturnType<typeof saveTenantSectorOnboardingTx>> | null = null;
     try {
       // Provision isolated database/schema immediately (re-initializing if allowExisting=true)
       tenantPrisma = await getTenantPrisma(meta.tenantId, {
@@ -193,6 +246,21 @@ export async function POST(req: NextRequest) {
           legalNameEn: meta.nameEn || meta.companyName,
         },
       });
+
+      if (onboardingSelection) {
+        savedSectorConfig = await runWithTenant(meta.tenantId, async () =>
+          tenantPrisma!.$transaction(async (tx: Prisma.TransactionClient) =>
+            saveTenantSectorOnboardingTx(tx, {
+              tenantId: meta.tenantId,
+              tenantType: onboardingSelection.tenantType,
+              participantRole: onboardingSelection.participantRole,
+              selectedSectors: onboardingSelection.enabledSectors,
+              strictSectorIsolation: true,
+              provisionInfrastructure: true,
+            })
+          )
+        );
+      }
     } catch (initErr) {
       if (!previousMeta && !allowExisting) {
         unregisterTenant(meta.tenantId);
@@ -232,6 +300,12 @@ export async function POST(req: NextRequest) {
         collisionAdjusted: generated.collisionAdjusted,
         tenant: { ...meta, maxSeats },
         adminAccount: seededAdmin,
+        ...(savedSectorConfig
+          ? {
+              onboarding: savedSectorConfig.onboarding,
+              strictSectorIsolation: savedSectorConfig.strictSectorIsolation,
+            }
+          : {}),
       },
       { status: 201 }
     );

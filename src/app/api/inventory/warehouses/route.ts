@@ -10,6 +10,22 @@ import {
   restoreMasterRecord,
   safeDeleteOrArchiveMasterRecord,
 } from "@/lib/masterLifecycle";
+import {
+  AGRICULTURE_SECTOR_PROFILES,
+  assertInternalSectorAccess,
+  formatWarehouseSectorLocation,
+  isAgricultureSectorCode,
+  parseWarehouseSectorLocation,
+  resolveSectorCostCenterCode,
+  resolveSectorWarehouseCode,
+  SectorIsolationError,
+  type StorageClimateType,
+  type WarehouseTier,
+} from "@/lib/agriculture/agriSectorEngine";
+import {
+  ensureSectorInfrastructureProvisionedTx,
+  getActiveTenantSectorConfig,
+} from "@/lib/agriculture/sectorWorkspaceServer";
 
 export const dynamic = "force-dynamic";
 
@@ -29,13 +45,51 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
   try {
     await ensureSqliteDatabaseReady();
     await ensureDefaultWarehousesSeeded();
+    const sectorCfg = await getActiveTenantSectorConfig();
+    if (sectorCfg.strictSectorIsolation) {
+      await prisma.$transaction((tx) =>
+        ensureSectorInfrastructureProvisionedTx(tx, sectorCfg.enabledSectors)
+      );
+    }
+    const rawSector = (req.nextUrl?.searchParams?.get("sectorCode") || "").trim().toUpperCase();
+    if (rawSector) {
+      if (!isAgricultureSectorCode(rawSector)) {
+        return jsonError(`رمز القطاع غير صالح: ${rawSector}`, 400);
+      }
+      if (sectorCfg.strictSectorIsolation) {
+        assertInternalSectorAccess(sectorCfg.scope, rawSector, "warehouses:GET");
+      }
+    }
+
     const showArchived = req.nextUrl?.searchParams?.get("includeArchived") === "true";
     const warehouses = await prisma.warehouse.findMany({
       where: showArchived ? {} : { isActive: true },
       orderBy: [{ isDefault: "desc" }, { nameAr: "asc" }],
     });
-    return NextResponse.json({ warehouses });
+
+    const allowedSet = new Set<string>(sectorCfg.enabledSectors);
+    const enriched = warehouses
+      .map((w) => {
+        const meta = parseWarehouseSectorLocation(w.location, w.code);
+        return {
+          ...w,
+          sectorCode: meta.sectorCode,
+          climateType: meta.climateType,
+          warehouseTier: meta.warehouseTier,
+          cleanLocation: meta.cleanLocation,
+        };
+      })
+      .filter((w) => {
+        if (rawSector) return w.sectorCode === rawSector;
+        if (!sectorCfg.strictSectorIsolation || !w.sectorCode) return true;
+        return allowedSet.has(w.sectorCode);
+      });
+
+    return NextResponse.json({ warehouses: enriched });
   } catch (error) {
+    if (error instanceof SectorIsolationError) {
+      return jsonError(error.message, error.status);
+    }
     console.error("GET /api/inventory/warehouses error:", error);
     return jsonError("تعذر تحميل المستودعات / Failed to load warehouses", 500);
   }
@@ -58,15 +112,66 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       if (!nameAr) {
         return jsonError("يرجى إدخال اسم المستودع / Warehouse name is required.", 400);
       }
+
+      const sectorCfg = await getActiveTenantSectorConfig();
+      const rawSector = String(body.sectorCode || "").trim().toUpperCase();
+      let resolvedLocation = body.location !== undefined ? String(body.location) : undefined;
+      let resolvedCostCenterId: string | null = null;
+
+      if (rawSector) {
+        if (!isAgricultureSectorCode(rawSector)) {
+          return jsonError(`رمز القطاع غير صالح: ${rawSector}`, 400);
+        }
+        if (sectorCfg.strictSectorIsolation) {
+          assertInternalSectorAccess(sectorCfg.scope, rawSector, "warehouses:POST");
+        }
+        const profile = AGRICULTURE_SECTOR_PROFILES[rawSector];
+        const rawClimate = String(body.climateType || profile.allowedStorageClimates[0])
+          .trim()
+          .toUpperCase() as StorageClimateType;
+        const climateType = profile.allowedStorageClimates.includes(rawClimate)
+          ? rawClimate
+          : profile.allowedStorageClimates[0];
+        const tierRaw = String(body.warehouseTier || "MAIN").trim().toUpperCase();
+        const warehouseTier: WarehouseTier =
+          tierRaw === "SUB_HUB" || tierRaw === "FIELD_COLLECTION" ? tierRaw : "MAIN";
+        resolvedLocation = formatWarehouseSectorLocation(resolvedLocation, {
+          sectorCode: rawSector,
+          climateType,
+          warehouseTier,
+        });
+        const ccCode = resolveSectorCostCenterCode(rawSector);
+        const cc = await prisma.costCenter.upsert({
+          where: { code: ccCode },
+          update: { isActive: true },
+          create: {
+            code: ccCode,
+            nameAr: `نطاق دفتر قطاع — ${profile.arName}`,
+            nameEn: `Sector Ledger — ${profile.enName}`,
+            generation: 1,
+            centerType: "DEPARTMENT",
+            customLabel: `SECTOR:${rawSector}`,
+            isCustom: false,
+            isActive: true,
+          },
+        });
+        resolvedCostCenterId = cc.id;
+      }
+
       const rawCode = String(body.code || "").trim().toUpperCase().replace(/[^A-Z0-9_-]/g, "");
-      const code = rawCode || slugifyLookupCode(nameEn || nameAr, "WH");
+      const code =
+        rawCode ||
+        (rawSector && isAgricultureSectorCode(rawSector) && body.tier === "MAIN"
+          ? resolveSectorWarehouseCode(rawSector, "MAIN")
+          : slugifyLookupCode(nameEn || nameAr, "WH"));
 
       const warehouse = await prisma.warehouse.upsert({
         where: { code },
         update: {
           nameAr,
           nameEn,
-          location: body.location !== undefined ? String(body.location) : undefined,
+          location: resolvedLocation,
+          ...(resolvedCostCenterId ? { costCenterId: resolvedCostCenterId } : {}),
           isActive: true,
           archivedAt: null,
         },
@@ -74,7 +179,8 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
           code,
           nameAr,
           nameEn,
-          location: body.location ? String(body.location) : null,
+          location: resolvedLocation ?? null,
+          ...(resolvedCostCenterId ? { costCenterId: resolvedCostCenterId } : {}),
           isDefault: Boolean(body.isDefault),
           isCustom: body.isCustom !== undefined ? Boolean(body.isCustom) : true,
           isActive: true,
@@ -86,14 +192,29 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         entityId: warehouse.id,
         nameAr: warehouse.nameAr,
         nameEn: warehouse.nameEn,
-        costCenterId: warehouse.costCenterId,
+        costCenterId: resolvedCostCenterId ?? warehouse.costCenterId,
       });
       const linked = await prisma.warehouse.findUnique({ where: { id: warehouse.id } });
+      const whMeta = parseWarehouseSectorLocation(linked?.location ?? warehouse.location, warehouse.code);
       return NextResponse.json(
-        { success: true, warehouse: linked ?? warehouse, glAccount: prov.account, costCenterId: prov.costCenterId },
+        {
+          success: true,
+          warehouse: {
+            ...(linked ?? warehouse),
+            sectorCode: whMeta.sectorCode,
+            climateType: whMeta.climateType,
+            warehouseTier: whMeta.warehouseTier,
+            cleanLocation: whMeta.cleanLocation,
+          },
+          glAccount: prov.account,
+          costCenterId: prov.costCenterId,
+        },
         { status: 201 }
       );
     } catch (error) {
+      if (error instanceof SectorIsolationError) {
+        return jsonError(error.message, error.status);
+      }
       console.error("POST /api/inventory/warehouses error:", error);
       return jsonError("تعذر حفظ المستودع / Failed to save warehouse", 500);
     }

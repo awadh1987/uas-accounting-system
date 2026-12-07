@@ -1,7 +1,7 @@
 import { portalErrorStatus, stripPolicyPrefix } from "@/lib/clientPortal/portalPolicy";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma, withTenantRoute } from "@/lib/prisma";
-import { authorizeApiAction, corsOptionsResponse, jsonError } from "@/lib/apiHelpers";
+import { authorizeApiAction, corsOptionsResponse, forbiddenError, jsonError } from "@/lib/apiHelpers";
 import { ensurePortalSchemaReady } from "@/lib/clientPortal/ensurePortalSchema";
 import { resolveRequestTenantScope } from "@/lib/clientPortal/clientAuth";
 import {
@@ -12,6 +12,11 @@ import {
   type ClientOrStaffLifecycleAction,
 } from "@/lib/clientPortal/portalService";
 import { resolveTenantCloudUrl } from "@/lib/serverConnection";
+import { isAgricultureSectorCode } from "@/lib/agriculture/agriSectorEngine";
+import {
+  getActiveTenantSectorConfig,
+  isSectorItemVisibleForTenantInternalPortal,
+} from "@/lib/agriculture/sectorWorkspaceServer";
 
 export const dynamic = "force-dynamic";
 
@@ -34,6 +39,16 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     const includeArchived = searchParams.get("includeArchived") !== "0";
     const page = Math.max(1, Number.parseInt(searchParams.get("page") || "1", 10) || 1);
     const pageSize = Math.min(200, Math.max(1, Number.parseInt(searchParams.get("pageSize") || searchParams.get("limit") || "50", 10) || 50));
+
+    const sectorCfg = await getActiveTenantSectorConfig();
+    if (
+      sectorType &&
+      sectorType !== "ALL" &&
+      isAgricultureSectorCode(sectorType) &&
+      !sectorCfg.enabledSectors.includes(sectorType)
+    ) {
+      return forbiddenError(`⛔ هذا القطاع (${sectorType}) غير مفعل لهذه المنشأة`);
+    }
 
     const whereClause: Record<string, unknown> = {
       ...(status && status !== "ALL" ? { status } : {}),
@@ -87,11 +102,15 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
       }),
     ]);
 
-    const filtered = rows.map(serializeRequest);
+    const filteredRows = rows.filter((r) =>
+      isSectorItemVisibleForTenantInternalPortal(r.sectorType, sectorCfg)
+    );
+    const filtered = filteredRows.map(serializeRequest);
     const totalPages = Math.max(1, Math.ceil(total / pageSize));
 
     return NextResponse.json({
       success: true,
+      enabledSectors: sectorCfg.enabledSectors,
       pagination: {
         page,
         pageSize,

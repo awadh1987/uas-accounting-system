@@ -103,6 +103,11 @@ import {
   resolveApiBaseUrl,
   setStoredTenantId,
 } from "@/lib/apiClient";
+import {
+  AGRICULTURE_SECTOR_CODES,
+  isAgricultureSectorCode,
+  type AgricultureSectorCode,
+} from "@/lib/agriculture/agriSectorEngine";
 import type { TenantFormConfig } from "@/lib/clientPortal/portalConfig";
 
 const CLIENT_TOKEN_STORAGE_KEY = "uas_client_portal_token_v1";
@@ -473,6 +478,9 @@ export function ClientPortalApp({
   const [boardItems, setBoardItems] = useState<ClientCatalogBoardItemView[]>([]);
   const [boardStats, setBoardStats] = useState<ClientCatalogBoardStats | null>(null);
   const [boardLoading, setBoardLoading] = useState(false);
+  const [tenantEnabledSectors, setTenantEnabledSectors] = useState<AgricultureSectorCode[]>([
+    ...AGRICULTURE_SECTOR_CODES,
+  ]);
 
   const [account, setAccount] = useState<ClientAccountView | null>(null);
   const [authTab, setAuthTab] = useState<"login" | "register" | "forgot">(() => {
@@ -712,6 +720,7 @@ export function ClientPortalApp({
         const data = (await res.json()) as {
           tenantNameAr?: string;
           tenantSlug?: string;
+          enabledSectors?: string[];
           brandColor?: string;
           effectiveLogoUrl?: string;
           contactPhone?: string;
@@ -722,6 +731,12 @@ export function ClientPortalApp({
         };
         if (data.tenantNameAr) setTenantNameAr(data.tenantNameAr);
         if (data.tenantSlug) setTenantSlug(data.tenantSlug);
+        if (Array.isArray(data.enabledSectors) && data.enabledSectors.length > 0) {
+          const valid = data.enabledSectors
+            .map((s) => String(s || "").trim().toUpperCase())
+            .filter((s): s is AgricultureSectorCode => isAgricultureSectorCode(s));
+          if (valid.length > 0) setTenantEnabledSectors(valid);
+        }
         if (data.brandColor) setBrandColor(data.brandColor);
         if (data.effectiveLogoUrl) setLogoUrl(data.effectiveLogoUrl);
         if (data.contactPhone) setContactPhone(data.contactPhone);
@@ -761,9 +776,16 @@ export function ClientPortalApp({
         const data = (await res.json()) as {
           items?: ClientCatalogBoardItemView[];
           stats?: ClientCatalogBoardStats;
+          enabledSectors?: string[];
         };
         if (Array.isArray(data.items)) setBoardItems(data.items);
         if (data.stats) setBoardStats(data.stats);
+        if (Array.isArray(data.enabledSectors) && data.enabledSectors.length > 0) {
+          const valid = data.enabledSectors
+            .map((s) => String(s || "").trim().toUpperCase())
+            .filter((s): s is AgricultureSectorCode => isAgricultureSectorCode(s));
+          if (valid.length > 0) setTenantEnabledSectors(valid);
+        }
         showNotice("✅ تم تحديث قائمة الأسعار والأصناف المنشورة");
       }
     } finally {
@@ -1184,9 +1206,10 @@ export function ClientPortalApp({
   const showSectorSwitcher = allowedSectors.length > 1;
   const sectorCatalogItems = useMemo(
     () =>
-      catalogItems.filter(
-        (it) => (it.sectorType || "HARVEST").toUpperCase() === activeSector
-      ),
+      catalogItems.filter((it) => {
+        const sec = (it.sectorType || "HARVEST").toUpperCase();
+        return activeSector === "COMMERCIAL" ? sec === "COMMERCIAL" : sec !== "COMMERCIAL";
+      }),
     [catalogItems, activeSector]
   );
 
@@ -2426,6 +2449,8 @@ export function ClientPortalApp({
                   boardStats={boardStats}
                   draftLines={lines}
                   loading={boardLoading}
+                  enabledSectors={tenantEnabledSectors}
+                  tenantSlug={tenantSlug}
                   onRefresh={() => void refreshCatalogBoard()}
                   onAddToOrder={(item, qty) => {
                     handleAddCatalogItemToOrder(item, qty);
@@ -3014,6 +3039,8 @@ export function ClientPortalApp({
                   boardStats={computeClientCatalogBoardStats(displayItems)}
                   draftLines={lines}
                   loading={boardLoading}
+                  enabledSectors={tenantEnabledSectors}
+                  tenantSlug={tenantSlug}
                   onRefresh={() => void refreshCatalogBoard()}
                   onAddToOrder={handleAddCatalogItemToOrder}
                   onGoToOrder={() => {

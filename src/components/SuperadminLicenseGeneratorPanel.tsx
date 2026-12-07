@@ -28,6 +28,17 @@ import {
   transliterateArabicToAscii,
   validateTenantSlug,
 } from "@/lib/tenant/tenantSlug";
+import {
+  AGRICULTURE_SECTOR_CODES,
+  AGRICULTURE_SECTOR_PROFILES,
+  MARKETPLACE_PARTICIPANT_ROLE_LABELS,
+  MARKETPLACE_PARTICIPANT_ROLES,
+  TENANT_BUSINESS_TYPE_LABELS,
+  TENANT_BUSINESS_TYPES,
+  type AgricultureSectorCode,
+  type MarketplaceParticipantRole,
+  type TenantBusinessType,
+} from "@/lib/agriculture/agriSectorEngine";
 
 export type LicensePlanId = "enterprise" | "pro" | "starter";
 
@@ -237,6 +248,9 @@ export function SuperadminLicenseGeneratorPanel({
   const [adminEmailTouched, setAdminEmailTouched] = useState(false);
   const [plan, setPlan] = useState<LicensePlanId>("enterprise");
   const [expiresAt, setExpiresAt] = useState("2027-12-31");
+  const [tenantType, setTenantType] = useState<TenantBusinessType>("MARKET_COMMISSION_AGENT");
+  const [participantRole, setParticipantRole] = useState<MarketplaceParticipantRole>("TRADER");
+  const [selectedSectors, setSelectedSectors] = useState<AgricultureSectorCode[]>(["QAT"]);
 
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -386,6 +400,9 @@ export function SuperadminLicenseGeneratorPanel({
           adminEmail: adminEmail.trim() || `admin@${cleanSlug}.${DEFAULT_ROOT_DOMAIN}`,
           plan,
           expiresAt: expiresAt.trim() || "2027-12-31",
+          tenantType,
+          participantRole,
+          enabledSectors: selectedSectors,
         }),
       });
 
@@ -643,6 +660,83 @@ export function SuperadminLicenseGeneratorPanel({
                 </button>
               );
             })}
+          </div>
+        </div>
+
+        {/* Tenant Type, Participant Role & Desired Agricultural Sectors */}
+        <div className="rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/40 dark:bg-emerald-950/20 p-3.5 space-y-3">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div className="space-y-1">
+              <label className="block font-bold text-xs text-slate-700 dark:text-slate-200">
+                {isAr ? "نوع نشاط المنشأة *" : "Tenant Business Type *"}
+              </label>
+              <select
+                data-testid="onboarding-tenant-type-select"
+                value={tenantType}
+                onChange={(e) => setTenantType(e.target.value as TenantBusinessType)}
+                className="w-full min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-xs font-bold"
+              >
+                {TENANT_BUSINESS_TYPES.map((bt) => (
+                  <option key={bt} value={bt}>
+                    {isAr ? TENANT_BUSINESS_TYPE_LABELS[bt].ar : TENANT_BUSINESS_TYPE_LABELS[bt].en}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="space-y-1">
+              <label className="block font-bold text-xs text-slate-700 dark:text-slate-200">
+                {isAr ? "صفة المشارك في السوق" : "Marketplace Participant Role"}
+              </label>
+              <select
+                data-testid="onboarding-participant-role-select"
+                value={participantRole}
+                onChange={(e) => setParticipantRole(e.target.value as MarketplaceParticipantRole)}
+                className="w-full min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-xs font-bold"
+              >
+                {MARKETPLACE_PARTICIPANT_ROLES.map((pr) => (
+                  <option key={pr} value={pr}>
+                    {isAr ? MARKETPLACE_PARTICIPANT_ROLE_LABELS[pr].ar : MARKETPLACE_PARTICIPANT_ROLE_LABELS[pr].en}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="block font-bold text-xs text-slate-700 dark:text-slate-200">
+              {isAr
+                ? "القطاعات الزراعية والحيوانية المفعّلة (معزولة داخلياً لكل قطاع)"
+                : "Enabled Agricultural Sectors (Strictly Isolated Internals)"}
+            </label>
+            <div className="flex flex-wrap gap-2">
+              {AGRICULTURE_SECTOR_CODES.map((secCode) => {
+                const prof = AGRICULTURE_SECTOR_PROFILES[secCode];
+                const active = selectedSectors.includes(secCode);
+                return (
+                  <button
+                    key={secCode}
+                    type="button"
+                    data-testid={`onboarding-sector-chip-${secCode.toLowerCase()}`}
+                    onClick={() => {
+                      setSelectedSectors((prev) => {
+                        if (prev.includes(secCode)) {
+                          return prev.length > 1 ? prev.filter((s) => s !== secCode) : prev;
+                        }
+                        return [...prev, secCode];
+                      });
+                    }}
+                    className={`px-3 py-1.5 rounded-xl border text-xs font-extrabold transition inline-flex items-center gap-1.5 ${
+                      active
+                        ? "border-emerald-600 bg-emerald-600 text-white shadow-xs"
+                        : "border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-emerald-400"
+                    }`}
+                  >
+                    {active && <Check className="w-3.5 h-3.5 shrink-0" />}
+                    <span>{isAr ? prof.arName : prof.enName}</span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </div>
 

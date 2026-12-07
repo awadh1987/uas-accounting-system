@@ -89,6 +89,8 @@ export interface UasWorkspaceContext {
   isOffline?: boolean;
   currency?: string;
   dialect?: "yemeni" | "msa";
+  enabledAgricultureSectors?: string[];
+  primaryAgricultureSector?: string;
 }
 
 export interface PreFlightCheckItem {

@@ -16,6 +16,15 @@ import {
   restoreMasterRecord,
   safeDeleteOrArchiveMasterRecord,
 } from "@/lib/masterLifecycle";
+import {
+  assertInternalSectorAccess,
+  assertSameSectorIsolation,
+  isAgricultureSectorCode,
+  normalizeItemOrPortalSector,
+  parseWarehouseSectorLocation,
+  SectorIsolationError,
+} from "@/lib/agriculture/agriSectorEngine";
+import { getActiveTenantSectorConfig } from "@/lib/agriculture/sectorWorkspaceServer";
 
 export const dynamic = "force-dynamic";
 
@@ -28,9 +37,16 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
       ensureDefaultWarehousesSeeded(),
     ]);
 
+    const sectorCfg = await getActiveTenantSectorConfig();
     const rawSector = (req.nextUrl.searchParams.get("sectorType") || "").trim().toUpperCase();
     const sectorFilter =
-      rawSector === "COMMERCIAL" || rawSector === "HARVEST" ? rawSector : undefined;
+      rawSector === "COMMERCIAL" || rawSector === "HARVEST" || isAgricultureSectorCode(rawSector)
+        ? rawSector
+        : undefined;
+
+    if (sectorFilter && isAgricultureSectorCode(sectorFilter) && sectorCfg.strictSectorIsolation) {
+      assertInternalSectorAccess(sectorCfg.scope, sectorFilter, "inventory_items:GET");
+    }
 
     const items = await prisma.inventoryItem.findMany({
       where: sectorFilter ? { sectorType: sectorFilter } : undefined,
@@ -44,7 +60,17 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
       },
     });
 
-    const enriched = items.map((item) => {
+    const allowedSet = new Set<string>(sectorCfg.enabledSectors);
+    const scopedItems = items.filter((it) => {
+      if (!sectorCfg.strictSectorIsolation) return true;
+      const st = String(it.sectorType || "").trim().toUpperCase();
+      if (isAgricultureSectorCode(st)) {
+        return allowedSet.has(st);
+      }
+      return true;
+    });
+
+    const enriched = scopedItems.map((item) => {
       const totalBaseQty = item.balances.reduce((acc, b) => acc + Number(b.qtyOnHandBase), 0);
       const breakdown = formatCompoundStockBreakdown(
         totalBaseQty,
@@ -64,6 +90,9 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
 
     return NextResponse.json({ items: enriched });
   } catch (error) {
+    if (error instanceof SectorIsolationError) {
+      return jsonError(error.message, error.status);
+    }
     console.error("GET /api/inventory/items error:", error);
     return jsonError("تعذر تحميل بطاقات الأصناف / Failed to load inventory items", 500);
   }
@@ -96,10 +125,7 @@ async function upsertItem(req: NextRequest) {
       if (rawRows.length > 100) {
         return jsonError("الحد الأقصى للاستيراد الجماعي هو 100 صنف في الدفعة.", 400);
       }
-      const defaultSector =
-        String(body.sectorType || "COMMERCIAL").trim().toUpperCase() === "HARVEST"
-          ? "HARVEST"
-          : "COMMERCIAL";
+      const defaultSector = normalizeItemOrPortalSector(body.sectorType, "COMMERCIAL");
 
       const imported = await prisma.$transaction(async (tx) => {
         const fallbackUnit = await tx.unitOfMeasure.findFirst({
@@ -116,10 +142,7 @@ async function upsertItem(req: NextRequest) {
           const rowName = String(row.nameAr || row.titleAr || "").trim();
           if (!rowName) continue;
 
-          const rowSector =
-            String(row.sectorType || defaultSector).trim().toUpperCase() === "HARVEST"
-              ? "HARVEST"
-              : "COMMERCIAL";
+          const rowSector = normalizeItemOrPortalSector(row.sectorType, defaultSector);
           const rowSku =
             String(row.sku || "").trim().toUpperCase() ||
             `BULK-${Date.now().toString(36).toUpperCase()}-${idx + 1}`;
@@ -361,8 +384,23 @@ async function upsertItem(req: NextRequest) {
           ? String(body.customOrigin).trim()
           : rawOrigin || null;
 
-      const rawSectorType = String(body.sectorType || "HARVEST").trim().toUpperCase();
-      const sectorType = rawSectorType === "COMMERCIAL" ? "COMMERCIAL" : "HARVEST";
+      const sectorCfg = await getActiveTenantSectorConfig(tx);
+      const sectorType = normalizeItemOrPortalSector(body.sectorType, "HARVEST");
+      if (isAgricultureSectorCode(sectorType) && sectorCfg.strictSectorIsolation) {
+        assertInternalSectorAccess(sectorCfg.scope, sectorType, "inventory_items:UPSERT");
+      }
+      if (defaultWarehouseId && isAgricultureSectorCode(sectorType)) {
+        const targetWh = await tx.warehouse.findUnique({
+          where: { id: defaultWarehouseId },
+          select: { id: true, code: true, location: true },
+        });
+        if (targetWh) {
+          const whMeta = parseWarehouseSectorLocation(targetWh.location, targetWh.code);
+          if (whMeta.sectorCode) {
+            assertSameSectorIsolation(whMeta.sectorCode, sectorType, `defaultWarehouse:${targetWh.code}`);
+          }
+        }
+      }
       const producerCompany = body.producerCompany ? String(body.producerCompany).trim() || null : null;
       const countryOfOrigin = body.countryOfOrigin ? String(body.countryOfOrigin).trim() || null : null;
       const productionDate = body.productionDate ? String(body.productionDate).trim().slice(0, 10) || null : null;
@@ -523,6 +561,9 @@ async function upsertItem(req: NextRequest) {
 
     return NextResponse.json({ success: true, item: saved }, { status: body.id ? 200 : 201 });
   } catch (error) {
+    if (error instanceof SectorIsolationError) {
+      return jsonError(error.message, error.status);
+    }
     console.error("POST/PUT /api/inventory/items error:", error);
     return jsonError("تعذر حفظ بطاقة الصنف / Failed to save inventory item", 500);
   }

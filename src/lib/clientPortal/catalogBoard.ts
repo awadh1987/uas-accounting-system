@@ -3,6 +3,11 @@ import { prisma } from "@/lib/prisma";
 import { appendAuditLogTx } from "@/lib/serverBootstrap";
 import { formatIsoToDmy } from "@/lib/uiFormatters";
 import { syncPublishedCatalogStockTx } from "@/lib/clientPortal/catalogStockSync";
+import { isAgricultureSectorCode, normalizeItemOrPortalSector } from "@/lib/agriculture/agriSectorEngine";
+import {
+  getActiveTenantSectorConfig,
+  isSectorItemVisibleForTenantInternalPortal,
+} from "@/lib/agriculture/sectorWorkspaceServer";
 import {
   CATALOG_AVAILABILITY_LABELS,
   PORTAL_GRADE_PRESETS,
@@ -224,7 +229,7 @@ export async function listStaffCatalogBoard(): Promise<{
     sellPrice: number;
     baseUnitCode: string;
     baseUnitLabel: string;
-    sectorType: "HARVEST" | "COMMERCIAL";
+    sectorType: string;
   }>;
 }> {
   await syncPublishedCatalogStockTx(prisma).catch(() => null);
@@ -272,10 +277,7 @@ export async function listStaffCatalogBoard(): Promise<{
       sellPrice: Number(it.wholesalePrice || it.retailPrice || 0),
       baseUnitCode: it.baseUnit?.code || "QAT_BUNCH",
       baseUnitLabel: it.baseUnit?.nameAr || "علاقية قات",
-      sectorType:
-        String(it.sectorType || "").toUpperCase() === "COMMERCIAL"
-          ? "COMMERCIAL"
-          : "HARVEST",
+      sectorType: normalizeItemOrPortalSector(it.sectorType, "HARVEST"),
     })),
   };
 }
@@ -334,12 +336,14 @@ export async function upsertStaffCatalogBoardItem(params: {
     throw new Error("يرجى كتابة اسم الوحدة المخصصة عند اختيار (أخرى)");
   }
 
-  const sectorType =
-    String(params.sectorType || "HARVEST").trim().toUpperCase() === "COMMERCIAL"
-      ? "COMMERCIAL"
-      : "HARVEST";
+  const sectorType = normalizeItemOrPortalSector(params.sectorType, "HARVEST");
   const categoryGroup = String(
-    params.categoryGroup || (sectorType === "COMMERCIAL" ? "GENERAL_COMMERCIAL" : "HARVEST")
+    params.categoryGroup ||
+      (sectorType === "COMMERCIAL"
+        ? "GENERAL_COMMERCIAL"
+        : isAgricultureSectorCode(sectorType)
+        ? sectorType
+        : "HARVEST")
   )
     .trim()
     .toUpperCase();
@@ -522,22 +526,29 @@ export async function seedCatalogBoardFromInventory(params: {
   effectiveDate?: string;
   actor: { userId?: string | null; userDisplay: string; userRole: string };
 }): Promise<{ createdCount: number }> {
-  const invItems = await prisma.inventoryItem.findMany({
-    where: { isActive: true },
-    select: {
-      id: true,
-      sku: true,
-      nameAr: true,
-      nameEn: true,
-      grade: true,
-      wholesalePrice: true,
-      retailPrice: true,
-      baseUnit: { select: { code: true, nameAr: true } },
-    },
-    orderBy: { nameAr: "asc" },
-    take: 80,
-  });
+  const [invItemsRaw, sectorCfg] = await Promise.all([
+    prisma.inventoryItem.findMany({
+      where: { isActive: true },
+      select: {
+        id: true,
+        sku: true,
+        nameAr: true,
+        nameEn: true,
+        grade: true,
+        sectorType: true,
+        wholesalePrice: true,
+        retailPrice: true,
+        baseUnit: { select: { code: true, nameAr: true } },
+      },
+      orderBy: { nameAr: "asc" },
+      take: 80,
+    }),
+    getActiveTenantSectorConfig(),
+  ]);
 
+  const invItems = invItemsRaw.filter((it) =>
+    isSectorItemVisibleForTenantInternalPortal(it.sectorType, sectorCfg)
+  );
   if (invItems.length === 0) return { createdCount: 0 };
 
   const existing = await prisma.portalCatalogBoardItem.findMany({
@@ -555,6 +566,10 @@ export async function seedCatalogBoardFromInventory(params: {
     for (let i = 0; i < invItems.length; i++) {
       const it = invItems[i];
       if (existingInvIds.has(it.id) || existingTitles.has(it.nameAr.trim())) continue;
+      const itemSec = normalizeItemOrPortalSector(
+        it.sectorType,
+        sectorCfg.scope.isSpecializedSingleSector ? sectorCfg.primarySector : "HARVEST"
+      );
       await tx.portalCatalogBoardItem.create({
         data: {
           inventoryItemId: it.id,
@@ -563,6 +578,8 @@ export async function seedCatalogBoardFromInventory(params: {
           titleEn: it.nameEn,
           gradeLabel: it.grade || "درجة أولى",
           categoryLabel: "مستوردة من دليل المخزون",
+          sectorType: itemSec,
+          categoryGroup: isAgricultureSectorCode(itemSec) ? itemSec : "HARVEST",
           unitCode: (it.baseUnit?.code || "QAT_BUNCH").toUpperCase(),
           unitLabel: it.baseUnit?.nameAr || "علاقية قات",
           unitPrice: Math.max(0, Number(it.wholesalePrice || it.retailPrice || 0)),

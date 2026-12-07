@@ -6,6 +6,7 @@ import { EmptyState } from "@/components/EmptyState";
 import { SlideOverDrawer } from "@/components/SlideOverDrawer";
 import { SelectWithOther } from "@/components/SelectWithOther";
 import { MultiUnitInventoryPanel } from "@/components/MultiUnitInventoryPanel";
+import { AgricultureSectorsWorkspace } from "@/components/AgricultureSectorsWorkspace";
 import { fmtNum } from "@/lib/formulas";
 import { reconcileHarvestInventory, type ReconciliationStatus } from "@/lib/harvestReconciliation";
 import type { UasInventoryBatch, UasProject, UasSaleTransaction } from "@/types/uas";
@@ -178,6 +179,7 @@ export function InventoryTab({
 
   return (
     <section className="space-y-6">
+      <AgricultureSectorsWorkspace readOnly={readOnly} onRefreshState={onRefreshState} onToast={onToast} />
       {/* Phase 3: Item Master Data & Multi-Unit Inventory Panel (Harvest Sector Isolated) */}
       <MultiUnitInventoryPanel sectorFilter="HARVEST" readOnly={readOnly} onRefreshState={onRefreshState} onToast={onToast} />
 
