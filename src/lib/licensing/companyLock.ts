@@ -32,6 +32,8 @@ const SEED_PLACEHOLDER_NAMES = new Set([
   "شركة الجبري الزراعية للتنمية والاستثمار | UAS",
   "Unified Accounting System",
   "UAS Enterprise",
+  "UAS | Agriculture Online",
+  "النظام المحاسبي الزراعي الموحد",
 ]);
 
 export function companyMismatchMessage(licenseCompany: string): string {

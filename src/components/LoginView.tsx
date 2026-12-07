@@ -431,7 +431,7 @@ export function LoginView({
 
   const legalName = isAr
     ? enterpriseProfile?.legalNameAr?.trim() || "منظومة تخطيط الموارد المحاسبية"
-    : enterpriseProfile?.legalNameEn?.trim() || "Enterprise Resource Planning";
+    : enterpriseProfile?.legalNameEn?.trim() || "UAS | Agriculture Online";
   const tagline = resolveEffectiveTagline(enterpriseProfile, lang);
   const hostSlug =
     typeof window !== "undefined" ? extractSubdomainSlugFromHost(window.location.host) : null;

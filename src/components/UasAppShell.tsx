@@ -813,6 +813,7 @@ export function UasAppShell() {
       appendIconLink("shortcut icon", brand.effectiveFaviconUrl);
       appendIconLink("apple-touch-icon", brand.effectiveFaviconUrl);
     } else {
+      appendIconLink("icon", "/icon.svg", "image/svg+xml");
       appendIconLink("icon", "/favicon.ico");
       appendIconLink("icon", "/favicon-32x32.png", "image/png");
       appendIconLink("shortcut icon", "/favicon-32x32.png", "image/png");

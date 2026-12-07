@@ -54,6 +54,8 @@ const SYSTEM_PLACEHOLDER_NAMES = new Set([
   "شركة الجبري الزراعية للتنمية والاستثمار | UAS",
   "Unified Accounting System",
   "UAS Enterprise",
+  "UAS | Agriculture Online",
+  "النظام المحاسبي الزراعي الموحد",
 ]);
 
 function isSystemPlaceholderName(name: string | null | undefined): boolean {

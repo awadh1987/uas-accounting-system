@@ -45,6 +45,29 @@ for (const stalePath of [
   }
 }
 
+for (const iconRel of [
+  "icon.svg",
+  "favicon.ico",
+  "favicon-16x16.png",
+  "favicon-32x32.png",
+  "apple-touch-icon.png",
+  "uas-logo.png",
+  path.join("icons", "icon.svg"),
+]) {
+  const srcIcon = path.join(rootDir, "public", iconRel);
+  const dstIcon = path.join(standaloneDir, "public", iconRel);
+  if (!fs.existsSync(srcIcon)) continue;
+  const stat = fs.statSync(srcIcon);
+  if (stat.size <= 0) {
+    console.error(`[sync-standalone] Empty icon asset: ${iconRel}`);
+    process.exit(1);
+  }
+  fs.mkdirSync(path.dirname(dstIcon), { recursive: true });
+  fs.copyFileSync(srcIcon, dstIcon);
+  fs.chmodSync(dstIcon, 0o644);
+  console.log(`[sync-standalone] Verified icon asset: ${iconRel} (${stat.size} bytes)`);
+}
+
 // Verify all binaries and manifest in public/downloads/ were preserved cleanly in standalone
 const pubDownloads = path.join(rootDir, "public", "downloads");
 const outDownloads = path.join(standaloneDir, "public", "downloads");

@@ -239,7 +239,7 @@ export function TopCommandBar({
               <span className="hidden md:inline-flex items-center font-black text-xs tracking-tight text-slate-900 dark:text-white truncate max-w-[150px]">
                 {isAr
                   ? enterpriseProfile?.legalNameAr?.trim() || "النظام المحاسبي الموحد"
-                  : enterpriseProfile?.legalNameEn?.trim() || "UAS Accounting System"}
+                  : enterpriseProfile?.legalNameEn?.trim() || "UAS | Agriculture Online"}
               </span>
             )}
           </div>

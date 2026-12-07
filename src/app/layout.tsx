@@ -30,6 +30,7 @@ const inter = Inter({
 
 const DEFAULT_UAS_ICONS: Metadata["icons"] = {
   icon: [
+    { url: "/icon.svg", type: "image/svg+xml" },
     { url: "/favicon.ico", sizes: "any" },
     { url: "/favicon-32x32.png", sizes: "32x32", type: "image/png" },
     { url: "/icons/icon-192.png", sizes: "192x192", type: "image/png" },
@@ -86,7 +87,7 @@ export async function generateMetadata(): Promise<Metadata> {
   return {
     title,
     description:
-      "Unified Accounting System (UAS) — Enterprise Resource Planning, General Ledger, Treasury & Inventory",
+      "UAS | Agriculture Online — Agricultural & Harvest Accounting, General Ledger, Treasury & Client Portals",
     manifest: "/manifest.webmanifest",
     icons,
     appleWebApp: {
@@ -98,7 +99,7 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export const viewport: Viewport = {
-  themeColor: "#059669",
+  themeColor: "#15803d",
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",

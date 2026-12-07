@@ -15,11 +15,11 @@ export interface ThemePresetMeta {
 }
 
 export const THEME_PRESETS: ThemePresetMeta[] = [
-  { id: "light", labelAr: "نهاري (فاتح)", labelEn: "Daylight (Light)", mode: "light", swatch: "#059669" },
-  { id: "emerald", labelAr: "زمردي مؤسسي", labelEn: "Emerald Enterprise", mode: "light", swatch: "#059669" },
+  { id: "light", labelAr: "نهاري (فاتح)", labelEn: "Daylight (Light)", mode: "light", swatch: "#15803d" },
+  { id: "emerald", labelAr: "أخضر زراعي وذهبي", labelEn: "Agricultural Green & Gold", mode: "light", swatch: "#15803d" },
   { id: "royal", labelAr: "ملكي (أزرق)", labelEn: "Royal Indigo", mode: "light", swatch: "#4f46e5" },
-  { id: "dark", labelAr: "داكن (ليلي)", labelEn: "Enterprise Dark", mode: "dark", swatch: "#10b981" },
-  { id: "system", labelAr: "تلقائي (حسب النظام)", labelEn: "System Auto", mode: "auto", swatch: "#64748b" },
+  { id: "dark", labelAr: "داكن (ليلي)", labelEn: "Enterprise Dark", mode: "dark", swatch: "#166534" },
+  { id: "system", labelAr: "تلقائي (حسب النظام)", labelEn: "System Auto", mode: "auto", swatch: "#ca8a04" },
 ];
 
 export function normalizeThemePreset(raw?: string | null): ThemeName {
@@ -172,10 +172,10 @@ export function applyThemeToDocument(
     resolved === "dark"
       ? "theme-dark"
       : normalized === "royal"
-      ? "theme-royal"
-      : normalized === "light"
-      ? "theme-light"
-      : "theme-emerald";
+        ? "theme-royal"
+        : normalized === "light"
+          ? "theme-light"
+          : "theme-emerald";
 
   root.classList.add(effectiveClass);
   body?.classList.add(effectiveClass);

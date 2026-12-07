@@ -11,6 +11,7 @@ export interface LogoPresetOption {
 
 export const UAS_LOGO_PRESETS: LogoPresetOption[] = [
   { id: "official-brand", labelAr: "الشعار الرسمي المعتمد (UAS)", labelEn: "Official UAS Brand Logo" },
+  { id: "agri-harvest-crest", labelAr: "شعار الحصاد الزراعي والذهبي", labelEn: "Agricultural Harvest Crest" },
   { id: "emerald-shield", labelAr: "درع القيد المزدوج", labelEn: "Ledger Shield" },
   { id: "geometric", labelAr: "الشبكة الهندسية", labelEn: "Geometric Grid" },
   { id: "ledger-cube", labelAr: "مكعب الأستاذ العام", labelEn: "Ledger Cube" },
@@ -34,6 +35,18 @@ const SIZE_MAP = {
 
 export function renderUasPresetSvg(styleId: string, svgClass: string, logoText: string) {
   switch (styleId) {
+    case "agri-harvest-crest":
+      return (
+        <svg viewBox="0 0 32 32" fill="none" className={svgClass} aria-hidden="true">
+          <circle cx="16" cy="16" r="12.5" stroke="#facc15" strokeWidth="1.9" />
+          <path
+            d="M23 9.5C14.5 9.5 9.5 14 9.5 21.5c0 1 .2 2 .5 2.8.8.3 1.8.4 2.8.4 7.5 0 10.2-5.4 10.2-15.2Z"
+            fill="currentColor"
+            opacity="0.92"
+          />
+          <path d="M10.5 23.5c3.5-3.5 7-6.8 11.5-9.5" stroke="#facc15" strokeWidth="1.9" strokeLinecap="round" />
+        </svg>
+      );
     case "geometric":
       return (
         <svg viewBox="0 0 32 32" fill="none" className={svgClass} aria-hidden="true">
@@ -170,7 +183,7 @@ export function DualLogoBadge({
   className = "",
 }: DualLogoBadgeProps) {
   const s = SIZE_MAP[size];
-  const brandColor = profile?.brandColor || "#059669";
+  const brandColor = profile?.brandColor || "#15803d";
 
   const showUas = profile?.showUasLogo ?? true;
   const customEntUrl = resolveCustomLogoUrl(profile);
@@ -186,7 +199,7 @@ export function DualLogoBadge({
     isOfficialBrand ||
     Boolean(
       uasUrl &&
-        (uasStyle === "custom" || !UAS_LOGO_PRESETS.some((p) => p.id === uasStyle && p.id !== "official-brand"))
+      (uasStyle === "custom" || !UAS_LOGO_PRESETS.some((p) => p.id === uasStyle && p.id !== "official-brand"))
     );
 
   const entStyle = profile?.enterpriseLogoStyle || "agri-leaf";
@@ -195,21 +208,20 @@ export function DualLogoBadge({
 
   const uasBadge = (
     <div
-      className={`${s.box} ${s.text} flex items-center justify-center font-black shadow-sm shrink-0 overflow-hidden transition-transform ${
-        isOfficialBrand
-          ? "bg-[#0B1120] ring-1 ring-slate-800/20"
-          : onDark
+      className={`${s.box} ${s.text} flex items-center justify-center font-black shadow-sm shrink-0 overflow-hidden transition-transform ${isOfficialBrand
+        ? "bg-gradient-to-br from-[#166534] via-[#15803d] to-[#14532d] ring-2 ring-[#ca8a04]/75 shadow-sm"
+        : onDark
           ? "bg-white text-emerald-800 shadow-lg"
           : "text-white shadow-sm"
-      }`}
+        }`}
       style={
         isOfficialBrand || onDark
           ? undefined
           : {
-              background: `linear-gradient(135deg, ${brandColor}, #047857)`,
-            }
+            background: `linear-gradient(135deg, ${brandColor}, #166534)`,
+          }
       }
-      title="Unified Accounting System (UAS)"
+      title="UAS | Agriculture Online"
     >
       {useCustomUas ? (
         // eslint-disable-next-line @next/next/no-img-element
@@ -226,18 +238,17 @@ export function DualLogoBadge({
 
   const enterpriseBadge = (
     <div
-      className={`${s.box} ${s.text} flex items-center justify-center font-black shrink-0 overflow-hidden border transition-transform ${
-        onDark
-          ? "bg-white/15 border-white/30 text-white backdrop-blur-md"
-          : "bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-emerald-700 dark:text-emerald-400 shadow-sm"
-      }`}
+      className={`${s.box} ${s.text} flex items-center justify-center font-black shrink-0 overflow-hidden border transition-transform ${onDark
+        ? "bg-white/15 border-white/30 text-white backdrop-blur-md"
+        : "bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-emerald-700 dark:text-emerald-400 shadow-sm"
+        }`}
       style={
         onDark || useCustomEnt
           ? undefined
           : {
-              color: brandColor,
-              borderColor: `${brandColor}44`,
-            }
+            color: brandColor,
+            borderColor: `${brandColor}44`,
+          }
       }
       title={profile?.legalNameEn || profile?.legalNameAr || "Enterprise Logo"}
     >

@@ -155,6 +155,8 @@ export function LicenseActivationModal({
     "شركة الجبري الزراعية للتنمية والاستثمار | UAS",
     "Unified Accounting System",
     "UAS Enterprise",
+    "UAS | Agriculture Online",
+    "النظام المحاسبي الزراعي الموحد",
   ]);
   const defaultCompanyCandidate =
     statusData?.company_name ||

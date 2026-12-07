@@ -2,7 +2,7 @@ import type { LanguageCode, UasEnterpriseProfile } from "@/types/uas";
 
 export const DEFAULT_TAGLINE_AR = "منظومة مالية ومحاسبية مؤسسية";
 export const DEFAULT_TAGLINE_EN = "Financial & Accounting Enterprise System";
-export const DEFAULT_TAB_TITLE = "UAS";
+export const DEFAULT_TAB_TITLE = "UAS | Agriculture Online";
 export const DEFAULT_UAS_LOGO_URL = "/uas-logo.png";
 export const DEFAULT_UAS_FAVICON_URL = "/favicon-32x32.png";
 export const DEFAULT_UAS_APPLE_ICON_URL = "/apple-touch-icon.png";
@@ -22,6 +22,7 @@ const DEFAULT_UAS_ASSET_PATHS = new Set<string>([
   "/icons/icon-maskable-512.png",
   "/icons/icon.png",
   "/icons/icon.svg",
+  "/icon.svg",
   "/icons/uas-logo.png",
 ]);
 
@@ -40,6 +41,9 @@ const GENERIC_EN_PLACEHOLDERS = new Set<string>([
   "accounting system",
   "default",
   "(default)",
+  "(uas)",
+  "uas | agriculture online",
+  "agriculture online",
 ]);
 
 export function isDefaultUasAssetUrl(rawUrl?: string | null): boolean {
@@ -199,7 +203,7 @@ export function buildEnglishTabTitle(
   const isTenantWorkspace = Boolean(cleanSlug && cleanSlug !== "default");
 
   const rawEn = stripArabicChars(String(profile?.legalNameEn || ""))
-    .replace(/\(\s*default\s*\)/gi, " ")
+    .replace(/\(\s*(?:default|uas)\s*\)/gi, " ")
     .replace(/\s+/g, " ")
     .replace(/^[\s|•\-–—/]+|[\s|•\-–—/]+$/g, "")
     .trim();

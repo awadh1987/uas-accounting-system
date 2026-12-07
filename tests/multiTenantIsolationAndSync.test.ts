@@ -482,7 +482,7 @@ describe("Isolated Multi-Tenant Databases, Multi-Device Sync & Notification Fixe
           executedSql.push(query);
           return 1;
         },
-        async $queryRawUnsafe<T = any>(query: string): Promise<T> {
+        async $queryRawUnsafe<T = unknown>(query: string): Promise<T> {
           if (query.includes("FROM pg_type t") && query.includes("JOIN pg_enum e")) {
             return [
               { type_name: "Role", enum_label: "SUPER_ADMIN", sort_order: 1 },
@@ -518,7 +518,7 @@ describe("Isolated Multi-Tenant Databases, Multi-Device Sync & Notification Fixe
           executedSql.push(query);
           return 1;
         },
-        async $queryRawUnsafe<T = any>(query: string): Promise<T> {
+        async $queryRawUnsafe<T = unknown>(query: string): Promise<T> {
           if (query.includes("information_schema.columns") && query.includes("udt_schema = 'public'")) {
             return [
               {
@@ -573,7 +573,7 @@ describe("Isolated Multi-Tenant Databases, Multi-Device Sync & Notification Fixe
           executedSql.push(query);
           return 1;
         },
-        async $queryRawUnsafe<T = any>(query: string): Promise<T> {
+        async $queryRawUnsafe<T = unknown>(query: string): Promise<T> {
           if (query.includes("FROM pg_type t") && query.includes("JOIN pg_enum e")) {
             return [
               { type_name: "Role", enum_label: "SUPER_ADMIN", sort_order: 1 },
@@ -654,7 +654,7 @@ describe("Isolated Multi-Tenant Databases, Multi-Device Sync & Notification Fixe
           executedSql.push(query);
           return 1;
         },
-        async $queryRawUnsafe<T = any>(): Promise<T> {
+        async $queryRawUnsafe<T = unknown>(): Promise<T> {
           // Both tenant schema and public schema return 0 tables
           return [] as unknown as T;
         },
