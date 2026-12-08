@@ -1128,6 +1128,7 @@ model InventoryItem {
   id                 String               @id @default(cuid())
   sku                String               @unique
   barcode            String?
+  imageUrl           String?
   nameAr             String
   nameEn             String
   categoryId         String?
@@ -1757,6 +1758,7 @@ model PortalCatalogBoardItem {
   projectId          String?
   harvestName        String?
   sku                String?
+  imageUrl           String?
   titleAr            String
   titleEn            String?
   gradeLabel         String    @default("درجة أولى")
@@ -1973,6 +1975,122 @@ model ClientPaymentReceipt {
   @@index([tenantSlug, clientAccountId, createdAt])
   @@index([tenantSlug, status, createdAt])
   @@index([customerId, status])
+}
+
+// =============================================================================
+// Per-Order & Client Portal Thread Chat
+// =============================================================================
+
+model ClientPortalThreadMessage {
+  id               String    @id @default(cuid())
+  tenantSlug       String    @default("default")
+  clientAccountId  String
+  requestId        String?
+  returnRequestId  String?
+  contextType      String    @default("ORDER") // ORDER | SUBMISSION | RETURN | GENERAL
+  senderType       String    @default("CLIENT") // CLIENT | STAFF | SYSTEM
+  senderId         String?
+  senderName       String
+  messageType      String    @default("TEXT") // TEXT | OFFER_CARD | STATUS | POD
+  body             String
+  attachmentsJson  String    @default("[]")
+  offerJson        String?
+  offerStatus      String? // PENDING | ACCEPTED | REJECTED
+  offerRespondedAt DateTime?
+  readByClientAt   DateTime?
+  readByStaffAt    DateTime?
+  createdAt        DateTime  @default(now())
+
+  @@index([tenantSlug, clientAccountId, createdAt])
+  @@index([tenantSlug, requestId, createdAt])
+  @@index([tenantSlug, returnRequestId, createdAt])
+}
+
+// =============================================================================
+// Tenant Team Chat, Attachments & Document Discussions
+// =============================================================================
+
+model TeamChatChannel {
+  id               String            @id @default(cuid())
+  tenantSlug       String            @default("default")
+  code             String
+  nameAr           String
+  nameEn           String
+  channelType      String            @default("PUBLIC") // PUBLIC | PRIVATE | DIRECT | DOCUMENT
+  linkedEntityType String? // ORDER | INVOICE | BILL | DISPATCH | RETURN
+  linkedEntityId   String?
+  linkedEntityRef  String?
+  createdById      String?
+  isArchived       Boolean           @default(false)
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+  members          TeamChatMember[]
+  messages         TeamChatMessage[]
+
+  @@unique([tenantSlug, code])
+  @@index([tenantSlug, channelType, isArchived])
+  @@index([tenantSlug, linkedEntityType, linkedEntityId])
+}
+
+model TeamChatMember {
+  id         String          @id @default(cuid())
+  channelId  String
+  channel    TeamChatChannel @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  userId     String
+  role       String          @default("MEMBER") // OWNER | MEMBER
+  lastReadAt DateTime?
+  muted      Boolean         @default(false)
+  createdAt  DateTime        @default(now())
+  updatedAt  DateTime        @updatedAt
+
+  @@unique([channelId, userId])
+  @@index([userId, muted])
+}
+
+model TeamChatMessage {
+  id               String               @id @default(cuid())
+  tenantSlug       String               @default("default")
+  channelId        String
+  channel          TeamChatChannel      @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  senderId         String
+  senderName       String               @default("")
+  senderRole       String               @default("")
+  body             String
+  mentionsJson     String?
+  linkedEntityType String?
+  linkedEntityId   String?
+  linkedEntityRef  String?
+  replyToMessageId String?
+  editedAt         DateTime?
+  deletedAt        DateTime?
+  createdAt        DateTime             @default(now())
+  updatedAt        DateTime             @updatedAt
+  attachments      TeamChatAttachment[]
+
+  @@index([channelId, createdAt])
+  @@index([tenantSlug, linkedEntityType, linkedEntityId])
+  @@index([senderId, createdAt])
+}
+
+model TeamChatAttachment {
+  id             String           @id @default(cuid())
+  tenantSlug     String           @default("default")
+  channelId      String?
+  messageId      String?
+  message        TeamChatMessage? @relation(fields: [messageId], references: [id], onDelete: SetNull)
+  fileName       String
+  storedPath     String
+  mimeType       String
+  fileSizeBytes  Int
+  attachmentKind String           @default("PDF") // PDF | CSV | SPREADSHEET | IMAGE | CAMERA
+  sha256         String
+  summaryJson    String?
+  uploadedById   String
+  createdAt      DateTime         @default(now())
+
+  @@index([tenantSlug, channelId, createdAt])
+  @@index([messageId])
+  @@index([uploadedById, createdAt])
 }
 
 

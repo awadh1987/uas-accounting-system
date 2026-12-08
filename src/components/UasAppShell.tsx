@@ -21,6 +21,7 @@ import { DRAFTS_CHANGED_EVENT } from "@/hooks/useFormDraft";
 import { UasAiCopilot } from "@/components/UasAiCopilot";
 import { UserProfileDrawer } from "@/components/UserProfileDrawer";
 import { NotificationCenterDrawer } from "@/components/NotificationCenterDrawer";
+import { TeamChatPanel, type TeamChatInitialDocTarget } from "@/components/chat/TeamChatPanel";
 import { VoucherModal } from "@/components/VoucherModal";
 import { AuditTab } from "@/components/tabs/AuditTab";
 import { CustomersTab } from "@/components/tabs/CustomersTab";
@@ -208,6 +209,10 @@ export function UasAppShell() {
   const [pendingApprovalsCount, setPendingApprovalsCount] = useState(0);
   const [notificationsDrawerOpen, setNotificationsDrawerOpen] = useState(false);
   const [unreadNotificationsCount, setUnreadNotificationsCount] = useState(0);
+  const [teamChatOpen, setTeamChatOpen] = useState(false);
+  const [activeChatChannelId, setActiveChatChannelId] = useState<string | null>(null);
+  const [activeChatDocTarget, setActiveChatDocTarget] = useState<TeamChatInitialDocTarget | null>(null);
+  const [unreadChatCount, setUnreadChatCount] = useState(0);
   const [pendingConflictsCount, setPendingConflictsCount] = useState(0);
   const [licenseStatus, setLicenseStatus] = useState<LicenseStatusData | null>(null);
   const [licenseModalOpen, setLicenseModalOpen] = useState(false);
@@ -270,6 +275,33 @@ export function UasAppShell() {
         .catch(() => undefined);
     };
     refreshNotificationsCount();
+    const refreshChatUnreadCount = () => {
+      safeFetchJson<{ totalUnreadCount?: number }>("/api/chat/channels?includeReferences=0", {
+        cache: "no-store",
+      })
+        .then((res) => {
+          if (res.ok && typeof res.data?.totalUnreadCount === "number") {
+            setUnreadChatCount(res.data.totalUnreadCount);
+          }
+        })
+        .catch(() => undefined);
+    };
+    refreshChatUnreadCount();
+    const handleOpenTeamChat = (ev: Event) => {
+      const customEv = ev as CustomEvent<{
+        channelId?: string;
+        documentTarget?: TeamChatInitialDocTarget;
+      }>;
+      if (customEv.detail?.channelId) {
+        setActiveChatChannelId(customEv.detail.channelId);
+      }
+      if (customEv.detail?.documentTarget) {
+        setActiveChatDocTarget(customEv.detail.documentTarget);
+      }
+      setTeamChatOpen(true);
+    };
+    window.addEventListener("uas:open-team-chat", handleOpenTeamChat);
+    window.addEventListener("uas:chat-unread-changed", refreshChatUnreadCount);
     void ensureNotificationChannelsAndPermission().then(() => {
       flushQueuedNotifications();
     });
@@ -283,12 +315,15 @@ export function UasAppShell() {
         setOfflineQueueCount(syncRes.remainingQueue);
         setPendingConflictsCount(syncRes.conflictCount);
         refreshNotificationsCount();
+        refreshChatUnreadCount();
       },
     });
 
     return () => {
       window.removeEventListener(DRAFTS_CHANGED_EVENT, refreshDraftCount);
       window.removeEventListener(APPROVALS_CHANGED_EVENT, refreshApprovalsCount);
+      window.removeEventListener("uas:open-team-chat", handleOpenTeamChat);
+      window.removeEventListener("uas:chat-unread-changed", refreshChatUnreadCount);
       stopAutoSync();
     };
   }, [currentUser, state.settings.autoSyncEnabled, state.settings.autoSyncIntervalSec]);
@@ -1056,7 +1091,7 @@ export function UasAppShell() {
       debitAmount: s.debit,
       notes: s.notes,
       qrPayload: `VOUCHER:${s.voucherNo}|CUST:${s.customer}|TOTAL:${s.total}|CREDIT:${s.credit}|DEBIT:${s.debit}`,
-      whatsappText: `النظام المحاسبي الموحد (UAS)\nسند دائن/مدين رقم: ${s.voucherNo}\nالعميل: ${s.customer}\nالمشروع: ${projName} (${s.harvest})\nالإجمالي: ${fmtNum(s.total)} ريال\nالمقبوض (دائن): ${fmtNum(s.credit)} ريال\nالمتبقي (مدين): ${fmtNum(s.debit)} ريال`,
+      whatsappText: `منصة تسويق منتجات القطاعات الزراعية الموحدة (UAS)\nسند دائن/مدين رقم: ${s.voucherNo}\nالعميل: ${s.customer}\nالمشروع: ${projName} (${s.harvest})\nالإجمالي: ${fmtNum(s.total)} ريال\nالمقبوض (دائن): ${fmtNum(s.credit)} ريال\nالمتبقي (مدين): ${fmtNum(s.debit)} ريال`,
     });
   }
 
@@ -1079,7 +1114,7 @@ export function UasAppShell() {
       debitAmount: w.debit,
       notes: w.notes,
       qrPayload: `WORKER:${w.name}|DAYS:${w.days}|TOTAL:${w.total}|CREDIT:${w.credit}|DEBIT:${w.debit}`,
-      whatsappText: `النظام المحاسبي الموحد (UAS)\nسند استحقاق وصرف أجور عامل: ${w.name}\nالمشروع: ${projName} (${w.harvest})\nالإجمالي: ${fmtNum(w.total)} ريال\nالمسلم (دائن): ${fmtNum(w.credit)} ريال\nالمتبقي (مدين): ${fmtNum(w.debit)} ريال`,
+      whatsappText: `منصة تسويق منتجات القطاعات الزراعية الموحدة (UAS)\nسند استحقاق وصرف أجور عامل: ${w.name}\nالمشروع: ${projName} (${w.harvest})\nالإجمالي: ${fmtNum(w.total)} ريال\nالمسلم (دائن): ${fmtNum(w.credit)} ريال\nالمتبقي (مدين): ${fmtNum(w.debit)} ريال`,
     });
   }
 
@@ -1103,7 +1138,7 @@ export function UasAppShell() {
       treasuryName: treas ? treas.name : "",
       singleAmountYER: inst.amount,
       qrPayload: `INST:${inst.voucherNo}|PARTY:${inst.targetName}|AMT:${inst.amount}|DATE:${inst.date}`,
-      whatsappText: `النظام المحاسبي الموحد (UAS)\n${typeTitle}: ${inst.voucherNo}\nالاسم: ${inst.targetName}\nالمبلغ: ${fmtNum(inst.amount)} ريال\nالخزينة/البنك: ${treas ? treas.name : ""}\nالتاريخ: ${inst.date}`,
+      whatsappText: `منصة تسويق منتجات القطاعات الزراعية الموحدة (UAS)\n${typeTitle}: ${inst.voucherNo}\nالاسم: ${inst.targetName}\nالمبلغ: ${fmtNum(inst.amount)} ريال\nالخزينة/البنك: ${treas ? treas.name : ""}\nالتاريخ: ${inst.date}`,
     });
   }
 
@@ -1581,6 +1616,9 @@ export function UasAppShell() {
             }}
             onOpenLogin={() => setViewMode("login")}
             onLogout={handleLogout}
+            onOpenTeamChat={() => setTeamChatOpen(true)}
+            unreadChatCount={unreadChatCount}
+            teamChatOpen={teamChatOpen}
           />
 
           <div
@@ -1613,6 +1651,21 @@ export function UasAppShell() {
               onNavigateTab={(tab) => navigateToTab(tab)}
               onToast={showToast}
             />
+            <TeamChatPanel
+              open={teamChatOpen}
+              initialChannelId={activeChatChannelId}
+              initialDocumentTarget={activeChatDocTarget}
+              onConsumedInitialDocumentTarget={() => setActiveChatDocTarget(null)}
+              onClose={() => {
+                setTeamChatOpen(false);
+                setActiveChatChannelId(null);
+              }}
+              lang={lang}
+              currentUser={currentUser}
+              onNavigateTab={(tab) => navigateToTab(tab)}
+              onUnreadCountChange={setUnreadChatCount}
+              onToast={showToast}
+            />
             <TopCommandBar
               lang={lang}
               theme={theme}
@@ -1640,6 +1693,8 @@ export function UasAppShell() {
               pendingApprovalsCount={pendingApprovalsCount}
               onOpenNotifications={() => setNotificationsDrawerOpen(true)}
               unreadNotificationsCount={unreadNotificationsCount}
+              onOpenTeamChat={() => setTeamChatOpen(true)}
+              unreadChatCount={unreadChatCount}
               transportBadge={
                 lang === "ar"
                   ? resolveTransportTarget({ offlineMode }).badgeLabelAr

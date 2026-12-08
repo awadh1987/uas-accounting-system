@@ -259,7 +259,7 @@ function mapSettings(settingsRow: SystemSettings | null): UasSystemSettings {
   });
   return {
     orgName:
-      settingsRow?.orgName || "النظام المحاسبي الموحد (UAS Enterprise)",
+      settingsRow?.orgName || "منصة تسويق منتجات القطاعات الزراعية الموحدة (UAS)",
     logoText: settingsRow?.logoText || "UAS",
     defaultLang: settingsRow?.defaultLang === "en" ? "en" : "ar",
     defaultTheme:

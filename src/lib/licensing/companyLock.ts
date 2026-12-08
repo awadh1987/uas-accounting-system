@@ -34,6 +34,9 @@ const SEED_PLACEHOLDER_NAMES = new Set([
   "UAS Enterprise",
   "UAS | Agriculture Online",
   "النظام المحاسبي الزراعي الموحد",
+  "منصة تسويق منتجات القطاعات الزراعية الموحدة (UAS)",
+  "UAS Agri Marketing",
+  "UAS Agri Marketing — Unified Agricultural Products Marketing Platform",
 ]);
 
 export function companyMismatchMessage(licenseCompany: string): string {

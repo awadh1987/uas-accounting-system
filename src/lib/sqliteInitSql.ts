@@ -121,7 +121,7 @@ CREATE TABLE "EnterpriseProfile" (
     "enterpriseLogoCustomUrl" TEXT,
     "heroBadgeAr" TEXT NOT NULL DEFAULT 'منصة محاسبة وتخطيط موارد المؤسسات الزراعية | UAS ERP 2026',
     "heroBadgeEn" TEXT NOT NULL DEFAULT 'Enterprise Agricultural Accounting & ERP | UAS 2026',
-    "heroTitleAr" TEXT NOT NULL DEFAULT 'النظام المحاسبي الموحد لإدارة المشاريع الزراعية والقطفات والمخزون',
+    "heroTitleAr" TEXT NOT NULL DEFAULT 'منصة تسويق منتجات القطاعات الزراعية الموحدة وإدارة المشاريع الزراعية والقطفات والمخزون',
     "heroTitleEn" TEXT NOT NULL DEFAULT 'Unified Accounting System for Agricultural Projects, Harvests & Supply Chain',
     "heroSubtitleAr" TEXT NOT NULL DEFAULT 'دفتر يومية مزدوج القيد، شجرة حسابات خماسية، متابعة المشتريات والموردين، وإدارة الخزينة والبنوك والمحافظ الإلكترونية بدقة لحظية.',
     "heroSubtitleEn" TEXT NOT NULL DEFAULT 'Double-entry General Ledger, 5-tier COA, procurement & 3-way matching, and multi-currency vaults, banks & digital wallets.',
@@ -932,6 +932,7 @@ CREATE TABLE "InventoryItem" (
     "id" TEXT NOT NULL PRIMARY KEY,
     "sku" TEXT NOT NULL,
     "barcode" TEXT,
+    "imageUrl" TEXT,
     "nameAr" TEXT NOT NULL,
     "nameEn" TEXT NOT NULL,
     "categoryId" TEXT,
@@ -1477,6 +1478,7 @@ CREATE TABLE "PortalCatalogBoardItem" (
     "projectId" TEXT,
     "harvestName" TEXT,
     "sku" TEXT,
+    "imageUrl" TEXT,
     "titleAr" TEXT NOT NULL,
     "titleEn" TEXT,
     "gradeLabel" TEXT NOT NULL DEFAULT 'درجة أولى',
@@ -2070,4 +2072,109 @@ CREATE TABLE IF NOT EXISTS "LicenseSeatDeviceRequest" (
 
 CREATE UNIQUE INDEX IF NOT EXISTS "LicenseSeatDeviceRequest_licenseId_userEmail_platform_hwid_key" ON "LicenseSeatDeviceRequest"("licenseId", "userEmail", "platform", "hwid");
 
-CREATE INDEX IF NOT EXISTS "LicenseSeatDeviceRequest_licenseId_status_idx" ON "LicenseSeatDeviceRequest"("licenseId", "status");`;
+CREATE INDEX IF NOT EXISTS "LicenseSeatDeviceRequest_licenseId_status_idx" ON "LicenseSeatDeviceRequest"("licenseId", "status");
+
+CREATE TABLE IF NOT EXISTS "ClientPortalThreadMessage" (
+  "id" TEXT NOT NULL PRIMARY KEY,
+  "tenantSlug" TEXT NOT NULL DEFAULT 'default',
+  "clientAccountId" TEXT NOT NULL,
+  "requestId" TEXT,
+  "returnRequestId" TEXT,
+  "contextType" TEXT NOT NULL DEFAULT 'ORDER',
+  "senderType" TEXT NOT NULL DEFAULT 'CLIENT',
+  "senderId" TEXT,
+  "senderName" TEXT NOT NULL,
+  "messageType" TEXT NOT NULL DEFAULT 'TEXT',
+  "body" TEXT NOT NULL,
+  "attachmentsJson" TEXT NOT NULL DEFAULT '[]',
+  "offerJson" TEXT,
+  "offerStatus" TEXT,
+  "offerRespondedAt" DATETIME,
+  "readByClientAt" DATETIME,
+  "readByStaffAt" DATETIME,
+  "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS "ClientPortalThreadMessage_tenantSlug_clientAccountId_createdAt_idx" ON "ClientPortalThreadMessage"("tenantSlug", "clientAccountId", "createdAt");
+CREATE INDEX IF NOT EXISTS "ClientPortalThreadMessage_tenantSlug_requestId_createdAt_idx" ON "ClientPortalThreadMessage"("tenantSlug", "requestId", "createdAt");
+CREATE INDEX IF NOT EXISTS "ClientPortalThreadMessage_tenantSlug_returnRequestId_createdAt_idx" ON "ClientPortalThreadMessage"("tenantSlug", "returnRequestId", "createdAt");
+
+CREATE TABLE IF NOT EXISTS "TeamChatChannel" (
+  "id" TEXT NOT NULL PRIMARY KEY,
+  "tenantSlug" TEXT NOT NULL DEFAULT 'default',
+  "code" TEXT NOT NULL,
+  "nameAr" TEXT NOT NULL,
+  "nameEn" TEXT NOT NULL,
+  "channelType" TEXT NOT NULL DEFAULT 'PUBLIC',
+  "linkedEntityType" TEXT,
+  "linkedEntityId" TEXT,
+  "linkedEntityRef" TEXT,
+  "createdById" TEXT,
+  "isArchived" BOOLEAN NOT NULL DEFAULT false,
+  "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS "TeamChatChannel_tenantSlug_code_key" ON "TeamChatChannel"("tenantSlug", "code");
+CREATE INDEX IF NOT EXISTS "TeamChatChannel_tenantSlug_channelType_isArchived_idx" ON "TeamChatChannel"("tenantSlug", "channelType", "isArchived");
+CREATE INDEX IF NOT EXISTS "TeamChatChannel_tenantSlug_linkedEntityType_linkedEntityId_idx" ON "TeamChatChannel"("tenantSlug", "linkedEntityType", "linkedEntityId");
+
+CREATE TABLE IF NOT EXISTS "TeamChatMember" (
+  "id" TEXT NOT NULL PRIMARY KEY,
+  "channelId" TEXT NOT NULL,
+  "userId" TEXT NOT NULL,
+  "role" TEXT NOT NULL DEFAULT 'MEMBER',
+  "lastReadAt" DATETIME,
+  "muted" BOOLEAN NOT NULL DEFAULT false,
+  "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT "TeamChatMember_channelId_fkey" FOREIGN KEY ("channelId") REFERENCES "TeamChatChannel"("id") ON DELETE CASCADE ON UPDATE CASCADE
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS "TeamChatMember_channelId_userId_key" ON "TeamChatMember"("channelId", "userId");
+CREATE INDEX IF NOT EXISTS "TeamChatMember_userId_muted_idx" ON "TeamChatMember"("userId", "muted");
+
+CREATE TABLE IF NOT EXISTS "TeamChatMessage" (
+  "id" TEXT NOT NULL PRIMARY KEY,
+  "tenantSlug" TEXT NOT NULL DEFAULT 'default',
+  "channelId" TEXT NOT NULL,
+  "senderId" TEXT NOT NULL,
+  "senderName" TEXT NOT NULL DEFAULT '',
+  "senderRole" TEXT NOT NULL DEFAULT '',
+  "body" TEXT NOT NULL,
+  "mentionsJson" TEXT,
+  "linkedEntityType" TEXT,
+  "linkedEntityId" TEXT,
+  "linkedEntityRef" TEXT,
+  "replyToMessageId" TEXT,
+  "editedAt" DATETIME,
+  "deletedAt" DATETIME,
+  "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT "TeamChatMessage_channelId_fkey" FOREIGN KEY ("channelId") REFERENCES "TeamChatChannel"("id") ON DELETE CASCADE ON UPDATE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS "TeamChatMessage_channelId_createdAt_idx" ON "TeamChatMessage"("channelId", "createdAt");
+CREATE INDEX IF NOT EXISTS "TeamChatMessage_tenantSlug_linkedEntityType_linkedEntityId_idx" ON "TeamChatMessage"("tenantSlug", "linkedEntityType", "linkedEntityId");
+CREATE INDEX IF NOT EXISTS "TeamChatMessage_senderId_createdAt_idx" ON "TeamChatMessage"("senderId", "createdAt");
+
+CREATE TABLE IF NOT EXISTS "TeamChatAttachment" (
+  "id" TEXT NOT NULL PRIMARY KEY,
+  "tenantSlug" TEXT NOT NULL DEFAULT 'default',
+  "channelId" TEXT,
+  "messageId" TEXT,
+  "fileName" TEXT NOT NULL,
+  "storedPath" TEXT NOT NULL,
+  "mimeType" TEXT NOT NULL,
+  "fileSizeBytes" INTEGER NOT NULL,
+  "attachmentKind" TEXT NOT NULL DEFAULT 'PDF',
+  "sha256" TEXT NOT NULL,
+  "summaryJson" TEXT,
+  "uploadedById" TEXT NOT NULL,
+  "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT "TeamChatAttachment_messageId_fkey" FOREIGN KEY ("messageId") REFERENCES "TeamChatMessage"("id") ON DELETE SET NULL ON UPDATE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS "TeamChatAttachment_tenantSlug_channelId_createdAt_idx" ON "TeamChatAttachment"("tenantSlug", "channelId", "createdAt");
+CREATE INDEX IF NOT EXISTS "TeamChatAttachment_messageId_idx" ON "TeamChatAttachment"("messageId");
+CREATE INDEX IF NOT EXISTS "TeamChatAttachment_uploadedById_createdAt_idx" ON "TeamChatAttachment"("uploadedById", "createdAt");`;

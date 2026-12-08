@@ -111,7 +111,7 @@ export function MobileTab({
     const cfg = JSON.stringify(
       {
         appId: "com.uas.accounting",
-        appName: "النظام المحاسبي الموحد UAS",
+        appName: "منصة تسويق منتجات القطاعات الزراعية الموحدة (UAS)",
         webDir: "out",
         server: { androidScheme: "https" },
       },

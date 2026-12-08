@@ -176,7 +176,7 @@ function isGenericUasName(nameAr?: string | null, nameEn?: string | null): boole
   const genericAr = new Set([
     "",
     "اسم المنشأة",
-    "النظام المحاسبي الموحد",
+    "منصة تسويق منتجات القطاعات الزراعية الموحدة (UAS)",
     "منظومة uas المحاسبية",
     "منظومة uas المحاسبية والمالية الذكية",
   ]);
@@ -198,7 +198,7 @@ export function resolveLetterheadFromProfile(
   const rawEn = stripDefaultSuffix(profile?.legalNameEn);
 
   const companyNameAr =
-    rawAr && rawAr !== "اسم المنشأة" ? rawAr : "النظام المحاسبي الموحد";
+    rawAr && rawAr !== "اسم المنشأة" ? rawAr : "منصة تسويق منتجات القطاعات الزراعية الموحدة (UAS)";
   const companyNameEn =
     rawEn && rawEn !== "Enterprise Name" ? rawEn : "Unified Accounting System";
 
@@ -279,13 +279,13 @@ export function buildUasPrintHtml(spec: UasPrintDocumentSpec): string {
     ? resolveLetterheadFromProfile(activePrintProfile)
     : null;
   const rawCompanyAr = stripDefaultSuffix(
-    spec.letterhead?.companyNameAr || defaultResolved?.companyNameAr || "النظام المحاسبي الموحد"
+    spec.letterhead?.companyNameAr || defaultResolved?.companyNameAr || "منصة تسويق منتجات القطاعات الزراعية الموحدة (UAS)"
   );
   const rawCompanyEn = stripDefaultSuffix(
     spec.letterhead?.companyNameEn ?? defaultResolved?.companyNameEn ?? "Unified Accounting System"
   );
   const lh: CompanyLetterheadMeta = {
-    companyNameAr: rawCompanyAr || "النظام المحاسبي الموحد",
+    companyNameAr: rawCompanyAr || "منصة تسويق منتجات القطاعات الزراعية الموحدة (UAS)",
     companyNameEn: rawCompanyEn || undefined,
     logoUrl:
       spec.letterhead !== undefined

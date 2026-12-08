@@ -26,6 +26,7 @@ import {
   LogIn,
   LogOut,
   MapPin,
+  MessageSquare,
   Package,
   Plus,
   Printer,
@@ -49,6 +50,8 @@ import {
   type ClientPaymentReceiptView,
   type PaymentPaginationMeta,
 } from "@/components/client-portal/ClientPaymentsSection";
+import { ClientOrderThreadsSection } from "@/components/client-portal/ClientOrderThreadsSection";
+import { SlideOverDrawer } from "@/components/SlideOverDrawer";
 import type { GlobalClientMembershipView } from "@/lib/clientPortal/globalClientService";
 import { UasDateInput } from "@/components/UasDateInput";
 import { ActionOverflowMenu } from "@/components/ActionOverflowMenu";
@@ -113,7 +116,14 @@ import type { TenantFormConfig } from "@/lib/clientPortal/portalConfig";
 
 const CLIENT_TOKEN_STORAGE_KEY = "uas_client_portal_token_v1";
 
-type PortalSectionTab = "catalog" | "new_request" | "requests" | "statement" | "payments" | "profile";
+type PortalSectionTab =
+  | "catalog"
+  | "new_request"
+  | "requests"
+  | "threads"
+  | "statement"
+  | "payments"
+  | "profile";
 
 function resolvePortalTenantEnv(): { slug: string | null; explicitWebScope: boolean } {
   if (typeof window === "undefined") {
@@ -505,6 +515,7 @@ export function ClientPortalApp({
           sec === "catalog" ||
           sec === "new_request" ||
           sec === "requests" ||
+          sec === "threads" ||
           sec === "statement" ||
           sec === "payments" ||
           sec === "profile"
@@ -537,6 +548,14 @@ export function ClientPortalApp({
   const [draftSavedLocalAt, setDraftSavedLocalAt] = useState<string | null>(null);
   const [amendReplyNotes, setAmendReplyNotes] = useState<Record<string, string>>({});
   const [respondingReqId, setRespondingReqId] = useState<string | null>(null);
+  const [threadInitialOrderId, setThreadInitialOrderId] = useState<string | null>(null);
+  const [drawerOrderThread, setDrawerOrderThread] = useState<{
+    id: string;
+    requestNumber: string;
+    statusLabelAr: string;
+  } | null>(null);
+  const [threadUnreadTotal, setThreadUnreadTotal] = useState(0);
+  const [threadUnreadByOrder, setThreadUnreadByOrder] = useState<Record<string, number>>({});
   const [authError, setAuthError] = useState<string | null>(null);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [authBusy, setAuthBusy] = useState(false);
@@ -1150,6 +1169,18 @@ export function ClientPortalApp({
       void loadWorkspaces();
       if (account.status === "ACTIVE") {
         if (requestsList.length === 0) void loadRequests(false);
+        fetch(apiUrl("/api/portal/threads?summary=1"), {
+          headers: resolveClientHeaders(),
+          cache: "no-store",
+        })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((d: { unreadTotal?: number; unreadByRequestId?: Record<string, number> } | null) => {
+            if (d) {
+              setThreadUnreadTotal(d.unreadTotal ?? 0);
+              setThreadUnreadByOrder(d.unreadByRequestId ?? {});
+            }
+          })
+          .catch(() => undefined);
         if (billsList.length === 0) void loadStatement(false);
         if (paymentChannels.length === 0) void loadPayments(false);
       }
@@ -2982,6 +3013,11 @@ export function ClientPortalApp({
                     Icon: Plus,
                   },
                   { id: "requests" as const, label: "سجل الطلبات ومتابعة الحالة", Icon: ClipboardList },
+                  {
+                    id: "threads" as const,
+                    label: `محادثات الطلبات والمرفقات${threadUnreadTotal > 0 ? ` (${threadUnreadTotal})` : ""}`,
+                    Icon: MessageSquare,
+                  },
                   { id: "statement" as const, label: "الفواتير وكشف الحساب", Icon: CreditCard },
                   { id: "payments" as const, label: "المدفوعات والإيصالات", Icon: Wallet },
                   { id: "profile" as const, label: "الملف الشخصي", Icon: User },
@@ -3982,10 +4018,39 @@ export function ClientPortalApp({
                                   <RotateCcw className="w-3 h-3" />
                                   <span>إعادة طلب سريع</span>
                                 </button>
+                                <button
+                                  type="button"
+                                  data-testid={`portal-thread-req-${r.id}`}
+                                  onClick={() =>
+                                    setDrawerOrderThread({
+                                      id: r.id,
+                                      requestNumber: r.requestNumber,
+                                      statusLabelAr: r.statusLabelAr,
+                                    })
+                                  }
+                                  className="px-2.5 py-1 rounded-xl border border-indigo-400 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 font-bold text-[11px] inline-flex items-center gap-1"
+                                >
+                                  <MessageSquare className="w-3 h-3" />
+                                  <span>المحادثة والمرفقات</span>
+                                  {(threadUnreadByOrder[r.id] ?? 0) > 0 && (
+                                    <span className="px-1.5 py-0.2 rounded-full bg-rose-600 text-white text-[9px] font-black">
+                                      {threadUnreadByOrder[r.id]}
+                                    </span>
+                                  )}
+                                </button>
                                 <ActionOverflowMenu
                                   size="xs"
                                   align="end"
                                   items={[
+                                    {
+                                      id: "thread",
+                                      label: "فتح صفحة محادثات الطلبات",
+                                      icon: <MessageSquare className="w-3.5 h-3.5" />,
+                                      onClick: () => {
+                                        setThreadInitialOrderId(r.id);
+                                        setPortalTab("threads");
+                                      },
+                                    },
                                     {
                                       id: "reorder",
                                       label: "إعادة طلب سريع",
@@ -5011,9 +5076,55 @@ export function ClientPortalApp({
                 onToast={showNotice}
               />
             )}
+
+            {/* TAB: PER-ORDER & GENERAL CLIENT PORTAL THREADS */}
+            {portalTab === "threads" && (
+              <ClientOrderThreadsSection
+                orders={requestsList.map((r) => ({
+                  id: r.id,
+                  requestNumber: r.requestNumber,
+                  statusLabelAr: r.statusLabelAr,
+                  unreadCount: threadUnreadByOrder[r.id] || 0,
+                }))}
+                initialOrderId={threadInitialOrderId}
+                onConsumedInitialOrderId={() => setThreadInitialOrderId(null)}
+                resolveHeaders={resolveClientHeaders}
+                apiUrl={apiUrl}
+                onToast={showNotice}
+                onUnreadSummaryChange={({ unreadTotal, unreadByRequestId }) => {
+                  setThreadUnreadTotal(unreadTotal);
+                  setThreadUnreadByOrder(unreadByRequestId);
+                }}
+                onOrderUpdated={() => loadRequests(false)}
+              />
+            )}
           </div>
         )}
       </main>
+
+      {/* Per-Order Direct Chat Drawer */}
+      <SlideOverDrawer
+        open={Boolean(drawerOrderThread)}
+        onClose={() => setDrawerOrderThread(null)}
+        title={drawerOrderThread ? `محادثة الطلب ${drawerOrderThread.requestNumber}` : "محادثة الطلب"}
+        subtitle={drawerOrderThread ? `${drawerOrderThread.statusLabelAr} • المراسلة والمرفقات المباشرة مع المنشأة` : undefined}
+        size="xl"
+      >
+        {drawerOrderThread && (
+          <ClientOrderThreadsSection
+            orders={[]}
+            compactSingleOrderId={drawerOrderThread.id}
+            resolveHeaders={resolveClientHeaders}
+            apiUrl={apiUrl}
+            onToast={showNotice}
+            onUnreadSummaryChange={({ unreadTotal, unreadByRequestId }) => {
+              setThreadUnreadTotal(unreadTotal);
+              setThreadUnreadByOrder(unreadByRequestId);
+            }}
+            onOrderUpdated={() => loadRequests(false)}
+          />
+        )}
+      </SlideOverDrawer>
 
       {/* Submit Payment & Attach Receipt Modal */}
       {account && (

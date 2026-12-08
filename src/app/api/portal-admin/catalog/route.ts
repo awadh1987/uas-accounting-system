@@ -198,6 +198,12 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       projectId: body.projectId ? String(body.projectId) : null,
       harvestName: body.harvestName ? String(body.harvestName) : null,
       sku: body.sku ? String(body.sku) : null,
+      imageUrl:
+        body.imageUrl !== undefined
+          ? body.imageUrl
+            ? String(body.imageUrl)
+            : null
+          : undefined,
       titleAr: String(body.titleAr || ""),
       titleEn: body.titleEn ? String(body.titleEn) : null,
       gradeLabel: body.gradeLabel ? String(body.gradeLabel) : undefined,

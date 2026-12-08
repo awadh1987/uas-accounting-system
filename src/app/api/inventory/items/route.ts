@@ -200,6 +200,7 @@ async function upsertItem(req: NextRequest) {
 
           const itemPayload = {
             sku: rowSku,
+            ...(row.imageUrl ? { imageUrl: String(row.imageUrl).trim() } : {}),
             nameAr: rowName,
             nameEn: String(row.nameEn || rowName).trim(),
             categoryId: resolvedCatId,
@@ -411,6 +412,9 @@ async function upsertItem(req: NextRequest) {
       const itemData = {
         sku,
         barcode: body.barcode ? String(body.barcode).trim() : null,
+        ...(body.imageUrl !== undefined
+          ? { imageUrl: body.imageUrl ? String(body.imageUrl).trim() : null }
+          : {}),
         nameAr,
         nameEn,
         categoryId,
@@ -448,6 +452,15 @@ async function upsertItem(req: NextRequest) {
           update: itemData,
           create: itemData,
         });
+
+      if (body.imageUrl !== undefined && item.imageUrl) {
+        await tx.portalCatalogBoardItem
+          .updateMany({
+            where: { inventoryItemId: item.id },
+            data: { imageUrl: item.imageUrl },
+          })
+          .catch(() => null);
+      }
 
       // 5. Save Multi-Unit Conversion Matrix (auto-creating custom UOMs when unitId === "OTHER")
       if (Array.isArray(body.conversions)) {

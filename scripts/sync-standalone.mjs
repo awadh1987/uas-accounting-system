@@ -19,6 +19,28 @@ function copyDirClean(src, dest) {
   fs.cpSync(src, dest, { recursive: true, force: true });
 }
 
+function mergeDirPreserveExisting(src, dest) {
+  if (!fs.existsSync(src)) return;
+  fs.mkdirSync(dest, { recursive: true });
+  for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
+    const srcEntry = path.join(src, entry.name);
+    const dstEntry = path.join(dest, entry.name);
+    if (entry.isDirectory()) {
+      mergeDirPreserveExisting(srcEntry, dstEntry);
+    } else if (entry.isFile() && !fs.existsSync(dstEntry)) {
+      fs.copyFileSync(srcEntry, dstEntry);
+    }
+  }
+}
+
+for (const persistentSubdir of ["item-images", "thread-attachments"]) {
+  fs.mkdirSync(path.join(rootDir, "data", persistentSubdir), { recursive: true });
+  mergeDirPreserveExisting(
+    path.join(standaloneDir, "data", persistentSubdir),
+    path.join(rootDir, "data", persistentSubdir)
+  );
+}
+
 copyDirClean(path.join(nextDir, "static"), path.join(standaloneDir, ".next", "static"));
 copyDirClean(path.join(rootDir, "public"), path.join(standaloneDir, "public"));
 copyDirClean(path.join(rootDir, "data"), path.join(standaloneDir, "data"));

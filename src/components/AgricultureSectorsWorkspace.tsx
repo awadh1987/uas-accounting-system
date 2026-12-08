@@ -26,6 +26,7 @@ import {
   Wallet,
   Warehouse,
 } from "lucide-react";
+import ItemMediaControl from "@/components/ItemMediaControl";
 import { safeFetchJson } from "@/lib/apiClient";
 import { fmtNum } from "@/lib/formulas";
 import {
@@ -85,6 +86,9 @@ interface SectorOperationsPayload {
   items: Array<{
     id: string;
     sku: string;
+    imageUrl?: string | null;
+    grade?: string | null;
+    origin?: string | null;
     nameAr: string;
     wholesalePrice: number;
     totalBaseQty: number;
@@ -1323,6 +1327,77 @@ export function AgricultureSectorsWorkspace({
             </div>
           )}
 
+          {opsData && opsData.items.length > 0 && (
+            <div
+              data-testid="agri-sector-warehouse-items"
+              className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-900/30 p-3.5 space-y-2.5"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="font-black inline-flex items-center gap-1.5">
+                  <Warehouse className="w-4 h-4 text-emerald-600" />
+                  <span>
+                    أصناف مستودع القطاع ({opsData.warehouses[0]?.nameAr || activeProfile.arName})
+                  </span>
+                </div>
+                <span className="text-[11px] text-slate-500">
+                  مرر المؤشر للتكبير، أو انقر لعرض/تنزيل/تحديث صورة الصنف
+                </span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                {opsData.items.slice(0, 9).map((it) => (
+                  <div
+                    key={it.id}
+                    onClick={() => setFefoItemId(it.id)}
+                    className={`rounded-xl border p-2.5 flex items-center gap-3 cursor-pointer transition ${
+                      fefoItemId === it.id
+                        ? "border-emerald-500 bg-emerald-50/60 dark:bg-emerald-950/30"
+                        : "border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-emerald-400/60"
+                    }`}
+                  >
+                    <ItemMediaControl
+                      size="sm"
+                      canUpload={!readOnly}
+                      inventoryItemId={it.id}
+                      imageUrl={it.imageUrl}
+                      sku={it.sku}
+                      itemName={it.nameAr}
+                      unitLabel={it.baseUnit?.nameAr}
+                      stockLabel={`متاح: ${fmtNum(it.totalBaseQty)} ${it.baseUnit?.nameAr || ""}`}
+                      priceLabel={
+                        it.wholesalePrice > 0
+                          ? `${fmtNum(it.wholesalePrice)} ريال`
+                          : undefined
+                      }
+                      gradeLabel={it.grade}
+                      originLabel={it.origin}
+                      onImageChange={(nextUrl) =>
+                        setOpsData((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                items: prev.items.map((x) =>
+                                  x.id === it.id ? { ...x, imageUrl: nextUrl } : x
+                                ),
+                              }
+                            : prev
+                        )
+                      }
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="font-extrabold text-xs truncate">{it.nameAr}</div>
+                      <div className="text-[10px] font-mono text-slate-500" dir="ltr">
+                        {it.sku}
+                      </div>
+                      <div className="text-[11px] font-black text-emerald-700 dark:text-emerald-300 font-mono">
+                        متاح: {fmtNum(it.totalBaseQty)} {it.baseUnit?.nameAr || ""}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           {opsData && opsData.lots.length > 0 && (
             <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-700">
               <table className="w-full text-right text-[11px]">
@@ -1337,10 +1412,39 @@ export function AgricultureSectorsWorkspace({
                   </tr>
                 </thead>
                 <tbody>
-                  {opsData.lots.slice(0, 12).map((lot) => (
+                  {opsData.lots.slice(0, 12).map((lot) => {
+                    const linkedItem = opsData.items.find((x) => x.id === lot.itemId);
+                    return (
                     <tr key={lot.id} className="border-t border-slate-200 dark:border-slate-800">
-                      <td className="p-2 font-mono font-bold" dir="ltr">
-                        {lot.lotNumber}
+                      <td className="p-2">
+                        <div className="flex items-center gap-2">
+                          <ItemMediaControl
+                            size="xs"
+                            canUpload={!readOnly && Boolean(linkedItem)}
+                            inventoryItemId={linkedItem?.id}
+                            imageUrl={linkedItem?.imageUrl}
+                            sku={linkedItem?.sku || lot.lotNumber}
+                            itemName={linkedItem?.nameAr || lot.gradeLabel}
+                            stockLabel={`${fmtNum(lot.currentQuantity)} متبقي`}
+                            gradeLabel={lot.gradeLabel}
+                            onImageChange={(nextUrl) => {
+                              if (!linkedItem) return;
+                              setOpsData((prev) =>
+                                prev
+                                  ? {
+                                      ...prev,
+                                      items: prev.items.map((x) =>
+                                        x.id === linkedItem.id ? { ...x, imageUrl: nextUrl } : x
+                                      ),
+                                    }
+                                  : prev
+                              );
+                            }}
+                          />
+                          <span className="font-mono font-bold" dir="ltr">
+                            {lot.lotNumber}
+                          </span>
+                        </div>
                       </td>
                       <td className="p-2 font-bold">
                         {lot.meta.species
@@ -1360,7 +1464,8 @@ export function AgricultureSectorsWorkspace({
                       <td className="p-2 font-mono text-rose-600">{fmtNum(lot.shrinkageCount)}</td>
                       <td className="p-2 font-mono">{lot.meta.expiresAt || "—"}</td>
                     </tr>
-                  ))}
+                  );
+                  })}
                 </tbody>
               </table>
             </div>

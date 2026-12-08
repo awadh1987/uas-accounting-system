@@ -14,6 +14,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { ActionOverflowMenu } from "@/components/ActionOverflowMenu";
+import ItemMediaControl from "@/components/ItemMediaControl";
 import { UasDateInput } from "@/components/UasDateInput";
 import {
   CATALOG_AVAILABILITY_LABELS,
@@ -35,6 +36,7 @@ import { formatIsoToDmy, formatMoney, formatRefreshTimestamp } from "@/lib/uiFor
 interface InventorySuggestion {
   id: string;
   sku: string;
+  imageUrl?: string | null;
   nameAr: string;
   nameEn: string;
   grade: string | null;
@@ -72,6 +74,7 @@ export function PortalCatalogBoardAdminSection({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [inventoryItemId, setInventoryItemId] = useState("");
   const [sku, setSku] = useState("");
+  const [imageUrl, setImageUrl] = useState<string | null>(null);
   const [titleAr, setTitleAr] = useState("");
   const [gradeChoice, setGradeChoice] = useState<string>("درجة أولى");
   const [customGrade, setCustomGrade] = useState("");
@@ -152,6 +155,7 @@ export function PortalCatalogBoardAdminSection({
     setEditingId(null);
     setInventoryItemId("");
     setSku("");
+    setImageUrl(null);
     setTitleAr("");
     setGradeChoice("درجة أولى");
     setCustomGrade("");
@@ -183,6 +187,7 @@ export function PortalCatalogBoardAdminSection({
     setEditingId(it.id);
     setInventoryItemId(it.inventoryItemId || "");
     setSku(it.sku || "");
+    setImageUrl(it.imageUrl || null);
     setTitleAr(it.titleAr);
     const isPresetGrade = (PORTAL_GRADE_PRESETS as readonly string[]).includes(it.gradeLabel);
     if (isPresetGrade) {
@@ -240,6 +245,7 @@ export function PortalCatalogBoardAdminSection({
           id: editingId || undefined,
           inventoryItemId: inventoryItemId || null,
           sku: sku || null,
+          imageUrl,
           titleAr,
           gradeLabel: finalGrade,
           categoryLabel,
@@ -318,6 +324,7 @@ export function PortalCatalogBoardAdminSection({
         id: it.id,
         inventoryItemId: it.inventoryItemId,
         sku: it.sku,
+        imageUrl: it.imageUrl ?? null,
         titleAr: it.titleAr,
         gradeLabel: it.gradeLabel,
         categoryLabel: it.categoryLabel,
@@ -486,6 +493,38 @@ export function PortalCatalogBoardAdminSection({
           )}
         </div>
 
+        <div className="flex flex-wrap items-center gap-3 p-3 rounded-xl bg-slate-50/80 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700">
+          <ItemMediaControl
+            size="lg"
+            canUpload={true}
+            catalogItemId={editingId}
+            inventoryItemId={inventoryItemId || null}
+            imageUrl={imageUrl}
+            sku={sku || undefined}
+            itemName={titleAr || "صنف البوابة"}
+            gradeLabel={gradeChoice === "OTHER" ? customGrade : gradeChoice}
+            originLabel={countryOfOrigin || pickupLocation || undefined}
+            priceLabel={unitPrice ? `${formatMoney(Number(unitPrice), "YER")}` : undefined}
+            onImageChange={(nextUrl) => {
+              setImageUrl(nextUrl);
+              if (editingId) {
+                setItems((prev) =>
+                  prev.map((x) => (x.id === editingId ? { ...x, imageUrl: nextUrl } : x))
+                );
+              }
+            }}
+            onToast={onToast}
+          />
+          <div className="space-y-1 flex-1 min-w-[200px]">
+            <div className="font-extrabold text-xs text-slate-800 dark:text-slate-100">
+              صورة الصنف المعروضة للمشترين في بوابة العملاء
+            </div>
+            <p className="text-[11px] text-slate-500">
+              انقر لرفع أو استبدال الصورة (PNG / JPG / WEBP حتى 5MB)، أو اسحب الملف مباشرة. تدعم التكبير التفاعلي والتنزيل المباشر للعملاء.
+            </p>
+          </div>
+        </div>
+
         <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
           {suggestions.length > 0 && (
             <div className="sm:col-span-4">
@@ -499,6 +538,7 @@ export function PortalCatalogBoardAdminSection({
                   if (found) {
                     setTitleAr(found.nameAr);
                     setSku(found.sku);
+                    setImageUrl(found.imageUrl || null);
                     if (found.grade) {
                       if ((PORTAL_GRADE_PRESETS as readonly string[]).includes(found.grade)) {
                         setGradeChoice(found.grade);
@@ -823,7 +863,33 @@ export function PortalCatalogBoardAdminSection({
                 key={it.id}
                 className="p-3.5 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 flex flex-wrap items-center justify-between gap-3"
               >
-                <div className="space-y-1">
+                <div className="flex items-center gap-3 min-w-0 flex-1">
+                  <ItemMediaControl
+                    size="md"
+                    canUpload={true}
+                    catalogItemId={it.id}
+                    inventoryItemId={it.inventoryItemId}
+                    imageUrl={it.imageUrl}
+                    sku={it.sku}
+                    itemName={it.titleAr}
+                    unitLabel={it.displayUnitLabel}
+                    priceLabel={`${formatMoney(it.unitPrice, it.currency)} / ${it.displayUnitLabel}`}
+                    stockLabel={it.availabilityLabelAr}
+                    originLabel={it.countryOfOrigin || it.pickupLocation}
+                    gradeLabel={it.gradeLabel}
+                    onImageChange={(nextUrl) =>
+                      setItems((prev) =>
+                        prev.map((x) =>
+                          x.id === it.id ||
+                          (it.inventoryItemId && x.inventoryItemId === it.inventoryItemId)
+                            ? { ...x, imageUrl: nextUrl }
+                            : x
+                        )
+                      )
+                    }
+                    onToast={onToast}
+                  />
+                  <div className="space-y-1 min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-black text-sm">{it.titleAr}</span>
                     <span className="px-2 py-0.5 rounded-full gold-badge font-bold text-[10px]">
@@ -879,6 +945,7 @@ export function PortalCatalogBoardAdminSection({
                     )}
                     {it.pickupLocation && <span>• استلام من: {it.pickupLocation}</span>}
                     {it.validityNote && <span>• ({it.validityNote})</span>}
+                  </div>
                   </div>
                 </div>
 

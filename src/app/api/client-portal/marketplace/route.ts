@@ -89,11 +89,16 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
                   sectorCode: isAgricultureSectorCode(item.sectorType)
                     ? item.sectorType
                     : normalizeAgricultureSectorCode(secCfg.primarySector, "QAT"),
+                  sku: item.sku ?? null,
+                  imageUrl: item.imageUrl ?? null,
                   itemNameAr: item.titleAr,
                   gradeLabel: item.gradeLabel,
+                  countryOfOrigin: item.countryOfOrigin ?? null,
+                  producerCompany: item.producerCompany ?? null,
                   allowsPartial: String(item.saleMode || "BOTH").toUpperCase() !== "BULK",
                   unitCode: item.unitCode,
                   unitLabelAr: item.displayUnitLabel || item.unitLabel,
+                  partialUnitLabel: item.partialUnitLabel ?? null,
                   unitPrice: item.unitPrice,
                   partialUnitPrice: item.partialUnitPrice || item.unitPrice,
                   currency: item.currency || "YER",
@@ -133,11 +138,16 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
           sectorCode: isAgricultureSectorCode(item.sectorType)
             ? item.sectorType
             : normalizeAgricultureSectorCode(secCfg.primarySector, "QAT"),
+          sku: item.sku ?? null,
+          imageUrl: item.imageUrl ?? null,
           itemNameAr: item.titleAr,
           gradeLabel: item.gradeLabel,
+          countryOfOrigin: item.countryOfOrigin ?? null,
+          producerCompany: item.producerCompany ?? null,
           allowsPartial: String(item.saleMode || "BOTH").toUpperCase() !== "BULK",
           unitCode: item.unitCode,
           unitLabelAr: item.displayUnitLabel || item.unitLabel,
+          partialUnitLabel: item.partialUnitLabel ?? null,
           unitPrice: item.unitPrice,
           partialUnitPrice: item.partialUnitPrice || item.unitPrice,
           currency: item.currency || "YER",

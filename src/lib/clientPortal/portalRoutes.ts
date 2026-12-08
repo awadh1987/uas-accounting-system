@@ -4,6 +4,7 @@ export type PortalRouteTab =
   | "catalog"
   | "new_request"
   | "requests"
+  | "threads"
   | "statement"
   | "payments"
   | "profile";
@@ -24,6 +25,8 @@ export const CLIENT_PORTAL_ROUTE_SECTIONS: Record<string, PortalRouteSection> = 
   orders: { tab: "requests" },
   requests: { tab: "requests" },
   "inbound-outbound": { tab: "requests" },
+  threads: { tab: "threads" },
+  chat: { tab: "threads" },
   invoices: { tab: "statement", stmtTab: "bills" },
   payments: { tab: "payments" },
   statement: { tab: "statement" },
@@ -75,6 +78,8 @@ export function resolveCanonicalPortalPath(params: {
       return "/client/portal/catalog";
     case "requests":
       return "/client/portal/orders";
+    case "threads":
+      return "/client/portal/threads";
     case "payments":
       return "/client/portal/payments";
     case "statement":

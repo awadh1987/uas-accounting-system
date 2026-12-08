@@ -645,7 +645,7 @@ export function ProcurementTab({
     onOpenVoucher({
       kind: "vendor_payment",
       title: `سند صرف لمورد — رقم السند: ${p.voucherNumber}`,
-      subtitle: "وحدة المشتريات والمدفوعات - النظام المحاسبي الموحد",
+      subtitle: "وحدة المشتريات والمدفوعات - منصة تسويق منتجات القطاعات الزراعية الموحدة (UAS)",
       voucherNo: p.voucherNumber,
       date: p.date.slice(0, 10),
       partyLabel: "اسم المورد",
@@ -658,7 +658,7 @@ export function ProcurementTab({
       singleAmountYER: p.amount,
       notes: p.notes || undefined,
       qrPayload: `PV:${p.voucherNumber}|VND:${p.vendor.code}|AMT:${p.amount}|DATE:${p.date.slice(0, 10)}`,
-      whatsappText: `النظام المحاسبي الموحد (UAS)\nسند صرف مورد رقم: ${p.voucherNumber}\nالمورد: ${p.vendor.nameAr}\nالمبلغ: ${fmtNum(p.amount)} ${p.currency}\nالخزينة/البنك: ${p.treasury.nameAr}\nالتاريخ: ${p.date.slice(0, 10)}`,
+      whatsappText: `منصة تسويق منتجات القطاعات الزراعية الموحدة (UAS)\nسند صرف مورد رقم: ${p.voucherNumber}\nالمورد: ${p.vendor.nameAr}\nالمبلغ: ${fmtNum(p.amount)} ${p.currency}\nالخزينة/البنك: ${p.treasury.nameAr}\nالتاريخ: ${p.date.slice(0, 10)}`,
     });
   }
 

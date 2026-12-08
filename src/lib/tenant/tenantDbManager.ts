@@ -334,8 +334,12 @@ export async function provisionPooledTenantRlsPolicies(
     [
       "ClientPortalAccount",
       "ClientGoodsRequest",
+      "ClientPortalThreadMessage",
       "TenantPaymentChannel",
       "ClientPaymentReceipt",
+      "TeamChatChannel",
+      "TeamChatMessage",
+      "TeamChatAttachment",
       "Customer",
       "SalesInvoice",
       "ReceiptVoucher",
@@ -912,13 +916,13 @@ async function initializeTenantDatabase(
   const meta = registered || {
     tenantId,
     slug: tenantId === "default" ? "default" : tenantId.replace(/_/g, "-"),
-    companyName: tenantId === "default" ? "النظام المحاسبي الموحد" : `منشأة ${tenantId}`,
+    companyName: tenantId === "default" ? "منصة تسويق منتجات القطاعات الزراعية الموحدة (UAS)" : `منشأة ${tenantId}`,
     nameAr: undefined,
     nameEn: undefined,
     postgresDb: undefined,
     isolationMode: "DEDICATED_DB" as const,
   };
-  const companyName = meta.companyName || (tenantId === "default" ? "النظام المحاسبي الموحد" : `منشأة ${tenantId}`);
+  const companyName = meta.companyName || (tenantId === "default" ? "منصة تسويق منتجات القطاعات الزراعية الموحدة (UAS)" : `منشأة ${tenantId}`);
 
   if (isSqliteRuntime()) {
     try {

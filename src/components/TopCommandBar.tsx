@@ -10,6 +10,7 @@ import {
   Home,
   LogOut,
   Menu,
+  MessageSquare,
   PanelLeftClose,
   PanelLeftOpen,
   RefreshCw,
@@ -76,6 +77,8 @@ interface TopCommandBarProps {
   pendingApprovalsCount?: number;
   onOpenNotifications?: () => void;
   unreadNotificationsCount?: number;
+  onOpenTeamChat?: () => void;
+  unreadChatCount?: number;
   transportBadge?: string;
   pendingConflictsCount?: number;
   onLogout?: () => void;
@@ -120,6 +123,8 @@ export function TopCommandBar({
   pendingApprovalsCount = 0,
   onOpenNotifications,
   unreadNotificationsCount = 0,
+  onOpenTeamChat,
+  unreadChatCount = 0,
   transportBadge,
   pendingConflictsCount = 0,
   onLogout,
@@ -188,7 +193,7 @@ export function TopCommandBar({
   }, []);
 
   const utilityBadgeCount =
-    pendingApprovalsCount + draftsCount + offlineQueueCount + pendingConflictsCount;
+    unreadChatCount + pendingApprovalsCount + draftsCount + offlineQueueCount + pendingConflictsCount;
 
   return (
     <header
@@ -255,8 +260,8 @@ export function TopCommandBar({
             {sidebarCollapsed && !mobileSimulatorActive && (
               <span className="hidden md:inline-flex items-center font-black text-xs tracking-tight text-slate-900 dark:text-white truncate max-w-[150px]">
                 {isAr
-                  ? enterpriseProfile?.legalNameAr?.trim() || "النظام المحاسبي الموحد"
-                  : enterpriseProfile?.legalNameEn?.trim() || "UAS | Agriculture Online"}
+                  ? enterpriseProfile?.legalNameAr?.trim() || "منصة تسويق منتجات القطاعات الزراعية الموحدة (UAS)"
+                  : enterpriseProfile?.legalNameEn?.trim() || "UAS Agri Marketing"}
               </span>
             )}
           </div>
@@ -340,6 +345,30 @@ export function TopCommandBar({
             {isAr ? "المساعد الذكي" : "AI Copilot"}
           </span>
         </button>
+
+        {/* Team Chat & Attachments Trigger */}
+        {onOpenTeamChat && (
+          <button
+            type="button"
+            data-testid="topbar-team-chat-btn"
+            onClick={onOpenTeamChat}
+            title={isAr ? "محادثات فريق العمل والمرفقات" : "Team Chat & Document Collaboration"}
+            className="relative inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/90 dark:bg-slate-800/80 hover:border-indigo-500/70 text-slate-800 dark:text-slate-100 text-xs font-extrabold transition shrink-0"
+          >
+            <MessageSquare className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
+            <span className="hidden xl:inline text-[11px]">
+              {isAr ? "محادثات الفريق" : "Team Chat"}
+            </span>
+            {unreadChatCount > 0 && (
+              <span
+                data-testid="topbar-team-chat-unread-badge"
+                className="px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-black tabular-nums leading-none"
+              >
+                {unreadChatCount}
+              </span>
+            )}
+          </button>
+        )}
 
         {/* Notification Center Bell */}
         {onOpenNotifications && (
@@ -441,13 +470,35 @@ export function TopCommandBar({
                 </div>
               </div>
 
-              {/* Workflows: Approvals & Shared Drafts */}
-              {(onOpenApprovalsCenter || onOpenDraftsCenter) && (
+              {/* Workflows: Team Chat, Approvals & Shared Drafts */}
+              {(onOpenTeamChat || onOpenApprovalsCenter || onOpenDraftsCenter) && (
                 <div className="space-y-1.5 pt-2 border-t border-slate-100 dark:border-slate-800">
                   <div className="text-[10px] font-black uppercase tracking-wider text-slate-400 px-1">
-                    {isAr ? "الاعتمادات والمسودات" : "Approvals & Drafts"}
+                    {isAr ? "التواصل والاعتمادات والمسودات" : "Collaboration, Approvals & Drafts"}
                   </div>
-                  <div className="grid grid-cols-2 gap-2">
+                  {onOpenTeamChat && (
+                    <button
+                      type="button"
+                      data-testid="topbar-utilities-team-chat-btn"
+                      onClick={() => {
+                        setUtilitiesOpen(false);
+                        onOpenTeamChat();
+                      }}
+                      className="w-full px-2.5 py-2 rounded-xl border border-indigo-500/50 bg-indigo-50/80 dark:bg-indigo-950/35 hover:bg-indigo-100/80 text-indigo-800 dark:text-indigo-200 text-[11px] font-extrabold flex items-center justify-between gap-2 transition"
+                    >
+                      <span className="inline-flex items-center gap-1.5 truncate">
+                        <MessageSquare className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                        <span className="truncate">
+                          {isAr ? "محادثات الفريق والمرفقات" : "Team Chat & Attachments"}
+                        </span>
+                      </span>
+                      <span className="px-1.5 py-0.5 rounded-full bg-indigo-600 text-white text-[10px] font-black tabular-nums leading-none">
+                        {unreadChatCount}
+                      </span>
+                    </button>
+                  )}
+                  {(onOpenApprovalsCenter || onOpenDraftsCenter) && (
+                    <div className="grid grid-cols-2 gap-2">
                     {onOpenApprovalsCenter && (
                       <button
                         type="button"
@@ -488,6 +539,7 @@ export function TopCommandBar({
                       </button>
                     )}
                   </div>
+                  )}
                 </div>
               )}
 

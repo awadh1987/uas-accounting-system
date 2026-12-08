@@ -339,7 +339,7 @@ const DEFAULT_PROFILE_DRAFT: Partial<UasEnterpriseProfile> = {
   showEnterpriseLogo: false,
   enterpriseLogoStyle: "agri-leaf",
   enterpriseLogoCustomUrl: "",
-  heroBadgeAr: "النظام المحاسبي الموحد • معيار 5 مستويات GL",
+  heroBadgeAr: "منصة تسويق منتجات القطاعات الزراعية الموحدة (UAS) • معيار 5 مستويات GL",
   heroBadgeEn: "Enterprise Unified Accounting System • 5-Tier Double-Entry GL",
   heroTitleAr: "إدارة مالية ومحاسبية متكاملة للمشاريع وسلاسل الإمداد",
   heroTitleEn: "Unified Double-Entry ERP for Projects, Treasury & Supply Chains",

@@ -213,7 +213,7 @@ function buildSystemGroundingPrompt(
   const groundingSnapshot = {
     tenant: {
       slug: wCtx.tenantSlug || profile?.tenantSlug || "default",
-      companyAr: profile?.legalNameAr || "النظام المحاسبي الموحد",
+      companyAr: profile?.legalNameAr || "منصة تسويق منتجات القطاعات الزراعية الموحدة (UAS)",
       companyEn: profile?.legalNameEn || "UAS Enterprise",
     },
     actor: {

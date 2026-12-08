@@ -2,7 +2,7 @@ import type { LanguageCode, UasEnterpriseProfile } from "@/types/uas";
 
 export const DEFAULT_TAGLINE_AR = "منظومة مالية ومحاسبية مؤسسية";
 export const DEFAULT_TAGLINE_EN = "Financial & Accounting Enterprise System";
-export const DEFAULT_TAB_TITLE = "UAS | Agriculture Online";
+export const DEFAULT_TAB_TITLE = "UAS Agri Marketing — Unified Agricultural Products Marketing Platform";
 export const DEFAULT_UAS_LOGO_URL = "/uas-logo.png";
 export const DEFAULT_UAS_FAVICON_URL = "/favicon-32x32.png";
 export const DEFAULT_UAS_APPLE_ICON_URL = "/apple-touch-icon.png";

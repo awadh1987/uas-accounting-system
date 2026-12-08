@@ -87,7 +87,7 @@ export async function generateMetadata(): Promise<Metadata> {
   return {
     title,
     description:
-      "UAS | Agriculture Online — Agricultural & Harvest Accounting, General Ledger, Treasury & Client Portals",
+      "UAS Agri Marketing — Unified Agricultural Products Marketing Platform",
     manifest: "/manifest.webmanifest",
     icons,
     appleWebApp: {

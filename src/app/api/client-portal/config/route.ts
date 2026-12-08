@@ -72,7 +72,7 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
       enabledSectors: sectorCfg.enabledSectors,
       primarySector: sectorCfg.primarySector,
       isSpecializedSingleSector: sectorCfg.scope.isSpecializedSingleSector,
-      tenantNameAr: profile?.legalNameAr || "النظام المحاسبي الموحد",
+      tenantNameAr: profile?.legalNameAr || "منصة تسويق منتجات القطاعات الزراعية الموحدة (UAS)",
       tenantNameEn: profile?.legalNameEn || "Unified Accounting System",
       brandColor: profile?.brandColor || "#059669",
       effectiveLogoUrl: brand.effectiveLogoUrl,

@@ -12,6 +12,7 @@ import {
   LayoutDashboard,
   Leaf,
   LogOut,
+  MessageSquare,
   Pin,
   PinOff,
   Receipt,
@@ -61,6 +62,9 @@ interface SidebarNavProps {
   onSelectSector?: (sector: "HARVEST") => void;
   onOpenLogin: () => void;
   onLogout?: () => void;
+  onOpenTeamChat?: () => void;
+  unreadChatCount?: number;
+  teamChatOpen?: boolean;
 }
 
 const GROUP_ICONS: Record<ErpGroupId, React.ComponentType<{ className?: string }>> = {
@@ -99,6 +103,9 @@ export function SidebarNav({
   onSelectSector,
   onOpenLogin,
   onLogout,
+  onOpenTeamChat,
+  unreadChatCount = 0,
+  teamChatOpen = false,
 }: SidebarNavProps) {
   const isAr = lang === "ar";
   const activeGroup = resolveGroupForTab(activeTab);
@@ -246,8 +253,8 @@ export function SidebarNav({
               <div className="min-w-0">
                 <div className="text-xs font-black truncate leading-tight text-slate-900 dark:text-slate-100">
                   {lang === "ar"
-                    ? enterpriseProfile?.legalNameAr?.trim() || "النظام المحاسبي الموحد"
-                    : enterpriseProfile?.legalNameEn?.trim() || "UAS | Agriculture Online"}
+                    ? enterpriseProfile?.legalNameAr?.trim() || "منصة تسويق منتجات القطاعات الزراعية الموحدة (UAS)"
+                    : enterpriseProfile?.legalNameEn?.trim() || "UAS Agri Marketing"}
                 </div>
                 <div className="text-[10px] text-slate-500 dark:text-slate-400 font-semibold flex items-center gap-1 mt-0.5">
                   <ShieldCheck className="w-3 h-3 text-emerald-600 dark:text-emerald-400 shrink-0" />
@@ -317,6 +324,75 @@ export function SidebarNav({
 
         {/* Hierarchical Navigation Tree */}
         <nav className="flex-1 overflow-y-auto px-2.5 py-3 space-y-2">
+          {onOpenTeamChat &&
+            (isIconRail ? (
+              <button
+                type="button"
+                data-testid="sidebar-team-chat-rail-btn"
+                onClick={onOpenTeamChat}
+                title={isAr ? "محادثات الفريق والمرفقات" : "Team Chat & Attachments"}
+                aria-label={isAr ? "محادثات الفريق والمرفقات" : "Team Chat & Attachments"}
+                className={`mb-2 mx-auto w-11 h-11 relative rounded-xl flex items-center justify-center border transition ${
+                  teamChatOpen
+                    ? "border-indigo-500 bg-indigo-600 text-white shadow-sm"
+                    : "border-indigo-400/50 bg-indigo-50/75 dark:bg-indigo-950/35 hover:bg-indigo-100/80 text-indigo-700 dark:text-indigo-200"
+                }`}
+              >
+                <MessageSquare className="w-4 h-4" />
+                {unreadChatCount > 0 ? (
+                  <span className="absolute -top-1 -end-1 px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[9px] font-black tabular-nums leading-none">
+                    {unreadChatCount}
+                  </span>
+                ) : (
+                  <span className="absolute top-1.5 end-1.5 w-2 h-2 rounded-full bg-emerald-500" />
+                )}
+              </button>
+            ) : (
+              <button
+                type="button"
+                data-testid="sidebar-team-chat-btn"
+                onClick={() => {
+                  if (isMobileDrawer) onCloseMobile();
+                  onOpenTeamChat();
+                }}
+                className={`mb-2 w-full px-3 py-2.5 rounded-2xl border flex items-center justify-between gap-2 text-start transition ${
+                  teamChatOpen
+                    ? "border-indigo-500 bg-indigo-600 text-white shadow-sm"
+                    : "border-indigo-400/50 bg-indigo-50/75 dark:bg-indigo-950/35 hover:bg-indigo-100/80 text-indigo-900 dark:text-indigo-100"
+                }`}
+              >
+                <span className="flex items-center gap-2.5 min-w-0">
+                  <span
+                    className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
+                      teamChatOpen
+                        ? "bg-white/20 text-white"
+                        : "bg-indigo-600 text-white dark:bg-indigo-500"
+                    }`}
+                  >
+                    <MessageSquare className="w-4 h-4" />
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block text-xs font-extrabold truncate">
+                      {isAr ? "محادثات الفريق والمرفقات" : "Team Chat & Files"}
+                    </span>
+                    <span
+                      className={`block text-[10px] truncate ${
+                        teamChatOpen ? "text-indigo-100" : "text-indigo-700/80 dark:text-indigo-300/80"
+                      }`}
+                    >
+                      {isAr ? "قنوات الأقسام، الطلبات والرسائل" : "Channels, orders & direct chat"}
+                    </span>
+                  </span>
+                </span>
+                {unreadChatCount > 0 ? (
+                  <span className="px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-black tabular-nums leading-none shrink-0">
+                    {unreadChatCount}
+                  </span>
+                ) : (
+                  <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
+                )}
+              </button>
+            ))}
           <div data-testid="workspace-4part-nav" className="space-y-1.5">
             {/* 1. Agricultural Sectors Tree (Node A) */}
             <div

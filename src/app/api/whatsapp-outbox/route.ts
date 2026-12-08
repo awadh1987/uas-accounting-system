@@ -141,6 +141,48 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       });
     }
 
+    if (action === "QUICK_SEND") {
+      const recipientPhone = String(body.recipientPhone || "").trim();
+      const recipientName = String(body.recipientName || "مستلم").trim();
+      const messageText = String(body.messageText || "").trim();
+      if (!recipientPhone || !messageText) {
+        return jsonError("رقم الجوال ونص الرسالة مطلوبان للإرسال السريع", 400);
+      }
+
+      const draft = await createWhatsAppDraftTx(prisma, {
+        eventType: "CUSTOM",
+        clientAccountId: body.clientAccountId ? String(body.clientAccountId) : null,
+        customerId: body.customerId ? String(body.customerId) : null,
+        requestId: body.requestId ? String(body.requestId) : null,
+        recipientName,
+        recipientPhone,
+        explicitMessageText: messageText,
+      });
+
+      if (!draft) {
+        return jsonError("تعذر إنشاء مسودة الإرسال السريع", 500);
+      }
+
+      const res = await approveAndSendWhatsAppDraft({
+        id: draft.id,
+        editedMessageText: messageText,
+        recipientPhone,
+        forceWebLink: Boolean(body.forceWebLink),
+        tenantSlug: scope.tenantSlug,
+        actor,
+      });
+
+      return NextResponse.json({
+        success: true,
+        messageRecord: res.message,
+        whatsappUrl: res.whatsappUrl,
+        message:
+          res.message.status === "FAILED"
+            ? "⚠️ تم تسجيل الرسالة وتعذر الإرسال التلقائي — يمكنك المتابعة عبر رابط واتساب المباشر"
+            : "✅ تم إرسال الرسالة عبر واتساب وتوثيقها في سجل التدقيق",
+      });
+    }
+
     if (action === "SKIP") {
       const id = String(body.id || "").trim();
       if (!id) return jsonError("معرف المسودة مطلوب", 400);

@@ -33,6 +33,7 @@ import { fmtNum } from "@/lib/formulas";
 import { openExternalOrWhatsApp } from "@/lib/nativeBridge";
 import { extractSubdomainSlugFromHost } from "@/lib/tenant/tenantSlug";
 import type { LanguageCode, TabId, ThemeName, UasBootstrapState, UasUser } from "@/types/uas";
+import { SubscriptionSignup } from "@/components/SubscriptionSignup";
 
 export type ClientPortalEntrySection =
   | "catalog"
@@ -226,7 +227,7 @@ export function LandingPage({
 
   const legalName = isAr
     ? profile?.legalNameAr?.trim() || "منظومة تخطيط الموارد المحاسبية"
-    : profile?.legalNameEn?.trim() || "UAS | Agriculture Online";
+    : profile?.legalNameEn?.trim() || "UAS Agri Marketing";
   const tagline = resolveEffectiveTagline(
     {
       taglineAr: profile?.taglineAr || tenantPortalInfo?.taglineAr || "",
@@ -285,7 +286,7 @@ export function LandingPage({
                 </h1>
                 {!isTenantBranded && (
                   <span className="inline-flex items-center px-2 py-0.5 rounded-full gold-badge text-[10px] font-black tracking-wide">
-                    {isAr ? "الزراعة أونلاين" : "Agriculture Online"}
+                    {isAr ? "منصة تسويق منتجات القطاعات الزراعية الموحدة (UAS)" : "UAS Agri Marketing"}
                   </span>
                 )}
               </div>
@@ -403,8 +404,8 @@ export function LandingPage({
               <ShieldCheck className="w-4 h-4" />
               <span>
                 {isAr
-                  ? profile?.heroBadgeAr || "منصة المحاسبة والإدارة الزراعية (UAS | Agriculture Online)"
-                  : profile?.heroBadgeEn || "UAS | Agriculture Online — Agricultural & Harvest ERP"}
+                  ? profile?.heroBadgeAr || "منصة تسويق منتجات القطاعات الزراعية الموحدة (UAS)"
+                  : profile?.heroBadgeEn || "UAS Agri Marketing — Unified Agricultural Products Marketing Platform"}
               </span>
             </div>
 
@@ -988,6 +989,8 @@ export function LandingPage({
             </div>
           </div>
         </section>
+
+        {!isTenantBranded && <SubscriptionSignup isAr={isAr} />}
       </main>
 
       {/* Corporate Footer */}

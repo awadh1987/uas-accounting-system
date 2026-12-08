@@ -23,6 +23,7 @@ export interface ClientCatalogBoardItemView {
   projectId?: string | null;
   harvestName?: string | null;
   sku: string | null;
+  imageUrl?: string | null;
   titleAr: string;
   titleEn: string | null;
   gradeLabel: string;

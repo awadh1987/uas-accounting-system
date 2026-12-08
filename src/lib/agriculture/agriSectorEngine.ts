@@ -716,11 +716,16 @@ export interface ClientPortalOfferItem {
   sellerDisplayName: string;
   sellerRole: MarketplaceParticipantRole;
   sectorCode: AgricultureSectorCode;
+  sku?: string | null;
+  imageUrl?: string | null;
   itemNameAr: string;
   gradeLabel?: string;
+  countryOfOrigin?: string | null;
+  producerCompany?: string | null;
   allowsPartial: boolean;
   unitCode: string;
   unitLabelAr: string;
+  partialUnitLabel?: string | null;
   unitPrice: number;
   partialUnitPrice?: number;
   currency: string;

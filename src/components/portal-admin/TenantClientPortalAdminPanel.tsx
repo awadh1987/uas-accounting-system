@@ -13,6 +13,7 @@ import {
   Eye,
   EyeOff,
   FolderOpen,
+  Hash,
   KeyRound,
   Layers,
   MessageSquare,
@@ -51,6 +52,7 @@ import { ActionOverflowMenu } from "@/components/ActionOverflowMenu";
 import { PhoneContactInput } from "@/components/PhoneContactInput";
 import { SvgAvatar } from "@/components/SvgAvatar";
 import { PortalCatalogBoardAdminSection } from "@/components/portal-admin/PortalCatalogBoardAdminSection";
+import { StaffPortalThreadsSection } from "@/components/portal-admin/StaffPortalThreadsSection";
 import { groupRequestsByClientAndMonth } from "@/lib/clientPortal/requestGrouping";
 import { filterOutSyntheticTestRecords, isSyntheticTestRecord } from "@/lib/testRecordHygiene";
 import type { AmendmentDiffEntry } from "@/lib/clientPortal/portalTypes";
@@ -178,6 +180,7 @@ interface TenantClientPortalAdminPanelProps {
   initialSection?:
   | "registrations"
   | "requests"
+  | "threads"
   | "catalog"
   | "payments"
   | "payment_channels"
@@ -198,8 +201,17 @@ export function TenantClientPortalAdminPanel({
   onToast,
 }: TenantClientPortalAdminPanelProps) {
   const [section, setSection] = useState<
-    "registrations" | "requests" | "catalog" | "payments" | "payment_channels" | "whatsapp" | "accounts" | "settings"
+    | "registrations"
+    | "requests"
+    | "threads"
+    | "catalog"
+    | "payments"
+    | "payment_channels"
+    | "whatsapp"
+    | "accounts"
+    | "settings"
   >(initialSection);
+  const [threadTargetOrderId, setThreadTargetOrderId] = useState<string | null>(null);
   const [reqReturnPerms, setReqReturnPerms] = useState<Record<string, Partial<ReturnEditPermissions>>>({});
   const [loading, setLoading] = useState(false);
   const [lastRefreshedAt, setLastRefreshedAt] = useState("");
@@ -667,6 +679,7 @@ export function TenantClientPortalAdminPanel({
         <div className="flex flex-wrap items-center gap-1.5">
           {[
             { id: "requests" as const, label: `طلبات العملاء الواردة (${openRequestsCount})`, Icon: PackageCheck },
+            { id: "threads" as const, label: "محادثات الطلبات والمرفقات", Icon: MessageSquare },
             { id: "payments" as const, label: `إيصالات السداد (${pendingPaymentsCount})`, Icon: CreditCard },
             { id: "catalog" as const, label: "لوحة الأصناف والفرز والأسعار", Icon: Layers },
             { id: "registrations" as const, label: `تسجيلات العملاء (${pendingClientsCount} معلق)`, Icon: UserCheck },
@@ -761,6 +774,15 @@ export function TenantClientPortalAdminPanel({
       </div>
 
       {/* SECTION 0: TENANT CATALOG, GRADING & PRICING BOARD */}
+      {section === "threads" && (
+        <StaffPortalThreadsSection
+          initialOrderId={threadTargetOrderId}
+          onConsumedInitialOrderId={() => setThreadTargetOrderId(null)}
+          onToast={onToast}
+          onCreatedOrderOrReturn={() => loadAll(false)}
+        />
+      )}
+
       {section === "catalog" && (
         <PortalCatalogBoardAdminSection
           formConfig={formCfg}
@@ -950,6 +972,44 @@ export function TenantClientPortalAdminPanel({
                   <span className="text-[11px] font-black text-emerald-700 dark:text-emerald-300">
                     الإجمالي: {formatMoney(liveOrderTotal)}
                   </span>
+                  <button
+                    type="button"
+                    data-testid={`staff-open-thread-${r.id}`}
+                    onClick={() => {
+                      setThreadTargetOrderId(r.id);
+                      setSection("threads");
+                    }}
+                    className="px-2.5 py-1 rounded-xl border border-indigo-400 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 font-bold text-[11px] inline-flex items-center gap-1"
+                  >
+                    <MessageSquare className="w-3 h-3" />
+                    <span>المحادثة والمرفقات</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid={`staff-open-team-doc-chat-${r.id}`}
+                    onClick={() => {
+                      if (typeof window !== "undefined") {
+                        window.dispatchEvent(
+                          new CustomEvent("uas:open-team-chat", {
+                            detail: {
+                              documentTarget: {
+                                entityType: "ORDER",
+                                entityId: r.id,
+                                entityRef: r.requestNumber,
+                                labelAr: `نقاش طلب ${r.requestNumber} (${r.clientAccount?.fullName || "عميل"})`,
+                                labelEn: `Order ${r.requestNumber}`,
+                              },
+                            },
+                          })
+                        );
+                      }
+                    }}
+                    className="px-2.5 py-1 rounded-xl border border-emerald-400/70 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 font-bold text-[11px] inline-flex items-center gap-1"
+                    title="فتح نقاش داخلي للفريق حول هذا الطلب"
+                  >
+                    <Hash className="w-3 h-3" />
+                    <span>نقاش الفريق</span>
+                  </button>
                   {r.status === "COMPLETED" && (
                     <button
                       type="button"

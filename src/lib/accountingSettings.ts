@@ -23,9 +23,9 @@ export interface ControlAccountsMap {
   taxReceivableAccount: string;
   whtPayableAccount?: string;
   retainedEarningsAccount: string;
-}
-
-export interface DocumentSequenceConfig {
+  deferredSaasRevenueAccount?: string;
+  saasRevenueAccount?: string;
+} interface DocumentSequenceConfig {
   prefix: string;
   nextNumber: number;
   padding: number;
@@ -144,7 +144,7 @@ export const DEFAULT_DOCUMENT_SEQUENCES: DocumentSequencesMap = {
 };
 
 export const DEFAULT_ACCOUNTING_SETTINGS: AccountingSettingsConfig = {
-  orgName: "النظام المحاسبي الموحد (UAS Enterprise)",
+  orgName: "منصة تسويق منتجات القطاعات الزراعية الموحدة (UAS)",
   logoText: "UAS",
   defaultLang: "ar",
   defaultTheme: "emerald",

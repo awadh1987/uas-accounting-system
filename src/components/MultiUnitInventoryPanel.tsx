@@ -4,16 +4,73 @@ import { CostCenterSelector } from "@/components/CostCenterSelector";
 import { SaveDraftButton } from "@/components/SaveDraftButton";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { Archive, ArrowDownUp, Boxes, Layers, Pencil, Plus, RefreshCw, RotateCcw, Trash2 } from "lucide-react";
+import { Archive, ArrowDownUp, Boxes, Layers, Pencil, Plus, RefreshCw, RotateCcw, Trash2, Warehouse } from "lucide-react";
+import ItemMediaControl from "@/components/ItemMediaControl";
 import { safeFetchJson } from "@/lib/apiClient";
 import { fmtNum } from "@/lib/formulas";
 import {
   AGRICULTURE_SECTOR_CODES,
   AGRICULTURE_SECTOR_PROFILES,
+  type AgricultureSectorCode,
 } from "@/lib/agriculture/agriSectorEngine";
 import { ActionOverflowMenu } from "@/components/ActionOverflowMenu";
 import { formatIsoToDmyTime, formatRefreshTimestamp } from "@/lib/uiFormatters";
 import { filterOutSyntheticTestRecords, isSyntheticTestRecord } from "@/lib/testRecordHygiene";
+
+
+interface SectorRichCatalogPreset {
+  sku: string;
+  nameAr: string;
+  nameEn: string;
+  grade: string;
+  origin: string;
+  unitCodeHint: string;
+  conversionLabelAr?: string;
+  conversionFactor?: number;
+}
+
+const RICH_SECTOR_CATALOG: Record<string, SectorRichCatalogPreset[]> = {
+  QAT: [
+    { sku: "QAT-HMD-01", nameAr: "قات همداني فاخر", nameEn: "Hamadani Premium Qat", grade: "درجة أولى", origin: "همدان - صنعاء", unitCodeHint: "ALAQIYAH", conversionLabelAr: "ربطة", conversionFactor: 0.25 },
+    { sku: "QAT-KWL-02", nameAr: "قات خولاني مختار", nameEn: "Khawlani Select Qat", grade: "درجة أولى", origin: "خولان الطيال", unitCodeHint: "ALAQIYAH", conversionLabelAr: "كجم", conversionFactor: 4 },
+    { sku: "QAT-SNH-03", nameAr: "قات سنحان / جحاف", nameEn: "Sanhan / Jahaf Qat", grade: "درجة ثانية", origin: "سنحان / الضالع", unitCodeHint: "ALAQIYAH", conversionLabelAr: "ربطة", conversionFactor: 0.25 },
+    { sku: "QAT-BRH-04", nameAr: "قات برع / حراز", nameEn: "Bura / Haraz Qat", grade: "درجة أولى", origin: "برع / حراز", unitCodeHint: "ALAQIYAH", conversionLabelAr: "كجم", conversionFactor: 4 },
+  ],
+  VEGETABLES: [
+    { sku: "VEG-TOM-01", nameAr: "طماطم محلية طازجة", nameEn: "Fresh Local Tomatoes", grade: "درجة أولى", origin: "تهامة / المرتفعات", unitCodeHint: "CRATE", conversionLabelAr: "كجم", conversionFactor: 12 },
+    { sku: "VEG-POT-02", nameAr: "بطاطس بلدي", nameEn: "Local Potatoes", grade: "درجة أولى", origin: "صنعاء / ذمار", unitCodeHint: "SACK", conversionLabelAr: "كجم", conversionFactor: 50 },
+    { sku: "VEG-ONI-03", nameAr: "بصل أحمر / أبيض", nameEn: "Red & White Onions", grade: "درجة أولى", origin: "مأرب / الجوف", unitCodeHint: "SACK", conversionLabelAr: "قفة", conversionFactor: 20 },
+    { sku: "VEG-PEP-04", nameAr: "فلفل أخضر / حار", nameEn: "Green & Chili Peppers", grade: "درجة أولى", origin: "تهامة / إب", unitCodeHint: "CRATE", conversionLabelAr: "كجم", conversionFactor: 10 },
+    { sku: "VEG-ZUC-05", nameAr: "كوسة وخيار طازج", nameEn: "Fresh Zucchini & Cucumber", grade: "درجة أولى", origin: "صنعاء / إب", unitCodeHint: "CRATE", conversionLabelAr: "كجم", conversionFactor: 10 },
+  ],
+  FRUITS: [
+    { sku: "FRT-GRP-01", nameAr: "عنب رازقي / عاصمي", nameEn: "Raziqi / Asimi Grapes", grade: "درجة أولى", origin: "بني حشيش / خولان", unitCodeHint: "CARTON", conversionLabelAr: "كجم", conversionFactor: 8 },
+    { sku: "FRT-MNG-02", nameAr: "مانجو تهامي فاخر", nameEn: "Tihama Premium Mango", grade: "درجة أولى", origin: "الحديدة / تهامة", unitCodeHint: "CARTON", conversionLabelAr: "صندوق", conversionFactor: 10 },
+    { sku: "FRT-POM-03", nameAr: "رمان صعدة / محلي", nameEn: "Saadah / Local Pomegranate", grade: "درجة أولى", origin: "صعدة / ذمار", unitCodeHint: "CRATE", conversionLabelAr: "كجم", conversionFactor: 12 },
+    { sku: "FRT-BAN-04", nameAr: "موز وبابايا محلي", nameEn: "Local Banana & Papaya", grade: "درجة أولى", origin: "تهامة / تعز", unitCodeHint: "CRATE", conversionLabelAr: "كجم", conversionFactor: 15 },
+  ],
+  CROPS_GRAINS: [
+    { sku: "GRN-WHT-01", nameAr: "قمح بلدي يمني", nameEn: "Yemeni Local Wheat", grade: "درجة أولى", origin: "المرتفعات اليمنية", unitCodeHint: "SACK", conversionLabelAr: "طن", conversionFactor: 20 },
+    { sku: "GRN-SGH-02", nameAr: "ذرة رفيعة / بيضاء وحمراء", nameEn: "Sorghum (White & Red)", grade: "درجة أولى", origin: "تهامة / المرتفعات", unitCodeHint: "SACK", conversionLabelAr: "كجم", conversionFactor: 50 },
+    { sku: "GRN-LNT-03", nameAr: "عدس بلدي محلي", nameEn: "Local Lentils", grade: "درجة أولى", origin: "البيضاء / ذمار", unitCodeHint: "SACK", conversionLabelAr: "كجم", conversionFactor: 50 },
+    { sku: "GRN-BNS-04", nameAr: "فاصوليا وبقوليات جافة", nameEn: "Dry Beans & Legumes", grade: "درجة أولى", origin: "إب / ذمار", unitCodeHint: "SACK", conversionLabelAr: "كجم", conversionFactor: 50 },
+  ],
+  LIVESTOCK: [
+    { sku: "LVS-SHP-01", nameAr: "أغنام بلدي (ذماري / حرازي)", nameEn: "Local Sheep (Dhamari / Harazi)", grade: "درجة أولى", origin: "ذمار / المرتفعات", unitCodeHint: "HEAD", conversionLabelAr: "كجم وزن حي", conversionFactor: 45 },
+    { sku: "LVS-GTS-02", nameAr: "ماعز بلدي", nameEn: "Local Goats", grade: "درجة أولى", origin: "تهامة / المرتفعات", unitCodeHint: "HEAD", conversionLabelAr: "كجم وزن حي", conversionFactor: 32 },
+    { sku: "LVS-CTL-03", nameAr: "عجول وأبقار تسمين", nameEn: "Fattening Calves & Cattle", grade: "درجة أولى", origin: "تهامة / صنعاء", unitCodeHint: "HEAD", conversionLabelAr: "كجم وزن حي", conversionFactor: 180 },
+  ],
+  DAIRY: [
+    { sku: "DRY-MLK-01", nameAr: "حليب خام مبرد", nameEn: "Chilled Raw Milk", grade: "درجة أولى", origin: "المزارع والمراكز", unitCodeHint: "LITER", conversionLabelAr: "كجم", conversionFactor: 1.03 },
+    { sku: "DRY-YGT-02", nameAr: "زبادي ولبن رايب طازج", nameEn: "Fresh Yogurt & Laban Rayeb", grade: "درجة أولى", origin: "معمل الألبان", unitCodeHint: "CARTON", conversionLabelAr: "لتر", conversionFactor: 10 },
+    { sku: "DRY-CHS-03", nameAr: "جبن وسمن بلدي", nameEn: "Local Cheese & Ghee", grade: "درجة أولى", origin: "المرتفعات / المعمل", unitCodeHint: "KG", conversionLabelAr: "كرتون", conversionFactor: 10 },
+  ],
+  HERBS_SPICES_INPUTS: [
+    { sku: "HSI-COF-01", nameAr: "بن يمني فاخر (إسماعيلي / مطري)", nameEn: "Yemeni Specialty Coffee", grade: "درجة أولى", origin: "حراز / بني مطر", unitCodeHint: "KG", conversionLabelAr: "جوال", conversionFactor: 50 },
+    { sku: "HSI-SPC-02", nameAr: "توابل وأعشاب طبيعية (زنجبيل / كركم)", nameEn: "Natural Spices & Herbs", grade: "درجة أولى", origin: "محلي / مستورد", unitCodeHint: "KG", conversionLabelAr: "كيس", conversionFactor: 25 },
+    { sku: "HSI-INP-03", nameAr: "مدخلات زراعية (بذور وأسمدة عضوية)", nameEn: "Agri Inputs (Seeds & Organic Fertilizer)", grade: "درجة أولى", origin: "معتمد", unitCodeHint: "SACK", conversionLabelAr: "كجم", conversionFactor: 50 },
+  ],
+};
 
 interface UomRecord {
   id: string;
@@ -57,6 +114,7 @@ interface InventoryItemRecord {
   id: string;
   sku: string;
   barcode?: string | null;
+  imageUrl?: string | null;
   nameAr: string;
   nameEn: string;
   itemType: string;
@@ -85,6 +143,13 @@ interface InventoryItemRecord {
     sellPrice?: number | null;
     unit?: UomRecord;
   }>;
+  balances?: Array<{
+    id: string;
+    warehouseId: string;
+    qtyOnHandBase: number;
+    avgUnitCostBase?: number;
+    warehouse?: WarehouseRecord;
+  }>;
   totalBaseQty?: number;
   compoundBreakdown?: string;
   isActive?: boolean;
@@ -104,14 +169,14 @@ interface StockMovementRecord {
   notes?: string | null;
   createdAt: string;
   createdAtDisplay?: string;
-  item?: { id: string; sku: string; nameAr: string; sectorType?: string; baseUnit?: { nameAr: string } };
+  item?: { id: string; sku: string; imageUrl?: string | null; nameAr: string; sectorType?: string; baseUnit?: { nameAr: string } };
   warehouse?: { id: string; nameAr: string };
   enteredUnit?: { id: string; nameAr: string };
 }
 
 interface MultiUnitInventoryPanelProps {
   lang?: "ar" | "en";
-  sectorFilter?: "HARVEST" | "COMMERCIAL";
+  sectorFilter?: AgricultureSectorCode | "HARVEST" | "COMMERCIAL" | string;
   readOnly?: boolean;
   onRefreshState?: () => Promise<void>;
   onToast?: (msg: string) => void;
@@ -137,6 +202,9 @@ export function MultiUnitInventoryPanel({
   // Item Master Form State (every selector has "OTHER" custom inline option)
   const [showItemForm, setShowItemForm] = useState(false);
   const [showBulkImport, setShowBulkImport] = useState(false);
+  const [showSectorCatalog, setShowSectorCatalog] = useState(false);
+  const [addingCatalogSku, setAddingCatalogSku] = useState<string | null>(null);
+  const [importingSectorCatalog, setImportingSectorCatalog] = useState(false);
   const [bulkImportText, setBulkImportText] = useState("");
   const [importingBulk, setImportingBulk] = useState(false);
   const [itemSectorType, setItemSectorType] = useState<string>(
@@ -144,6 +212,8 @@ export function MultiUnitInventoryPanel({
   );
   const [sku, setSku] = useState("");
   const [barcode, setBarcode] = useState("");
+  const [itemImageUrl, setItemImageUrl] = useState<string | null>(null);
+  const [selectedWarehouseViewId, setSelectedWarehouseViewId] = useState<string>("ALL");
   const [nameAr, setNameAr] = useState("");
   const [nameEn, setNameEn] = useState("");
   const [categoryId, setCategoryId] = useState("");
@@ -317,6 +387,12 @@ export function MultiUnitInventoryPanel({
   );
 
   useEffect(() => {
+    if (sectorFilter) {
+      setItemSectorType(sectorFilter);
+    }
+  }, [sectorFilter]);
+
+  useEffect(() => {
     let active = true;
     Promise.resolve().then(() => {
       if (active) void loadAll();
@@ -341,10 +417,24 @@ export function MultiUnitInventoryPanel({
     ]);
   }
 
+  const updateLocalItemImage = useCallback((targetItemId: string, nextUrl: string | null) => {
+    setItems((prev) =>
+      prev.map((it) => (it.id === targetItemId ? { ...it, imageUrl: nextUrl } : it))
+    );
+    setMovements((prev) =>
+      prev.map((m) =>
+        m.item?.id === targetItemId
+          ? { ...m, item: { ...m.item, imageUrl: nextUrl } }
+          : m
+      )
+    );
+  }, []);
+
   function openEditItemForm(item: InventoryItemRecord) {
     setEditingItemId(item.id);
     setSku(item.sku || "");
     setBarcode(item.barcode || "");
+    setItemImageUrl(item.imageUrl || null);
     setNameAr(item.nameAr || "");
     setNameEn(item.nameEn || "");
     setItemSectorType(item.sectorType || sectorFilter || "HARVEST");
@@ -378,6 +468,90 @@ export function MultiUnitInventoryPanel({
     setShowItemForm(true);
   }
 
+
+  const activeAgriSectorCode =
+    sectorFilter && sectorFilter in RICH_SECTOR_CATALOG ? sectorFilter : "QAT";
+  const activeSectorCatalogPresets =
+    RICH_SECTOR_CATALOG[activeAgriSectorCode] || RICH_SECTOR_CATALOG.QAT;
+  const activeSectorProfile =
+    AGRICULTURE_SECTOR_PROFILES[activeAgriSectorCode as keyof typeof AGRICULTURE_SECTOR_PROFILES];
+
+  async function createItemFromSectorPreset(preset: SectorRichCatalogPreset) {
+    const matchedCat =
+      categories.find((c) => c.code === `SEC_${activeAgriSectorCode}`) ||
+      categories.find((c) => c.code === "AGRICULTURAL") ||
+      categories[0];
+    const matchedWh =
+      warehouses.find((w) => w.code === `WH-SEC-${activeAgriSectorCode}`) ||
+      warehouses.find((w) => w.code === "MAIN") ||
+      warehouses[0];
+    const matchedUnit =
+      units.find((u) => u.code?.toUpperCase() === preset.unitCodeHint.toUpperCase()) ||
+      units[0];
+    if (!matchedUnit || !matchedWh) {
+      notify("تعذر تحديد وحدة القياس أو المستودع الافتراضي");
+      return false;
+    }
+
+    const res = await safeFetchJson<{ success?: boolean; error?: string }>("/api/inventory/items", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        sku: preset.sku,
+        nameAr: preset.nameAr,
+        nameEn: preset.nameEn,
+        sectorType: activeAgriSectorCode,
+        categoryId: matchedCat?.id || "OTHER",
+        customCategoryName: matchedCat ? undefined : activeSectorProfile?.arName || "منتجات زراعية",
+        itemType: "STOCKABLE",
+        grade: preset.grade,
+        origin: preset.origin,
+        baseUnitId: matchedUnit.id,
+        defaultWarehouseId: matchedWh.id,
+        openingQty: 0,
+        purchasePrice: 0,
+        wholesalePrice: 0,
+        retailPrice: 0,
+        conversions: [],
+      }),
+    });
+    if (!res.ok) {
+      notify(res.data?.error || `تعذر إضافة الصنف: ${preset.nameAr}`);
+      return false;
+    }
+    return true;
+  }
+
+  async function handleQuickAddCatalogItem(preset: SectorRichCatalogPreset) {
+    setAddingCatalogSku(preset.sku);
+    try {
+      const ok = await createItemFromSectorPreset(preset);
+      if (ok) {
+        notify(`تمت إضافة "${preset.nameAr}" إلى قطاع ${activeSectorProfile?.arName || activeAgriSectorCode}`);
+        await loadAll();
+        await onRefreshState?.();
+      }
+    } finally {
+      setAddingCatalogSku(null);
+    }
+  }
+
+  async function handleImportFullSectorCatalog() {
+    setImportingSectorCatalog(true);
+    try {
+      let addedCount = 0;
+      for (const preset of activeSectorCatalogPresets) {
+        const ok = await createItemFromSectorPreset(preset);
+        if (ok) addedCount += 1;
+      }
+      notify(`تمت إضافة ${addedCount} أصناف من كتالوج ${activeSectorProfile?.arName || activeAgriSectorCode}`);
+      await loadAll();
+      await onRefreshState?.();
+    } finally {
+      setImportingSectorCatalog(false);
+    }
+  }
+
   async function handleSaveItem(e: React.FormEvent) {
     e.preventDefault();
     if (!nameAr.trim()) return;
@@ -390,6 +564,7 @@ export function MultiUnitInventoryPanel({
           ...(editingItemId ? { id: editingItemId } : {}),
           sku: sku.trim() || undefined,
           barcode: barcode.trim() || undefined,
+          imageUrl: itemImageUrl,
           nameAr: nameAr.trim(),
           nameEn: nameEn.trim() || nameAr.trim(),
           sectorType: sectorFilter || itemSectorType,
@@ -433,6 +608,7 @@ export function MultiUnitInventoryPanel({
       notify(isAr ? "تم حفظ بطاقة الصنف والوحدات المتعددة بنجاح" : "Item & multi-unit conversions saved");
       setSku("");
       setBarcode("");
+      setItemImageUrl(null);
       setNameAr("");
       setNameEn("");
       setCustomCategoryName("");
@@ -623,6 +799,7 @@ export function MultiUnitInventoryPanel({
                 type="button"
                 onClick={() => {
                   setEditingItemId(null);
+                  setItemImageUrl(null);
                   setShowItemForm((v) => !v);
                 }}
                 className="px-3.5 py-1.5 rounded-xl accent-bg font-black inline-flex items-center gap-1"
@@ -668,18 +845,102 @@ export function MultiUnitInventoryPanel({
               ]}
             />
             {!readOnly && (
-              <button
-                type="button"
-                data-testid="inventory-bulk-import-toggle"
-                onClick={() => setShowBulkImport((p) => !p)}
-                className="px-2.5 py-1.5 rounded-lg border border-indigo-400 text-indigo-700 dark:text-indigo-300 font-bold text-xs inline-flex items-center gap-1"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>{isAr ? "استيراد جماعي للأصناف" : "Bulk Import Items"}</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  data-testid="inventory-sector-catalog-toggle"
+                  onClick={() => setShowSectorCatalog((p) => !p)}
+                  className="px-2.5 py-1.5 rounded-lg border border-emerald-500 text-emerald-700 dark:text-emerald-300 font-bold text-xs inline-flex items-center gap-1"
+                >
+                  <Layers className="w-3.5 h-3.5" />
+                  <span>{isAr ? "كتالوج القطاع الجاهز" : "Sector Rich Catalog"}</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="inventory-bulk-import-toggle"
+                  onClick={() => setShowBulkImport((p) => !p)}
+                  className="px-2.5 py-1.5 rounded-lg border border-indigo-400 text-indigo-700 dark:text-indigo-300 font-bold text-xs inline-flex items-center gap-1"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>{isAr ? "استيراد جماعي للأصناف" : "Bulk Import Items"}</span>
+                </button>
+              </>
             )}
           </div>
         </div>
+
+        {/* Rich Per-Sector Starter Catalog */}
+        {showSectorCatalog && !readOnly && (
+          <div className="p-4 rounded-xl bg-emerald-50/40 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-800 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="font-extrabold text-emerald-900 dark:text-emerald-100">
+                  {isAr
+                    ? `كتالوج الأصناف الجاهز — ${activeSectorProfile?.arName || activeAgriSectorCode}`
+                    : `Rich Catalog — ${activeSectorProfile?.enName || activeAgriSectorCode}`}
+                </div>
+                <div className="text-[11px] text-slate-600 dark:text-slate-300">
+                  {isAr
+                    ? `إضافة سريعة لأصناف القطاع إلى المستودع WH-SEC-${activeAgriSectorCode} ومركز التكلفة CC-SEC-${activeAgriSectorCode} إلى جانب بطاقة الصنف المخصصة`
+                    : `Quick-add curated items into WH-SEC-${activeAgriSectorCode} alongside custom item cards`}
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={importingSectorCatalog}
+                onClick={() => void handleImportFullSectorCatalog()}
+                className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold disabled:opacity-50"
+              >
+                {importingSectorCatalog
+                  ? isAr ? "جاري الاستيراد..." : "Importing..."
+                  : isAr ? "استيراد كامل كتالوج القطاع" : "Import Sector Catalog"}
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+              {activeSectorCatalogPresets.map((preset) => {
+                const alreadyExists = items.some(
+                  (it) => it.sku?.toUpperCase() === preset.sku.toUpperCase() || it.nameAr === preset.nameAr
+                );
+                return (
+                  <div
+                    key={preset.sku}
+                    className="rounded-xl border border-emerald-200/90 dark:border-emerald-800/70 bg-white/80 dark:bg-slate-900/60 p-3 flex flex-col justify-between gap-2"
+                  >
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-extrabold text-xs text-slate-900 dark:text-slate-100">
+                          {isAr ? preset.nameAr : preset.nameEn}
+                        </span>
+                        <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800">
+                          {preset.sku}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-slate-500 flex flex-wrap gap-2">
+                        <span>{preset.grade}</span>
+                        <span>•</span>
+                        <span>{preset.origin}</span>
+                        <span>•</span>
+                        <span>{preset.unitCodeHint}</span>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={addingCatalogSku === preset.sku || alreadyExists}
+                      onClick={() => void handleQuickAddCatalogItem(preset)}
+                      className="w-full py-1.5 px-2.5 rounded-lg text-xs font-bold border border-emerald-500 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 disabled:opacity-50"
+                    >
+                      {alreadyExists
+                        ? isAr ? "مضاف في القطاع" : "Added in Sector"
+                        : addingCatalogSku === preset.sku
+                        ? isAr ? "جاري الإضافة..." : "Adding..."
+                        : isAr ? "+ إضافة للقطاع" : "+ Add to Sector"}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         {/* Bulk Items Import Drawer (CSV / Tab / Pipe Paste) */}
         {showBulkImport && !readOnly && (
@@ -750,6 +1011,35 @@ export function MultiUnitInventoryPanel({
                 : isAr
                   ? "بطاقة صنف جديدة (تدعم خيار أخرى / مخصص في كل الحقول)"
                   : "New Item Master (Universal Other / Custom Support)"}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3 p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
+              <ItemMediaControl
+                size="lg"
+                isAr={isAr}
+                canUpload={!readOnly}
+                inventoryItemId={editingItemId}
+                imageUrl={itemImageUrl}
+                sku={sku || undefined}
+                itemName={nameAr || nameEn || (isAr ? "صنف جديد" : "New Item")}
+                gradeLabel={grade === "OTHER" ? customGrade : grade}
+                originLabel={countryOfOrigin || (origin === "OTHER" ? customOrigin : origin)}
+                onImageChange={(nextUrl) => {
+                  setItemImageUrl(nextUrl);
+                  if (editingItemId) updateLocalItemImage(editingItemId, nextUrl);
+                }}
+                onToast={onToast}
+              />
+              <div className="space-y-1 min-w-0 flex-1">
+                <div className="font-extrabold text-slate-800 dark:text-slate-100">
+                  {isAr ? "صورة الصنف الرسمية (عرض، تكبير، تنزيل، وتحديث)" : "Item Product Image (View, Zoom, Download & Upload)"}
+                </div>
+                <p className="text-[11px] text-slate-500">
+                  {isAr
+                    ? "انقر على المربع أو اسحب وأفلت صورة (PNG / JPG / WEBP حتى 5MB). تُحفظ الصورة تلقائياً وتظهر في المستودعات والمخزون وبوابة العملاء."
+                    : "Click or drag & drop a PNG/JPG/WEBP photo (up to 5MB). Synced across Warehouses, Inventory, and Client Portal."}
+                </p>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
@@ -1283,7 +1573,29 @@ export function MultiUnitInventoryPanel({
                           </span>
                         </td>
                         <td className="p-2 font-bold">
-                          {m.item?.nameAr || "—"}
+                          <div className="flex items-center gap-2">
+                            {m.item && (
+                              <ItemMediaControl
+                                size="xs"
+                                isAr={isAr}
+                                canUpload={!readOnly}
+                                inventoryItemId={m.item.id}
+                                imageUrl={
+                                  items.find((x) => x.id === m.item?.id)?.imageUrl ??
+                                  m.item.imageUrl ??
+                                  null
+                                }
+                                sku={m.item.sku}
+                                itemName={m.item.nameAr}
+                                unitLabel={m.item.baseUnit?.nameAr}
+                                onImageChange={(url) => {
+                                  if (m.item?.id) updateLocalItemImage(m.item.id, url);
+                                }}
+                                onToast={onToast}
+                              />
+                            )}
+                            <span>{m.item?.nameAr || "—"}</span>
+                          </div>
                         </td>
                         <td className="p-2 text-slate-500">
                           {m.warehouse?.nameAr || "—"}
@@ -1323,11 +1635,26 @@ export function MultiUnitInventoryPanel({
                 <span>{isAr ? "تسجيل حركة مخزنية متعددة الوحدات (توريد / صرف / تسوية)" : "Multi-Unit Stock Movement"}</span>
               </span>
               {activeMovItem && (
-                <span className="font-mono text-[11px] bg-white dark:bg-slate-900 px-2 py-0.5 rounded-lg border border-indigo-200 dark:border-indigo-800">
-                  {isAr
-                    ? `المعادل الأساسي: ${fmtNum(previewBaseQty)} ${activeMovItem.baseUnit?.nameAr || ""}`
-                    : `Base Equivalent: ${fmtNum(previewBaseQty)} ${activeMovItem.baseUnit?.nameEn || ""}`}
-                </span>
+                <div className="inline-flex items-center gap-2">
+                  <ItemMediaControl
+                    size="xs"
+                    isAr={isAr}
+                    canUpload={!readOnly}
+                    inventoryItemId={activeMovItem.id}
+                    imageUrl={activeMovItem.imageUrl}
+                    sku={activeMovItem.sku}
+                    itemName={activeMovItem.nameAr}
+                    unitLabel={activeMovItem.baseUnit?.nameAr}
+                    stockLabel={activeMovItem.compoundBreakdown}
+                    onImageChange={(url) => updateLocalItemImage(activeMovItem.id, url)}
+                    onToast={onToast}
+                  />
+                  <span className="font-mono text-[11px] bg-white dark:bg-slate-900 px-2 py-0.5 rounded-lg border border-indigo-200 dark:border-indigo-800">
+                    {isAr
+                      ? `المعادل الأساسي: ${fmtNum(previewBaseQty)} ${activeMovItem.baseUnit?.nameAr || ""}`
+                      : `Base Equivalent: ${fmtNum(previewBaseQty)} ${activeMovItem.baseUnit?.nameEn || ""}`}
+                  </span>
+                </div>
               )}
             </div>
 
@@ -1493,6 +1820,118 @@ export function MultiUnitInventoryPanel({
           </form>
         )}
 
+        {/* Warehouses & Stocked Items Visual Breakdown */}
+        {warehouses.length > 0 && items.length > 0 && (
+          <div
+            data-testid="inventory-warehouses-stock-panel"
+            className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-900/40 p-3.5 space-y-3"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="font-extrabold inline-flex items-center gap-1.5 text-slate-800 dark:text-slate-100">
+                <Warehouse className="w-4 h-4 text-emerald-600" />
+                <span>
+                  {isAr
+                    ? "المستودعات وأرصدة الأصناف بالصور"
+                    : "Warehouses & Stocked Items"}
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setSelectedWarehouseViewId("ALL")}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition ${
+                    selectedWarehouseViewId === "ALL"
+                      ? "accent-bg border-transparent"
+                      : "bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-700"
+                  }`}
+                >
+                  {isAr ? `كل المستودعات (${warehouses.length})` : `All (${warehouses.length})`}
+                </button>
+                {warehouses.map((w) => (
+                  <button
+                    key={w.id}
+                    type="button"
+                    onClick={() => setSelectedWarehouseViewId(w.id)}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition ${
+                      selectedWarehouseViewId === w.id
+                        ? "accent-bg border-transparent"
+                        : "bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-700"
+                    }`}
+                  >
+                    {isAr ? w.nameAr : w.nameEn || w.nameAr}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+              {filterOutSyntheticTestRecords(items, hideTestRecords)
+                .visible.filter((it) => {
+                  if (it.isActive === false && !showArchivedItems) return false;
+                  if (selectedWarehouseViewId === "ALL") return true;
+                  const hasBalInWh = it.balances?.some(
+                    (b) => b.warehouseId === selectedWarehouseViewId
+                  );
+                  return hasBalInWh || it.defaultWarehouse?.id === selectedWarehouseViewId;
+                })
+                .slice(0, 12)
+                .map((it) => {
+                  const whQty =
+                    selectedWarehouseViewId === "ALL"
+                      ? Number(it.totalBaseQty ?? 0)
+                      : Number(
+                          it.balances?.find((b) => b.warehouseId === selectedWarehouseViewId)
+                            ?.qtyOnHandBase ?? 0
+                        );
+                  const whLabel =
+                    selectedWarehouseViewId === "ALL"
+                      ? it.defaultWarehouse?.nameAr || warehouses[0]?.nameAr || "—"
+                      : warehouses.find((w) => w.id === selectedWarehouseViewId)?.nameAr || "—";
+                  return (
+                    <div
+                      key={`wh-card-${it.id}`}
+                      className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-2.5 flex items-center gap-3"
+                    >
+                      <ItemMediaControl
+                        size="md"
+                        isAr={isAr}
+                        canUpload={!readOnly}
+                        inventoryItemId={it.id}
+                        imageUrl={it.imageUrl}
+                        sku={it.sku}
+                        itemName={it.nameAr}
+                        unitLabel={it.baseUnit?.nameAr}
+                        stockLabel={`${fmtNum(whQty)} ${it.baseUnit?.nameAr || ""}`}
+                        priceLabel={
+                          it.wholesalePrice > 0
+                            ? `${fmtNum(it.wholesalePrice)} / ${it.baseUnit?.nameAr || ""}`
+                            : undefined
+                        }
+                        gradeLabel={it.grade}
+                        originLabel={it.countryOfOrigin || it.origin}
+                        onImageChange={(url) => updateLocalItemImage(it.id, url)}
+                        onToast={onToast}
+                      />
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="font-extrabold text-xs truncate">{it.nameAr}</div>
+                        <div className="text-[10px] text-slate-500 flex flex-wrap items-center gap-1.5">
+                          <span className="font-mono" dir="ltr">
+                            {it.sku}
+                          </span>
+                          <span>•</span>
+                          <span className="truncate">{whLabel}</span>
+                        </div>
+                        <div className="text-[11px] font-black text-emerald-700 dark:text-emerald-300 font-mono">
+                          {fmtNum(whQty)} {it.baseUnit?.nameAr || ""}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+            </div>
+          </div>
+        )}
+
         {/* Archive / Active Filter Header */}
         <div className="flex flex-wrap items-center justify-between gap-2 p-2 rounded-xl bg-slate-100/70 dark:bg-slate-800/50">
           <div className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
@@ -1550,22 +1989,46 @@ export function MultiUnitInventoryPanel({
                           }`}
                       >
                         <td className="p-2">
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            <span className="font-bold">{item.nameAr}</span>
-                            {isArchived && (
-                              <span className="px-1.5 py-0.2 rounded text-[10px] font-bold bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-200">
-                                مؤرشف
-                              </span>
-                            )}
-                            {isTestItem && (
-                              <span className="px-1.5 py-0.2 rounded text-[10px] font-bold bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-200">
-                                تجريبي
-                              </span>
-                            )}
-                          </div>
-                          <div className="text-[10px] font-mono text-slate-400">
-                            {item.sku} {item.grade ? `• ${item.grade}` : ""}{" "}
-                            {item.origin ? `• ${item.origin}` : ""}
+                          <div className="flex items-center gap-2.5">
+                            <ItemMediaControl
+                              size="sm"
+                              isAr={isAr}
+                              canUpload={!readOnly}
+                              inventoryItemId={item.id}
+                              imageUrl={item.imageUrl}
+                              sku={item.sku}
+                              itemName={item.nameAr}
+                              unitLabel={item.baseUnit?.nameAr}
+                              stockLabel={item.compoundBreakdown || `${fmtNum(item.totalBaseQty ?? 0)} ${item.baseUnit?.nameAr || ""}`}
+                              priceLabel={
+                                item.wholesalePrice > 0
+                                  ? `${fmtNum(item.wholesalePrice)} / ${item.baseUnit?.nameAr || ""}`
+                                  : undefined
+                              }
+                              gradeLabel={item.grade}
+                              originLabel={item.countryOfOrigin || item.origin}
+                              onImageChange={(url) => updateLocalItemImage(item.id, url)}
+                              onToast={onToast}
+                            />
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="font-bold">{item.nameAr}</span>
+                                {isArchived && (
+                                  <span className="px-1.5 py-0.2 rounded text-[10px] font-bold bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-200">
+                                    مؤرشف
+                                  </span>
+                                )}
+                                {isTestItem && (
+                                  <span className="px-1.5 py-0.2 rounded text-[10px] font-bold bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-200">
+                                    تجريبي
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[10px] font-mono text-slate-400">
+                                {item.sku} {item.grade ? `• ${item.grade}` : ""}{" "}
+                                {item.origin ? `• ${item.origin}` : ""}
+                              </div>
+                            </div>
                           </div>
                         </td>
                         <td className="p-2">

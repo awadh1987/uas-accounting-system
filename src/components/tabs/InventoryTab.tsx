@@ -93,6 +93,98 @@ export function InventoryTab({
     }
   };
 
+
+type SectorReconciliationConfig = {
+  title: string;
+  subtitle: string;
+  unitLabel: string;
+  createBtnLabel: string;
+  emptyTitle: string;
+  emptyDesc: string;
+  emptyActionLabel: string;
+  batchColLabel: string;
+};
+
+const SECTOR_RECONCILIATION_CONFIG: Record<string, SectorReconciliationConfig> = {
+  QAT: {
+    title: "{sectorReconCfg.title}",
+    subtitle: "{sectorReconCfg.subtitle}",
+    unitLabel: "علاقية",
+    createBtnLabel: "تسجيل دفعة حصاد",
+    emptyTitle: "لا توجد دفعات حصاد مسجلة في المخزون",
+    emptyDesc: "أضف دفعة حصاد جديدة لبدء مطابقة الإنتاج مع المبيعات والفاقد لكل قطفة ودرجة.",
+    emptyActionLabel: "تسجيل دفعة حصاد الآن",
+    batchColLabel: "المشروع / القطفة",
+  },
+  VEGETABLES: {
+    title: "مطابقة مخزون الخضروات (المجني مقابل المباع والتالف والمتبقي)",
+    subtitle: "متابعة كميات الخضروات الموردة والمباعة والتالفة حسب الدرجة والمنشأ",
+    unitLabel: "سلة / كجم",
+    createBtnLabel: "تسجيل دفعة خضروات",
+    emptyTitle: "لا توجد دفعات خضروات مسجلة في هذا القطاع",
+    emptyDesc: "أضف دفعة خضروات جديدة لمتابعة الوارد والمباع والتالف والرصيد المتبقي.",
+    emptyActionLabel: "تسجيل دفعة خضروات الآن",
+    batchColLabel: "المشروع / الدفعة",
+  },
+  FRUITS: {
+    title: "مطابقة مخزون الفواكه (المقطوف مقابل المباع والفاقد والمتبقي)",
+    subtitle: "رقابة كميات الفواكه والمحاصيل الموسمية حسب الصنف والدرجة والرصيد المتبقي",
+    unitLabel: "كرتون / صندوق",
+    createBtnLabel: "تسجيل دفعة فواكه",
+    emptyTitle: "لا توجد دفعات فواكه مسجلة في هذا القطاع",
+    emptyDesc: "أضف دفعة فواكه جديدة لبدء مطابقة الكميات المقطوفة مع المبيعات والفاقد.",
+    emptyActionLabel: "تسجيل دفعة فواكه الآن",
+    batchColLabel: "المشروع / الصنف",
+  },
+  CROPS_GRAINS: {
+    title: "مطابقة مخزون الحبوب والمحاصيل (المحصود مقابل المباع والفاقد والمتبقي)",
+    subtitle: "متابعة أرصدة الحبوب والبقوليات والغلال حسب الصنف والدرجة والفاقد التخزيني",
+    unitLabel: "جوال / طن",
+    createBtnLabel: "تسجيل دفعة حبوب",
+    emptyTitle: "لا توجد دفعات حبوب أو محاصيل مسجلة",
+    emptyDesc: "أضف دفعة حبوب جديدة لمطابقة الكميات المحصودة مع المبيعات والفاقد.",
+    emptyActionLabel: "تسجيل دفعة حبوب الآن",
+    batchColLabel: "المشروع / المحصول",
+  },
+  LIVESTOCK: {
+    title: "مطابقة قطيع المواشي (الوارد/المواليد مقابل المباع والنافق والمتبقي)",
+    subtitle: "رقابة أعداد المواشي والأغنام والأبقار والوزن الحي والمباع والنافق",
+    unitLabel: "رأس",
+    createBtnLabel: "تسجيل دفعة مواشي",
+    emptyTitle: "لا توجد دفعات مواشي مسجلة في هذا القطاع",
+    emptyDesc: "أضف دفعة مواشي جديدة لمتابعة الرؤوس والمبيعات والنافق والمتبقي.",
+    emptyActionLabel: "تسجيل دفعة مواشي الآن",
+    batchColLabel: "المشروع / القطيع",
+  },
+  DAIRY: {
+    title: "مطابقة إنتاج الألبان (الحلب/الإنتاج مقابل المباع والتالف والمتبقي)",
+    subtitle: "متابعة كميات الحليب ومنتجات الألبان الطازجة والمباعة والتالفة والمتبقية",
+    unitLabel: "لتر / كجم",
+    createBtnLabel: "تسجيل دفعة ألبان",
+    emptyTitle: "لا توجد دفعات ألبان مسجلة في هذا القطاع",
+    emptyDesc: "أضف دفعة ألبان جديدة لمتابعة الإنتاج والمبيعات والتالف والرصيد المتبقي.",
+    emptyActionLabel: "تسجيل دفعة ألبان الآن",
+    batchColLabel: "المشروع / الدفعة",
+  },
+  HERBS_SPICES_INPUTS: {
+    title: "مطابقة مخزون التوابل والمدخلات (المستلم/المجهز مقابل المباع والفاقد والمتبقي)",
+    subtitle: "متابعة أرصدة البن والتوابل والأعشاب والمدخلات الزراعية حسب الصنف والدرجة",
+    unitLabel: "كجم / كيس",
+    createBtnLabel: "تسجيل دفعة توريد",
+    emptyTitle: "لا توجد دفعات مسجلة في قطاع التوابل والمدخلات",
+    emptyDesc: "أضف دفعة جديدة لمتابعة الوارد والمباع والفاقد والرصيد المتبقي.",
+    emptyActionLabel: "تسجيل دفعة الآن",
+    batchColLabel: "المشروع / الصنف",
+  },
+};
+
+  const activeSectorKey =
+    selectedAgriSector && selectedAgriSector in SECTOR_RECONCILIATION_CONFIG
+      ? selectedAgriSector
+      : "QAT";
+  const sectorReconCfg =
+    SECTOR_RECONCILIATION_CONFIG[activeSectorKey] || SECTOR_RECONCILIATION_CONFIG.QAT;
+
   const reconciliation = useMemo(
     () => reconcileHarvestInventory(inventoryBatches, sales),
     [inventoryBatches, sales]
@@ -189,7 +281,7 @@ export function InventoryTab({
         onToast={onToast}
       />
       {/* Phase 3: Item Master Data & Multi-Unit Inventory Panel (Harvest Sector Isolated) */}
-      <MultiUnitInventoryPanel sectorFilter="HARVEST" readOnly={readOnly} onRefreshState={onRefreshState} onToast={onToast} />
+      <MultiUnitInventoryPanel sectorFilter={selectedAgriSector || "HARVEST"} readOnly={readOnly} onRefreshState={onRefreshState} onToast={onToast} />
 
       <SlideOverDrawer
         open={drawerOpen && !readOnly}
@@ -309,10 +401,10 @@ export function InventoryTab({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="text-sm font-extrabold">
-              مطابقة مخزون العلاقيات (المقطوف مقابل المباع والفاقد والمتبقي)
+              {sectorReconCfg.title}
             </h3>
             <p className="text-xs text-slate-500">
-              رقابة دقيقة على كميات العلاقيات لكل قطفة ولكل درجة لمنع العجز أو الفاقد غير المبرر
+              {sectorReconCfg.subtitle}
             </p>
             {lastRefreshedAt && (
               <div className="text-[10px] text-emerald-700 dark:text-emerald-400 font-semibold mt-0.5">
@@ -350,7 +442,7 @@ export function InventoryTab({
                   className="px-3.5 py-1.5 rounded-xl accent-bg text-xs font-extrabold inline-flex items-center gap-1.5 shadow-sm"
                 >
                   <Plus className="w-3.5 h-3.5" />
-                  <span>تسجيل دفعة حصاد</span>
+                  <span>{sectorReconCfg.createBtnLabel}</span>
                 </button>
               </>
             )}
@@ -360,15 +452,15 @@ export function InventoryTab({
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
           <div className="rounded-xl border border-slate-200 dark:border-slate-700/80 p-3 bg-slate-50/70 dark:bg-slate-900/40">
             <div className="text-[11px] text-slate-500 font-semibold">إجمالي المقطوف</div>
-            <div className="text-sm font-black tabular-nums mt-0.5">{fmtNum(reconciliation.summary.totalHarvested)} علاقية</div>
+            <div className="text-sm font-black tabular-nums mt-0.5">{fmtNum(reconciliation.summary.totalHarvested)} {sectorReconCfg.unitLabel}</div>
           </div>
           <div className="rounded-xl border border-emerald-200 dark:border-emerald-800/60 p-3 bg-emerald-50/50 dark:bg-emerald-950/20">
             <div className="text-[11px] text-emerald-700 dark:text-emerald-300 font-semibold">المباع للعملاء</div>
-            <div className="text-sm font-black text-emerald-700 dark:text-emerald-300 tabular-nums mt-0.5">{fmtNum(reconciliation.summary.totalMatchedSold)} علاقية</div>
+            <div className="text-sm font-black text-emerald-700 dark:text-emerald-300 tabular-nums mt-0.5">{fmtNum(reconciliation.summary.totalMatchedSold)} {sectorReconCfg.unitLabel}</div>
           </div>
           <div className="rounded-xl border border-amber-200 dark:border-amber-800/60 p-3 bg-amber-50/50 dark:bg-amber-950/20">
             <div className="text-[11px] text-amber-700 dark:text-amber-300 font-semibold">الفاقد / التالف</div>
-            <div className="text-sm font-black text-amber-700 dark:text-amber-300 tabular-nums mt-0.5">{fmtNum(reconciliation.summary.totalShrinkage)} علاقية</div>
+            <div className="text-sm font-black text-amber-700 dark:text-amber-300 tabular-nums mt-0.5">{fmtNum(reconciliation.summary.totalShrinkage)} {sectorReconCfg.unitLabel}</div>
           </div>
           <div className="rounded-xl border border-slate-200 dark:border-slate-700/80 p-3 bg-slate-50/70 dark:bg-slate-900/40">
             <div className="text-[11px] text-slate-500 font-semibold">الصافي المتبقي</div>
@@ -407,9 +499,9 @@ export function InventoryTab({
 
         {inventoryBatches.length === 0 ? (
           <EmptyState
-            title="لا توجد دفعات حصاد مسجلة في المخزون"
-            description="أضف دفعة حصاد جديدة لبدء مطابقة الإنتاج مع المبيعات والفاقد لكل قطفة ودرجة."
-            actionLabel={!readOnly ? "تسجيل دفعة حصاد الآن" : undefined}
+            title={sectorReconCfg.emptyTitle}
+            description={sectorReconCfg.emptyDesc}
+            actionLabel={!readOnly ? sectorReconCfg.emptyActionLabel : undefined}
             onAction={!readOnly ? openCreateDrawer : undefined}
           />
         ) : (
@@ -418,7 +510,7 @@ export function InventoryTab({
               <table className="w-full text-xs text-right border-collapse">
                 <thead>
                   <tr className="border-b border-slate-200 dark:border-slate-700 bg-slate-100/90 dark:bg-slate-800/90">
-                    <th className="p-2.5">المشروع / القطفة</th>
+                    <th className="p-2.5">{sectorReconCfg.batchColLabel}</th>
                     <th className="p-2.5">الدرجة (النوع)</th>
                     <th className="p-2.5">المقطوف (إنتاج)</th>
                     <th className="p-2.5">المباع للعملاء</th>

@@ -247,7 +247,7 @@ export function resolveExportSignature(input?: {
   );
   const tenantName = sanitizeExportText(
     actor?.tenantName ?? input?.tenantName,
-    tenantSlug === "default" ? "النظام المحاسبي الموحد" : tenantSlug
+    tenantSlug === "default" ? "منصة تسويق منتجات القطاعات الزراعية الموحدة (UAS)" : tenantSlug
   );
 
   return {

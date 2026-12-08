@@ -221,7 +221,7 @@ export function DualLogoBadge({
             background: `linear-gradient(135deg, ${brandColor}, #0f172a)`,
           }
       }
-      title="UAS | Agriculture Online"
+      title="UAS Agri Marketing — Unified Agricultural Products Marketing Platform"
     >
       {useCustomUas ? (
         // eslint-disable-next-line @next/next/no-img-element

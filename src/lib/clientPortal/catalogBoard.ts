@@ -57,6 +57,7 @@ export function sanitizeClientCatalogBoardItem(row: {
   projectId?: string | null;
   harvestName?: string | null;
   sku?: string | null;
+  imageUrl?: string | null;
   titleAr: string;
   titleEn?: string | null;
   gradeLabel: string;
@@ -106,6 +107,7 @@ export function sanitizeClientCatalogBoardItem(row: {
     projectId: row.projectId ?? null,
     harvestName: row.harvestName ?? null,
     sku: row.sku ?? null,
+    imageUrl: row.imageUrl ?? null,
     titleAr: row.titleAr,
     titleEn: row.titleEn ?? null,
     gradeLabel: row.gradeLabel || "درجة أولى",
@@ -173,6 +175,7 @@ export async function listPublishedClientCatalogBoard(): Promise<{
       projectId: true,
       harvestName: true,
       sku: true,
+      imageUrl: true,
       titleAr: true,
       titleEn: true,
       gradeLabel: true,
@@ -210,7 +213,30 @@ export async function listPublishedClientCatalogBoard(): Promise<{
     take: 300,
   });
 
-  const items = rows.map(sanitizeClientCatalogBoardItem);
+  const missingInvIds = Array.from(
+    new Set(
+      rows
+        .filter((r) => !r.imageUrl && r.inventoryItemId)
+        .map((r) => r.inventoryItemId as string)
+    )
+  );
+  const invImageById = new Map<string, string>();
+  if (missingInvIds.length > 0) {
+    const linkedInv = await prisma.inventoryItem.findMany({
+      where: { id: { in: missingInvIds } },
+      select: { id: true, imageUrl: true },
+    });
+    for (const inv of linkedInv) {
+      if (inv.imageUrl) invImageById.set(inv.id, inv.imageUrl);
+    }
+  }
+
+  const items = rows.map((r) =>
+    sanitizeClientCatalogBoardItem({
+      ...r,
+      imageUrl: r.imageUrl || (r.inventoryItemId ? invImageById.get(r.inventoryItemId) ?? null : null),
+    })
+  );
   return {
     items,
     stats: computeClientCatalogBoardStats(items),
@@ -223,6 +249,7 @@ export async function listStaffCatalogBoard(): Promise<{
   inventorySuggestions: Array<{
     id: string;
     sku: string;
+    imageUrl?: string | null;
     nameAr: string;
     nameEn: string;
     grade: string | null;
@@ -243,6 +270,7 @@ export async function listStaffCatalogBoard(): Promise<{
       select: {
         id: true,
         sku: true,
+        imageUrl: true,
         nameAr: true,
         nameEn: true,
         grade: true,
@@ -256,8 +284,16 @@ export async function listStaffCatalogBoard(): Promise<{
     }),
   ]);
 
+  const invImageMap = new Map<string, string>();
+  for (const inv of invRows) {
+    if (inv.imageUrl) invImageMap.set(inv.id, inv.imageUrl);
+  }
+
   const items: StaffCatalogBoardItemView[] = rows.map((row) => ({
-    ...sanitizeClientCatalogBoardItem(row),
+    ...sanitizeClientCatalogBoardItem({
+      ...row,
+      imageUrl: row.imageUrl || (row.inventoryItemId ? invImageMap.get(row.inventoryItemId) ?? null : null),
+    }),
     isPublished: Boolean(row.isPublished),
     publishedByName: row.publishedByName ?? null,
     createdByName: row.createdByName ?? null,
@@ -271,6 +307,7 @@ export async function listStaffCatalogBoard(): Promise<{
     inventorySuggestions: invRows.map((it) => ({
       id: it.id,
       sku: it.sku,
+      imageUrl: it.imageUrl ?? null,
       nameAr: it.nameAr,
       nameEn: it.nameEn,
       grade: it.grade,
@@ -289,6 +326,7 @@ export async function upsertStaffCatalogBoardItem(params: {
   projectId?: string | null;
   harvestName?: string | null;
   sku?: string | null;
+  imageUrl?: string | null;
   titleAr: string;
   titleEn?: string | null;
   gradeLabel?: string;
@@ -373,6 +411,9 @@ export async function upsertStaffCatalogBoardItem(params: {
     projectId: params.projectId?.trim() || null,
     harvestName: params.harvestName?.trim() || null,
     sku: params.sku?.trim() || null,
+    ...(params.imageUrl !== undefined
+      ? { imageUrl: params.imageUrl?.trim() || null }
+      : {}),
     titleAr,
     titleEn: params.titleEn?.trim() || null,
     gradeLabel: String(params.gradeLabel || "درجة أولى").trim() || "درجة أولى",
@@ -532,6 +573,7 @@ export async function seedCatalogBoardFromInventory(params: {
       select: {
         id: true,
         sku: true,
+        imageUrl: true,
         nameAr: true,
         nameEn: true,
         grade: true,
@@ -574,6 +616,7 @@ export async function seedCatalogBoardFromInventory(params: {
         data: {
           inventoryItemId: it.id,
           sku: it.sku,
+          imageUrl: it.imageUrl ?? null,
           titleAr: it.nameAr,
           titleEn: it.nameEn,
           gradeLabel: it.grade || "درجة أولى",

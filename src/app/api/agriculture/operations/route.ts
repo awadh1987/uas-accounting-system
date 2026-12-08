@@ -77,7 +77,7 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
       }),
       prisma.stockMovement.findMany({
         where: { item: { sectorType: sectorCode } },
-        include: { item: { select: { id: true, sku: true, nameAr: true, sectorType: true } }, warehouse: true, enteredUnit: true },
+        include: { item: { select: { id: true, sku: true, imageUrl: true, nameAr: true, sectorType: true } }, warehouse: true, enteredUnit: true },
         orderBy: { createdAt: "desc" },
         take: 80,
       }),

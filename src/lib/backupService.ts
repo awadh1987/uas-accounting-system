@@ -111,6 +111,12 @@ export const FULL_SCHEMA_TABLE_ORDER = [
   "syncConflict",
   "notificationEvent",
   "tenantDevice",
+  // 7. Portal Threads & Tenant Team Chat
+  "clientPortalThreadMessage",
+  "teamChatChannel",
+  "teamChatMember",
+  "teamChatMessage",
+  "teamChatAttachment",
 ] as const;
 
 export async function backfillLegacyBaseCurrencies(client: typeof prisma = prisma) {

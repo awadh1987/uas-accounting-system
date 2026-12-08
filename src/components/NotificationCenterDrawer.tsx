@@ -96,6 +96,20 @@ export function NotificationCenterDrawer({
         onUnreadCountChange?.(nextUnread);
       }
     }
+    if (
+      (notif.channel === "chat" || notif.targetEntityType === "TeamChatChannel") &&
+      typeof window !== "undefined"
+    ) {
+      const chId =
+        typeof notif.metadata?.channelId === "string"
+          ? notif.metadata.channelId
+          : notif.targetEntityId || "";
+      window.dispatchEvent(
+        new CustomEvent("uas:open-team-chat", { detail: { channelId: chId } })
+      );
+      onClose();
+      return;
+    }
     if (notif.targetTab) {
       onNavigateTab(notif.targetTab as TabId);
       onClose();
@@ -208,6 +222,8 @@ export function NotificationCenterDrawer({
             className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1.5 font-bold"
           >
             <option value="ALL">{isAr ? "كل القنوات" : "All Channels"}</option>
+            <option value="chat">{isAr ? "محادثات الفريق (Team Chat)" : "Team Chat"}</option>
+            <option value="operations">{isAr ? "العمليات والتوصيل (Operations)" : "Operations"}</option>
             <option value="approvals">{isAr ? "الاعتمادات (Approvals)" : "Approvals"}</option>
             <option value="sync">{isAr ? "المزامنة (Sync)" : "Sync"}</option>
             <option value="security">{isAr ? "الأمان والأجهزة (Security)" : "Security"}</option>

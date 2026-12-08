@@ -406,7 +406,7 @@ export async function resolveVerifiedActor(
 
 export interface ApiAuthCheck {
   moduleId?: ModuleIdentifier;
-  action?: "create" | "edit" | "delete" | "approve" | "post" | "treasury" | "cms";
+  action?: "view" | "create" | "edit" | "delete" | "approve" | "post" | "treasury" | "cms";
   dateChanged?: boolean;
 }
 
@@ -601,7 +601,7 @@ export async function authorizeApiAction(
 
   const target = actor.user;
 
-  if (check.action && isReadOnly(target)) {
+  if (check.action && check.action !== "view" && isReadOnly(target)) {
     return {
       ok: false,
       response: forbiddenError("🔒 حساب المدقق المالي للقراءة فقط — لا يمكن إجراء تعديلات أو إضافات"),

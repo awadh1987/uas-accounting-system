@@ -498,7 +498,14 @@ export interface VoucherModalPayload {
 export type NotificationEventType =
   | "JOURNAL_POSTED"
   | "APPROVAL_REQUIRED"
+  | "APPROVAL_DECIDED"
   | "LOW_STOCK"
+  | "ORDER_STATUS_CHANGED"
+  | "DISPATCH_UPDATED"
+  | "INVOICE_OVERDUE"
+  | "CHAT_MESSAGE"
+  | "CHAT_MENTION"
+  | "CHAT_ATTACHMENT"
   | "SYNC_COMPLETED"
   | "SYNC_CONFLICT"
   | "BACKUP_COMPLETED"
@@ -507,7 +514,13 @@ export type NotificationEventType =
   | "PASSWORD_RESET"
   | "SYSTEM_ALERT";
 
-export type NotificationChannelId = "approvals" | "sync" | "security" | "general";
+export type NotificationChannelId =
+  | "approvals"
+  | "chat"
+  | "operations"
+  | "sync"
+  | "security"
+  | "general";
 
 export type NotificationSeverity = "INFO" | "SUCCESS" | "WARNING" | "CRITICAL";
 

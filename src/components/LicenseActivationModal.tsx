@@ -157,6 +157,9 @@ export function LicenseActivationModal({
     "UAS Enterprise",
     "UAS | Agriculture Online",
     "النظام المحاسبي الزراعي الموحد",
+  "منصة تسويق منتجات القطاعات الزراعية الموحدة (UAS)",
+  "UAS Agri Marketing",
+  "UAS Agri Marketing — Unified Agricultural Products Marketing Platform",
   ]);
   const defaultCompanyCandidate =
     statusData?.company_name ||

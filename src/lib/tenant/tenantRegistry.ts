@@ -70,7 +70,7 @@ function createDefaultTenantMetadata(): TenantMetadata {
   return {
     tenantId: "default",
     slug: "default",
-    companyName: "النظام المحاسبي الموحد",
+    companyName: "منصة تسويق منتجات القطاعات الزراعية الموحدة (UAS)",
     schemaOrDb: "default",
     status: "ACTIVE",
     createdAt: now,
