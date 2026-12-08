@@ -14,7 +14,7 @@ export interface WorkspaceRouteSection {
  */
 export const WORKSPACE_ROUTE_SECTIONS: Record<string, WorkspaceRouteSection> = {
   harvest: { tab: "dashboard", sector: "HARVEST" },
-  commercial: { tab: "commercial", sector: "COMMERCIAL" },
+  commercial: { tab: "inventory", sector: "HARVEST" },
   "inbound-outbound": { tab: "inventory", sector: "HARVEST" },
   payments: { tab: "treasury", sector: "HARVEST" },
   dashboard: { tab: "dashboard", sector: "HARVEST" },
@@ -43,6 +43,7 @@ export function resolveWorkspaceRouteSection(
   pathname: string,
   search = ""
 ): WorkspaceRouteSection | null {
+  void search;
   const clean = String(pathname || "").toLowerCase().replace(/^\/+|\/+$/g, "");
   if (!clean) return null;
   if (clean.startsWith("sales/")) {
@@ -53,17 +54,6 @@ export function resolveWorkspaceRouteSection(
   if (clean.includes("/")) return null;
   const matched = WORKSPACE_ROUTE_SECTIONS[clean];
   if (!matched) return null;
-  if (clean === "inbound-outbound" && search) {
-    try {
-      const sp = new URLSearchParams(search);
-      const sec = (sp.get("sector") || sp.get("sectorType") || "").trim().toUpperCase();
-      if (sec === "COMMERCIAL") {
-        return { tab: "commercial", sector: "COMMERCIAL" };
-      }
-    } catch {
-      // ignore invalid search string
-    }
-  }
   return matched;
 }
 

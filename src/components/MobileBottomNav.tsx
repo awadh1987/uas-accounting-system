@@ -202,7 +202,7 @@ export function MobileBottomNav({
             className={navClass(isCommercial)}
           >
             <ShoppingBag className="w-4 h-4 shrink-0" />
-            <span className="mt-0.5 text-[10px] leading-tight truncate max-w-full">{isAr ? "التجارة" : "Commerce"}</span>
+            <span className="mt-0.5 text-[10px] leading-tight truncate max-w-full">{isAr ? "المبيعات والتوريد" : "Sales & Supply"}</span>
           </button>
           <div className="flex justify-center -mt-5">
             <button

@@ -209,7 +209,7 @@ export function DualLogoBadge({
   const uasBadge = (
     <div
       className={`${s.box} ${s.text} flex items-center justify-center font-black shadow-sm shrink-0 overflow-hidden transition-transform ${isOfficialBrand
-        ? "bg-gradient-to-br from-[#166534] via-[#15803d] to-[#14532d] ring-2 ring-[#ca8a04]/75 shadow-sm"
+        ? "bg-slate-900 ring-2 ring-[#ca8a04]/80 shadow-sm"
         : onDark
           ? "bg-white text-emerald-800 shadow-lg"
           : "text-white shadow-sm"
@@ -218,7 +218,7 @@ export function DualLogoBadge({
         isOfficialBrand || onDark
           ? undefined
           : {
-            background: `linear-gradient(135deg, ${brandColor}, #166534)`,
+            background: `linear-gradient(135deg, ${brandColor}, #0f172a)`,
           }
       }
       title="UAS | Agriculture Online"

@@ -17,7 +17,7 @@ import {
   buildSectorAwareCopilotReply,
   type SectorCopilotSnapshot,
 } from "@/lib/agriculture/agriCopilotOcrEngine";
-import { readSectorPricingOfferStore } from "@/app/api/agriculture/pricing-offers/route";
+import { readSectorPricingOfferStore } from "@/lib/agriculture/pricingOfferStore";
 import { getActiveTenantSectorConfig } from "@/lib/agriculture/sectorWorkspaceServer";
 
 export const dynamic = "force-dynamic";

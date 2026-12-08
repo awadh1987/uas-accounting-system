@@ -724,7 +724,7 @@ export async function authenticateClientPortalAccount(params: {
 
       const unitLabel = isOtherUnit
         ? customUnitLabel || "أخرى"
-        : String(raw.unitLabel || unitOption?.labelAr || YEMENI_AGRI_UNITS[unitCode]?.arLabel || "علاقية قات").trim();
+        : String(raw.unitLabel || unitOption?.labelAr || YEMENI_AGRI_UNITS[unitCode]?.arLabel || "علاقية").trim();
       const { totalAmount: lineTotal } = computeSaleTotals(qty, unitPrice, 0);
       const validExistingId =
         raw.id && opts?.allowedLineIds?.has(String(raw.id)) ? String(raw.id) : undefined;
@@ -1783,7 +1783,7 @@ export async function authenticateClientPortalAccount(params: {
     if (unitCode === "OTHER" && customUnitLabel?.trim()) {
       return customUnitLabel.trim();
     }
-    return unitLabel || "علاقية قات";
+    return unitLabel || "علاقية";
   }
 
   function buildRequestSnapshotFromValues(input: {
@@ -2014,7 +2014,7 @@ export async function authenticateClientPortalAccount(params: {
       const unitOption = formCfg.unitOptions.find((u) => u.code === unitCode);
       const unitLabel = isOtherUnit
         ? customUnitLabel || "أخرى"
-        : String(patch?.unitLabel || unitOption?.labelAr || existingLine.unitLabel || "علاقية قات").trim();
+        : String(patch?.unitLabel || unitOption?.labelAr || existingLine.unitLabel || "علاقية").trim();
 
       const itemTitle = String(patch?.itemTitle ?? existingLine.itemTitle ?? "").trim();
       if (!itemTitle) throw new Error("اسم الصنف مطلوب في جميع السطور");
@@ -2064,7 +2064,7 @@ export async function authenticateClientPortalAccount(params: {
       const unitOption = formCfg.unitOptions.find((u) => u.code === unitCode);
       const unitLabel = isOtherUnit
         ? customUnitLabel || "أخرى"
-        : String(patch.unitLabel || unitOption?.labelAr || "علاقية قات").trim();
+        : String(patch.unitLabel || unitOption?.labelAr || "علاقية").trim();
       const uPrice = Math.max(0, Number(patch.unitPrice || 0));
       const { totalAmount: lTotal } = computeSaleTotals(cQty, uPrice, 0);
 

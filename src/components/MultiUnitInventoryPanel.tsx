@@ -7,6 +7,10 @@ import React, { useCallback, useEffect, useState } from "react";
 import { Archive, ArrowDownUp, Boxes, Layers, Pencil, Plus, RefreshCw, RotateCcw, Trash2 } from "lucide-react";
 import { safeFetchJson } from "@/lib/apiClient";
 import { fmtNum } from "@/lib/formulas";
+import {
+  AGRICULTURE_SECTOR_CODES,
+  AGRICULTURE_SECTOR_PROFILES,
+} from "@/lib/agriculture/agriSectorEngine";
 import { ActionOverflowMenu } from "@/components/ActionOverflowMenu";
 import { formatIsoToDmyTime, formatRefreshTimestamp } from "@/lib/uiFormatters";
 import { filterOutSyntheticTestRecords, isSyntheticTestRecord } from "@/lib/testRecordHygiene";
@@ -135,7 +139,7 @@ export function MultiUnitInventoryPanel({
   const [showBulkImport, setShowBulkImport] = useState(false);
   const [bulkImportText, setBulkImportText] = useState("");
   const [importingBulk, setImportingBulk] = useState(false);
-  const [itemSectorType, setItemSectorType] = useState<"HARVEST" | "COMMERCIAL">(
+  const [itemSectorType, setItemSectorType] = useState<string>(
     sectorFilter || "HARVEST"
   );
   const [sku, setSku] = useState("");
@@ -343,7 +347,7 @@ export function MultiUnitInventoryPanel({
     setBarcode(item.barcode || "");
     setNameAr(item.nameAr || "");
     setNameEn(item.nameEn || "");
-    setItemSectorType(item.sectorType === "COMMERCIAL" ? "COMMERCIAL" : "HARVEST");
+    setItemSectorType(item.sectorType || sectorFilter || "HARVEST");
     setCategoryId(item.category?.id || categories[0]?.id || "");
     setItemType(item.itemType || "STOCKABLE");
     setGrade(item.grade || "درجة أولى");
@@ -476,7 +480,7 @@ export function MultiUnitInventoryPanel({
           countryOfOrigin: parts[3] || undefined,
           productionDate: parts[4] || undefined,
           expiryDate: parts[5] || undefined,
-          unitLabel: parts[6] || (sectorFilter === "COMMERCIAL" ? "كرتون" : "علاقية قات"),
+          unitLabel: parts[6] || "علاقية",
           categoryLabel: parts[7] || undefined,
           openingQty: Number(parts[8] || 0),
           purchasePrice: Number(parts[9] || 0),
@@ -789,13 +793,15 @@ export function MultiUnitInventoryPanel({
                   </label>
                   <select
                     value={itemSectorType}
-                    onChange={(e) =>
-                      setItemSectorType(e.target.value === "COMMERCIAL" ? "COMMERCIAL" : "HARVEST")
-                    }
+                    onChange={(e) => setItemSectorType(e.target.value)}
                     className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 font-bold"
                   >
-                    <option value="HARVEST">{isAr ? "القطاع الزراعي" : "Agricultural Sector"}</option>
-                    <option value="COMMERCIAL">{isAr ? "القطاع التجاري" : "Commercial Sector"}</option>
+                    <option value="HARVEST">{isAr ? "القطاع الزراعي العام" : "General Agricultural"}</option>
+                    {AGRICULTURE_SECTOR_CODES.map((sec) => (
+                      <option key={sec} value={sec}>
+                        {isAr ? AGRICULTURE_SECTOR_PROFILES[sec].arName : AGRICULTURE_SECTOR_PROFILES[sec].enName}
+                      </option>
+                    ))}
                   </select>
                 </div>
               )}

@@ -110,20 +110,24 @@ describe("Phase 18 — Client Monthly Directories, Stock Sync, Sales Relocation 
       path.join(process.cwd(), "src/components/UasAppShell.tsx"),
       "utf8"
     );
-    assert.ok(appShellSrc.includes("CommercialSectorWorkspace"));
+    assert.equal(appShellSrc.includes("CommercialSectorWorkspace"), false);
+    assert.ok(appShellSrc.includes("selectedAgriSector"));
 
     const sidebarSrc = fs.readFileSync(
       path.join(process.cwd(), "src/components/SidebarNav.tsx"),
       "utf8"
     );
     assert.ok(sidebarSrc.includes("workspace-sector-tab-harvest"));
-    assert.ok(sidebarSrc.includes("workspace-sector-tab-commercial"));
+    assert.ok(sidebarSrc.includes("sidebar-pin-toggle"));
+    assert.equal(sidebarSrc.includes("workspace-sector-tab-commercial"), false);
+    assert.equal(sidebarSrc.includes("القطاع التجاري"), false);
 
     const portalAppSrc = fs.readFileSync(
       path.join(process.cwd(), "src/components/client-portal/ClientPortalApp.tsx"),
       "utf8"
     );
+    assert.ok(portalAppSrc.includes("portal-agri-sectors-strip"));
     assert.ok(portalAppSrc.includes("portal-sector-tab-harvest"));
-    assert.ok(portalAppSrc.includes("portal-sector-tab-commercial"));
+    assert.equal(portalAppSrc.includes("portal-sector-tab-commercial"), false);
   });
 });

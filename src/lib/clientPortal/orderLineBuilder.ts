@@ -45,7 +45,7 @@ export function createBlankOrderLine(): IsolatedOrderDraftLine {
     itemTitle: "",
     requestedQty: 1,
     unitCode: "QAT_BUNCH",
-    unitLabel: "علاقية قات",
+    unitLabel: "علاقية",
     customUnitLabel: "",
     unitPrice: 0,
     saleMode: "BULK",
@@ -93,7 +93,7 @@ export function appendCatalogBoardItemLine(
   const resolvedUnitLabel =
     chosenSaleMode === "PARTIAL" && item.partialUnitLabel
       ? item.partialUnitLabel
-      : String(item.unitLabel || "علاقية قات").trim() || "علاقية قات";
+      : String(item.unitLabel || "علاقية").trim() || "علاقية";
 
   const customUnitLabel =
     unitCode === "OTHER"

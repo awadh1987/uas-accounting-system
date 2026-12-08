@@ -9,6 +9,7 @@ import { MultiUnitInventoryPanel } from "@/components/MultiUnitInventoryPanel";
 import { AgricultureSectorsWorkspace } from "@/components/AgricultureSectorsWorkspace";
 import { fmtNum } from "@/lib/formulas";
 import { reconcileHarvestInventory, type ReconciliationStatus } from "@/lib/harvestReconciliation";
+import type { AgricultureSectorCode } from "@/lib/agriculture/agriSectorEngine";
 import type { UasInventoryBatch, UasProject, UasSaleTransaction } from "@/types/uas";
 import { formatRefreshTimestamp } from "@/lib/uiFormatters";
 
@@ -26,6 +27,7 @@ interface InventoryTabProps {
   projects: UasProject[];
   inventoryBatches: UasInventoryBatch[];
   sales: UasSaleTransaction[];
+  selectedAgriSector?: AgricultureSectorCode;
   readOnly?: boolean;
   canEditRecords?: boolean;
   onAddInventoryBatch: (payload: InventoryPayload) => Promise<boolean>;
@@ -38,6 +40,7 @@ export function InventoryTab({
   projects,
   inventoryBatches,
   sales,
+  selectedAgriSector,
   readOnly = false,
   canEditRecords = false,
   onAddInventoryBatch,
@@ -179,7 +182,12 @@ export function InventoryTab({
 
   return (
     <section className="space-y-6">
-      <AgricultureSectorsWorkspace readOnly={readOnly} onRefreshState={onRefreshState} onToast={onToast} />
+      <AgricultureSectorsWorkspace
+        externalSector={selectedAgriSector}
+        readOnly={readOnly}
+        onRefreshState={onRefreshState}
+        onToast={onToast}
+      />
       {/* Phase 3: Item Master Data & Multi-Unit Inventory Panel (Harvest Sector Isolated) */}
       <MultiUnitInventoryPanel sectorFilter="HARVEST" readOnly={readOnly} onRefreshState={onRefreshState} onToast={onToast} />
 

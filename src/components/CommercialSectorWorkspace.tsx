@@ -208,7 +208,7 @@ export function CommercialSectorWorkspace({
       if (!grnWarehouseId && data.warehouses?.[0]) setGrnWarehouseId(data.warehouses[0].id);
       if (!grnItemId && data.allInventorySuggestions?.[0]) setGrnItemId(data.allInventorySuggestions[0].id);
       setLastRefreshedAt(new Date().toISOString());
-      if (manual) onToast("✅ تم تحديث عمليات القطاع التجاري والجملة والتجزئة");
+      if (manual) onToast("✅ تم تحديث عمليات قطاع التوريد والمخزون الزراعي");
     } finally {
       setLoading(false);
     }
@@ -351,7 +351,7 @@ export function CommercialSectorWorkspace({
           <div className="flex flex-wrap items-center gap-2">
             <ShoppingBag className="w-5 h-5 text-amber-600" />
             <h2 className="text-base font-black text-slate-900 dark:text-white">
-              القطاع التجاري
+              قطاع التوريد والمخزون الزراعي
             </h2>
           </div>
           <p className="text-[11px] text-slate-600 dark:text-slate-300">
@@ -388,7 +388,7 @@ export function CommercialSectorWorkspace({
       {/* KPI Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <div className="card-surface rounded-2xl p-3.5 border border-slate-200 dark:border-slate-800">
-          <div className="text-slate-500 font-bold">أصناف القطاع التجاري</div>
+          <div className="text-slate-500 font-bold">أصناف قطاع التوريد والمخزون الزراعي</div>
           <div className="text-lg font-black mt-1 tabular-nums">{commercialCatalog.length}</div>
         </div>
         <div className="card-surface rounded-2xl p-3.5 border border-slate-200 dark:border-slate-800">
@@ -408,7 +408,7 @@ export function CommercialSectorWorkspace({
       {/* Section 2 Workflow Tabs */}
       <div className="flex flex-wrap gap-1.5">
         {[
-          { id: "orders" as const, label: `طلبات القطاع التجاري (${requests.length})`, Icon: ClipboardCheck },
+          { id: "orders" as const, label: `طلبات التوريد والمخزون (${requests.length})`, Icon: ClipboardCheck },
           { id: "catalog" as const, label: `الكتالوج متعدد الفئات (${commercialCatalog.length})`, Icon: Layers },
           { id: "warehouse" as const, label: `المستودعات والوارد (GRN / Buckets)`, Icon: Boxes },
           { id: "dispatch" as const, label: `التجهيز والرحلات وإثبات التسليم (${dispatches.length})`, Icon: Truck },
@@ -433,7 +433,7 @@ export function CommercialSectorWorkspace({
         <div className="space-y-3">
           {requests.length === 0 ? (
             <div className="card-surface rounded-2xl p-6 text-center text-slate-500">
-              لا توجد طلبات تجارية واردة من بوابة العملاء حتى الآن. عند إرسال عميل لطلب عبر تبويب القطاع التجاري في البوابة، سيظهر هنا فوراً.
+              لا توجد طلبات واردة من بوابة العملاء في هذا القسم حتى الآن.
             </div>
           ) : (
             requests.map((r) => (
@@ -842,12 +842,12 @@ export function CommercialSectorWorkspace({
           <div className="card-surface rounded-2xl p-4 border border-slate-200 dark:border-slate-700 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="font-black text-slate-800 dark:text-slate-100">
-                سجل حركات الوارد والصادر للقطاع التجاري ({movements.length})
+                سجل حركات الوارد والصادر ({movements.length})
               </div>
               <span className="text-[11px] text-slate-500">توثيق زمني: يوم / شهر / سنة — س:د</span>
             </div>
             {movements.length === 0 ? (
-              <div className="text-center py-4 text-slate-500">لا توجد حركات وارد أو صادر في القطاع التجاري حتى الآن.</div>
+              <div className="text-center py-4 text-slate-500">لا توجد حركات وارد أو صادر حتى الآن.</div>
             ) : (
               <div className="overflow-x-auto max-h-64">
                 <table className="w-full text-right border-collapse text-[11px]">

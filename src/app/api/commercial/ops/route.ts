@@ -199,7 +199,7 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     });
   } catch (err) {
     console.error("GET /api/commercial/ops error:", err);
-    return jsonError("تعذر تحميل عمليات القطاع التجاري", 500);
+    return jsonError("تعذر تحميل عمليات التوريد والمخزون الزراعي", 500);
   }
 });
 
@@ -218,7 +218,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     const scope = resolveRequestTenantScope(req);
     const actor = {
       userId: auth.actor.userId,
-      userDisplay: auth.actor.userDisplay || "مسؤول القطاع التجاري",
+      userDisplay: auth.actor.userDisplay || "مسؤول التوريد والمخزون الزراعي",
       userRole: auth.actor.userRole,
     };
 
@@ -251,7 +251,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         remainingQty: body.remainingQty !== undefined && body.remainingQty !== null ? Number(body.remainingQty) : null,
         availabilityStatus: body.availabilityStatus ? String(body.availabilityStatus) : "AVAILABLE",
         pickupLocation: body.pickupLocation ? String(body.pickupLocation) : null,
-        freshnessLabel: String(body.freshnessLabel || "عرض القطاع التجاري"),
+        freshnessLabel: String(body.freshnessLabel || "عرض التوريد الزراعي"),
         validityNote: body.validityNote ? String(body.validityNote) : null,
         isPublished: body.isPublished !== undefined ? Boolean(body.isPublished) : true,
         tenantSlug: scope.tenantSlug,
@@ -292,7 +292,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
           movementType: "PURCHASE_IN",
           referenceType: "COMMERCIAL_GRN",
           referenceId: body.vendorId ? String(body.vendorId) : undefined,
-          notes: body.notes ? String(body.notes) : "استلام بضاعة القطاع التجاري (GRN)",
+          notes: body.notes ? String(body.notes) : "استلام بضاعة التوريد الزراعي (GRN)",
           date: new Date(),
           postGl: false,
           createdById: actor.userId ?? undefined,
@@ -409,7 +409,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       });
     }
 
-    return jsonError("إجراء غير معروف في عمليات القطاع التجاري", 400);
+    return jsonError("إجراء غير معروف في عمليات التوريد والمخزون الزراعي", 400);
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : "تعذر تنفيذ العملية التجارية";
     return jsonError(msg, 400);

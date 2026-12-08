@@ -497,7 +497,7 @@ export function LoginView({
                     : "Sign in to your accounting workspace"}
                 </p>
                 {welcomeNotice && (
-                  <div className="mt-2 p-2.5 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 text-[11px] font-bold text-emerald-800 dark:text-emerald-200">
+                  <div className="mt-2 p-2.5 rounded-xl bg-slate-100/80 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-[11px] font-bold text-slate-800 dark:text-slate-200">
                     {welcomeNotice}
                   </div>
                 )}
@@ -528,7 +528,7 @@ export function LoginView({
                 onClick={onOpenLicenseModal}
                 className={`w-full py-2.5 px-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 transition ${licenseStatus && !licenseStatus.is_valid
                   ? "border-amber-500/50 bg-amber-500/10 text-amber-700 dark:text-amber-300 hover:bg-amber-500/20"
-                  : "border-emerald-500/30 bg-emerald-500/5 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/10"
+                  : "border-slate-200 dark:border-slate-700 bg-slate-100/80 dark:bg-slate-800/70 text-slate-800 dark:text-slate-200 hover:border-emerald-500/50"
                   }`}
               >
                 <KeyRound className="w-3.5 h-3.5 shrink-0" />
@@ -750,14 +750,14 @@ export function LoginView({
                 <button
                   type="button"
                   onClick={() => onOpenClientPortal("login")}
-                  className="px-3 py-1.5 rounded-xl border border-emerald-500/50 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 font-extrabold hover:bg-emerald-100 transition"
+                  className="px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-100/80 dark:bg-slate-800/70 text-slate-800 dark:text-slate-100 font-extrabold hover:border-emerald-500/60 transition"
                 >
                   {isAr ? "دخول / تسجيل بوابة العملاء" : "Open Client Portal"}
                 </button>
               ) : (
                 <Link
                   href="/portal"
-                  className="px-3 py-1.5 rounded-xl border border-emerald-500/50 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 font-extrabold hover:bg-emerald-100 transition"
+                  className="px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-100/80 dark:bg-slate-800/70 text-slate-800 dark:text-slate-100 font-extrabold hover:border-emerald-500/60 transition"
                 >
                   {isAr ? "دخول / تسجيل بوابة العملاء" : "Open Client Portal"}
                 </Link>
@@ -784,9 +784,9 @@ export function LoginView({
                   <a
                     href="/downloads/UAS-Mobile-Release-qat.world.apk"
                     download="UAS-Mobile-Release-qat.world.apk"
-                    className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-emerald-500/40 hover:border-emerald-500 bg-emerald-50/50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 text-xs font-bold transition shadow-xs"
+                    className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 hover:border-emerald-500/60 bg-slate-100/80 dark:bg-slate-800/70 text-slate-800 dark:text-slate-100 text-xs font-bold transition shadow-xs"
                   >
-                    <Smartphone className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                    <Smartphone className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
                     <span className="truncate">{isAr ? "تطبيق أندرويد (APK)" : "Android (Mobile APK)"}</span>
                   </a>
                 </div>

@@ -214,7 +214,24 @@ export function TopCommandBar({
           <button
             type="button"
             onClick={onToggleSidebarCollapse}
-            title={isAr ? "طي / توسيع القائمة الجانبية" : "Toggle Sidebar"}
+            title={
+              isAr
+                ? sidebarCollapsed
+                  ? "تثبيت القائمة الجانبية"
+                  : "إلغاء تثبيت القائمة الجانبية"
+                : sidebarCollapsed
+                  ? "Pin Sidebar"
+                  : "Unpin Sidebar"
+            }
+            aria-label={
+              isAr
+                ? sidebarCollapsed
+                  ? "تثبيت القائمة الجانبية"
+                  : "إلغاء تثبيت القائمة الجانبية"
+                : sidebarCollapsed
+                  ? "Pin Sidebar"
+                  : "Unpin Sidebar"
+            }
             className="hidden md:inline-flex p-2 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition shrink-0"
           >
             {sidebarCollapsed ? (
@@ -258,7 +275,7 @@ export function TopCommandBar({
               </span>
             </>
           )}
-          <span className="hidden 2xl:inline-block shrink-0 px-2 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200/50 dark:border-emerald-800/40 text-[10px] font-bold text-emerald-800 dark:text-emerald-300">
+          <span className="hidden 2xl:inline-block shrink-0 px-2 py-0.5 rounded-md gold-badge text-[10px] font-bold">
             <bdi dir="auto">{localizedModuleBadge}</bdi>
           </span>
         </nav>
@@ -316,7 +333,7 @@ export function TopCommandBar({
               ? "فتح المساعد المحاسبي الذكي ودليل المستخدم"
               : "Open UAS AI Copilot & User Manual"
           }
-          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-emerald-500/50 bg-emerald-50/70 dark:bg-emerald-950/30 hover:bg-emerald-100/80 text-emerald-800 dark:text-emerald-300 text-xs font-extrabold transition shrink-0"
+          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/90 dark:bg-slate-800/80 hover:border-emerald-500/60 text-slate-800 dark:text-slate-100 text-xs font-extrabold transition shrink-0"
         >
           <Bot className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
           <span className="hidden lg:inline text-[11px]">
@@ -497,10 +514,10 @@ export function TopCommandBar({
                     onChange={(e) => onThemeChange(e.target.value as ThemeName)}
                     className="rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent px-2.5 py-1.5 text-[11px] font-bold"
                   >
-                    <option value="light">☀️ Light</option>
-                    <option value="emerald">🌿 Emerald</option>
+                    <option value="light">☀️ Slate Light</option>
+                    <option value="emerald">🌿 Slate & Gold</option>
                     <option value="royal">🏛️ Royal</option>
-                    <option value="dark">🌙 Dark</option>
+                    <option value="dark">🌙 Deep Slate</option>
                     <option value="system">🖥️ System</option>
                   </select>
                 </div>

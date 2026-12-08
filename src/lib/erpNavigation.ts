@@ -134,7 +134,7 @@ export function resolveGroupForTab(tab: TabId): ErpGroupDef {
 
 export function resolveEffectiveTab(tab: TabId, user?: UasUser | null): TabId {
   if (tab === "commercial") {
-    return "commercial";
+    return "inventory";
   }
   // Map group IDs to their default sub-tab (taking user permissions into account)
   const group = ERP_GROUPS.find((g) => g.id === tab);

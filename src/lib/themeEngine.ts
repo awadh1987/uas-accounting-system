@@ -15,10 +15,10 @@ export interface ThemePresetMeta {
 }
 
 export const THEME_PRESETS: ThemePresetMeta[] = [
-  { id: "light", labelAr: "نهاري (فاتح)", labelEn: "Daylight (Light)", mode: "light", swatch: "#15803d" },
-  { id: "emerald", labelAr: "أخضر زراعي وذهبي", labelEn: "Agricultural Green & Gold", mode: "light", swatch: "#15803d" },
+  { id: "light", labelAr: "سليت نهاري (فاتح)", labelEn: "Slate Daylight (Light)", mode: "light", swatch: "#334155" },
+  { id: "emerald", labelAr: "سليت وأخضر نباتي وذهبي", labelEn: "Slate, Botanical & Harvest Gold", mode: "light", swatch: "#15803d" },
   { id: "royal", labelAr: "ملكي (أزرق)", labelEn: "Royal Indigo", mode: "light", swatch: "#4f46e5" },
-  { id: "dark", labelAr: "داكن (ليلي)", labelEn: "Enterprise Dark", mode: "dark", swatch: "#166534" },
+  { id: "dark", labelAr: "سليت داكن (ليلي)", labelEn: "Deep Slate Dark", mode: "dark", swatch: "#0f172a" },
   { id: "system", labelAr: "تلقائي (حسب النظام)", labelEn: "System Auto", mode: "auto", swatch: "#ca8a04" },
 ];
 

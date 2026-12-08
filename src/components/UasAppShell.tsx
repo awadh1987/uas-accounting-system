@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Eye, Globe, Lock, Receipt, Users } from "lucide-react";
 import { CoaTreeTab } from "@/components/CoaTreeTab";
-import { CommercialSectorWorkspace } from "@/components/CommercialSectorWorkspace";
 import { CommandSearchModal } from "@/components/CommandSearchModal";
 import { FinancialReportsTab } from "@/components/FinancialReportsTab";
 import { ForcePasswordChangeModal } from "@/components/ForcePasswordChangeModal";
@@ -99,6 +98,7 @@ import {
   ensureNotificationChannelsAndPermission,
   flushQueuedNotifications,
 } from "@/lib/notifications/clientNotificationBridge";
+import type { AgricultureSectorCode } from "@/lib/agriculture/agriSectorEngine";
 import type {
   LanguageCode,
   TabId,
@@ -173,7 +173,17 @@ export function UasAppShell() {
   const [customersInitialSection, setCustomersInitialSection] = useState<
     "cards" | "ledger" | "both" | "portal" | "whatsapp"
   >("cards");
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [sidebarPinned, setSidebarPinned] = useState<boolean>(() => {
+    if (typeof window !== "undefined") {
+      try {
+        return window.localStorage.getItem("uas_sidebar_pinned_v1") === "1";
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  });
+  const [selectedAgriSector, setSelectedAgriSector] = useState<AgricultureSectorCode>("QAT");
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [searchModalOpen, setSearchModalOpen] = useState(false);
   const [lang, setLang] = useState<LanguageCode>("ar");
@@ -204,6 +214,16 @@ export function UasAppShell() {
   const [seatPendingNotice, setSeatPendingNotice] = useState<string | null>(null);
   const [quickSheetOpen, setQuickSheetOpen] = useState(false);
   const [activeTradingSector, setActiveTradingSector] = useState<"HARVEST" | "COMMERCIAL">("HARVEST");
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      try {
+        window.localStorage.setItem("uas_sidebar_pinned_v1", sidebarPinned ? "1" : "0");
+      } catch {
+        // ignore storage restriction
+      }
+    }
+  }, [sidebarPinned]);
   const [voucherModal, setVoucherModal] = useState<VoucherModalPayload | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [deferredInstallPrompt, setDeferredInstallPrompt] =
@@ -465,14 +485,11 @@ export function UasAppShell() {
 
         const finalTab = targetTab || (matchedUser.defaultModule as TabId) || "dashboard";
         if (finalTab === "commercial") {
-          if (canAccessModule(matchedUser, "commercial")) {
-            setActiveTradingSector("COMMERCIAL");
-            setActiveTab("commercial");
-          } else {
-            const fallback = getAccessibleTabs(matchedUser)[0] || "dashboard";
-            setActiveTradingSector("HARVEST");
-            setActiveTab(fallback);
-          }
+          setActiveTradingSector("HARVEST");
+          const fallback = canAccessModule(matchedUser, "inventory")
+            ? "inventory"
+            : getAccessibleTabs(matchedUser)[0] || "dashboard";
+          setActiveTab(fallback);
         } else if (finalTab === "customers") {
           setActiveTradingSector("HARVEST");
           if (canAccessModule(matchedUser, "customers")) {
@@ -653,10 +670,10 @@ export function UasAppShell() {
       if (!rawHash) return;
       const [hTab, hSub] = rawHash.split("/");
       if (hTab === "commercial") {
-        if (canAccessModule(currentUser, "commercial")) {
+        if (canAccessModule(currentUser, "inventory")) {
           preferHarvestPathRef.current = false;
-          setActiveTradingSector("COMMERCIAL");
-          setActiveTab("commercial");
+          setActiveTradingSector("HARVEST");
+          setActiveTab("inventory");
         }
         return;
       }
@@ -1128,20 +1145,12 @@ export function UasAppShell() {
         return;
       }
       if (nextTab === "commercial") {
-        if (!canAccessModule(activeUser, "commercial")) {
-          const fallback = getAccessibleTabs(activeUser)[0] || "dashboard";
-          setActiveTradingSector("HARVEST");
-          setActiveTab(fallback);
-          showToast(
-            lang === "ar"
-              ? "ليست لديك صلاحية للوصول إلى هذا القسم"
-              : "You do not have permission to access this module"
-          );
-          return;
-        }
+        setActiveTradingSector("HARVEST");
+        const target = canAccessModule(activeUser, "inventory")
+          ? "inventory"
+          : getAccessibleTabs(activeUser)[0] || "dashboard";
         preferHarvestPathRef.current = false;
-        setActiveTradingSector("COMMERCIAL");
-        setActiveTab("commercial");
+        setActiveTab(target);
         return;
       }
       setActiveTradingSector("HARVEST");
@@ -1524,21 +1533,21 @@ export function UasAppShell() {
           onToast={showToast}
         />
       ) : (
-        <div id="erpAppFrame" className="min-h-screen flex flex-col overflow-x-clip bg-slate-50/50 dark:bg-slate-950/30">
+        <div id="erpAppFrame" className="min-h-screen flex flex-col overflow-x-clip bg-[var(--bg-primary)]">
           <SidebarNav
             orgName={state.settings.orgName}
             logoText={state.settings.logoText}
             enterpriseProfile={state.enterpriseProfile}
             lang={lang}
             activeTab={activeTab}
-            activeTradingSector={activeTradingSector}
+            activeAgriSector={selectedAgriSector}
             customersSection={customersInitialSection}
             salesViewMode={salesViewMode}
-            collapsed={sidebarCollapsed}
+            pinned={sidebarPinned}
             mobileOpen={mobileSidebarOpen}
             mobileSimulatorActive={mobileSimulatorActive}
             currentUser={currentUser}
-            onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
+            onTogglePin={() => setSidebarPinned((p) => !p)}
             onCloseMobile={() => setMobileSidebarOpen(false)}
             onSelectGroup={(_groupId, defaultTab) => navigateToTab(defaultTab)}
             onSelectSubTab={(tab) => navigateToTab(tab)}
@@ -1559,14 +1568,16 @@ export function UasAppShell() {
               setSalesViewMode("sales");
               navigateToTab("sales");
             }}
-            onSelectSector={(sector) => {
-              if (sector === "COMMERCIAL") {
-                navigateToTab("commercial");
-              } else {
-                preferHarvestPathRef.current = true;
-                setActiveTradingSector("HARVEST");
-                navigateToTab("dashboard");
-              }
+            onSelectAgriSector={(sectorCode) => {
+              preferHarvestPathRef.current = false;
+              setActiveTradingSector("HARVEST");
+              setSelectedAgriSector(sectorCode);
+              navigateToTab("inventory");
+            }}
+            onSelectSector={() => {
+              preferHarvestPathRef.current = true;
+              setActiveTradingSector("HARVEST");
+              navigateToTab("dashboard");
             }}
             onOpenLogin={() => setViewMode("login")}
             onLogout={handleLogout}
@@ -1574,9 +1585,9 @@ export function UasAppShell() {
 
           <div
             className={`flex-1 min-w-0 flex flex-col transition-all duration-200 ${!mobileSimulatorActive
-              ? sidebarCollapsed
-                ? "md:ps-[72px]"
-                : "md:ps-[264px]"
+              ? sidebarPinned
+                ? "md:ps-[272px]"
+                : "md:ps-[72px]"
               : ""
               }`}
           >
@@ -1611,7 +1622,7 @@ export function UasAppShell() {
               offlineMode={offlineMode}
               offlineQueueCount={offlineQueueCount}
               mobileSimulatorActive={mobileSimulatorActive}
-              sidebarCollapsed={sidebarCollapsed}
+              sidebarCollapsed={!sidebarPinned}
               activeTab={activeTab}
               projects={scopedProjects}
               selectedProjectId={selectedProjectId}
@@ -1620,7 +1631,7 @@ export function UasAppShell() {
               selectedHarvest={selectedHarvest}
               availableHarvests={availableHarvests}
               currentUser={currentUser}
-              onToggleSidebarCollapse={() => setSidebarCollapsed((c) => !c)}
+              onToggleSidebarCollapse={() => setSidebarPinned((p) => !p)}
               onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
               onOpenSearch={() => setSearchModalOpen(true)}
               onOpenDraftsCenter={() => setDraftsDrawerOpen(true)}
@@ -1729,19 +1740,7 @@ export function UasAppShell() {
                 </div>
               )}
 
-              {activeTab === "commercial" ? (
-                <CommercialSectorWorkspace
-                  onRefreshState={refreshFromServer}
-                  onToast={showToast}
-                  onSwitchToHarvestSector={() => {
-                    preferHarvestPathRef.current = true;
-                    setActiveTradingSector("HARVEST");
-                    navigateToTab("dashboard");
-                  }}
-                />
-              ) : (
-                <>
-                  {/* Unified Hub Sub-Tab Bar */}
+              {/* Unified Hub Sub-Tab Bar */}
                   {visibleSubTabs.length > 0 && (
                     <div className="card-surface rounded-2xl p-2 flex flex-col md:flex-row md:flex-wrap md:items-center md:justify-between gap-2 no-print">
                       {/* Mobile / Narrow Viewport Accessible Sub-Tab Dropdown */}
@@ -2333,6 +2332,7 @@ export function UasAppShell() {
                         projects={scopedProjects}
                         inventoryBatches={filteredInventoryBatches}
                         sales={state.sales}
+                        selectedAgriSector={selectedAgriSector}
                         readOnly={userReadOnly}
                         canEditRecords={canEdit(currentUser, "inventory")}
                         onAddInventoryBatch={(payload) =>
@@ -2419,8 +2419,6 @@ export function UasAppShell() {
 
                     {activeTab === "prompt" && <PromptTab onToast={showToast} />}
                   </TabErrorBoundary>
-                </>
-              )}
             </main>
           </div>
 

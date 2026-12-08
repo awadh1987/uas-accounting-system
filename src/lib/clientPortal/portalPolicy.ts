@@ -29,14 +29,14 @@ export function expandAllowedRequestSectors(sectors: SectorType[]): string[] {
 }
 
 export const SECTOR_LABEL_AR: Record<SectorType, string> = {
-  HARVEST: "القطاع الزراعي",
-  COMMERCIAL: "القطاع التجاري",
+  HARVEST: "القطاعات الزراعية",
+  COMMERCIAL: "توريد الأغذية والمدخلات الزراعية",
 };
 
 export const SECTOR_MODE_LABEL_AR: Record<SectorMode, string> = {
-  BOTH: "القطاع الزراعي + القطاع التجاري",
-  HARVEST_ONLY: "القطاع الزراعي فقط",
-  COMMERCIAL_ONLY: "القطاع التجاري فقط",
+  BOTH: "جميع القطاعات الزراعية المعتمدة",
+  HARVEST_ONLY: "القطاعات الزراعية المعتمدة",
+  COMMERCIAL_ONLY: "قطاع التوريد والمدخلات الزراعية",
 };
 
 export const FORBIDDEN_PREFIX = "FORBIDDEN:";

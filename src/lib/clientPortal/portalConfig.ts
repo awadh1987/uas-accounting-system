@@ -67,14 +67,14 @@ export const DEFAULT_SECTOR_FORMS: {
   COMMERCIAL: SectorFormSectionConfig;
 } = {
   HARVEST: {
-    headingAr: "تسجيل طلب — القطاع الزراعي",
-    subtitleAr: "طلب أصناف الفرز اليومية وعلاقيات القات مع تحديد موقع الاستلام المباشر",
+    headingAr: "تسجيل طلب — القطاعات الزراعية",
+    subtitleAr: "طلب المنتجات الزراعية والفرز اليومي بالوحدات اليمنية المعتمدة (علاقية، سلة، صندوق، كجم) مع تحديد موقع الاستلام",
     allowUnlistedItems: true,
     customFields: [],
   },
   COMMERCIAL: {
-    headingAr: "تسجيل طلب — القطاع التجاري",
-    subtitleAr: "طلب بضائع الجملة والتجزئة والمواد الغذائية وغير الغذائية والوقود",
+    headingAr: "تسجيل طلب — التوريد والمدخلات الزراعية",
+    subtitleAr: "طلب المدخلات والمستلزمات الزراعية والمنتجات المعبأة",
     allowUnlistedItems: true,
     customFields: [],
   },
@@ -97,8 +97,7 @@ export const DEFAULT_TENANT_FORM_CONFIG: TenantFormConfig = {
     { code: "OTHER", labelAr: "أخرى", labelEn: "Other", type: "OTHER" },
   ],
   unitOptions: [
-    { code: "QAT_BUNCH", labelAr: "علاقية قات", labelEn: "Qat Bunch" },
-    { code: "ALAQIYAH", labelAr: "علاقية", labelEn: "Alaqiyah Bundle" },
+    { code: "QAT_BUNCH", labelAr: "علاقية", labelEn: "Alaqiyah Bundle" },
     { code: "RABTAH", labelAr: "ربطة", labelEn: "Bundle (Rabta)" },
     { code: "CRATE", labelAr: "صندوق", labelEn: "Produce Crate" },
     { code: "CARTON", labelAr: "كرتون", labelEn: "Carton" },
@@ -162,8 +161,14 @@ function sanitizeUnitOptions(input: unknown): PortalUnitOption[] {
     if (!raw || typeof raw !== "object") continue;
     const obj = raw as Record<string, unknown>;
     const code = String(obj.code || "").trim().toUpperCase() || `UNIT_${clean.length + 1}`;
-    const labelAr = String(obj.labelAr || "").trim();
+    let labelAr = String(obj.labelAr || "").trim();
     if (!labelAr) continue;
+    if ((code === "QAT_BUNCH" || code === "ALAQIYAH") && labelAr === "علاقية قات") {
+      labelAr = "علاقية";
+    }
+    if (clean.some((u) => u.labelAr === labelAr && (u.code === "QAT_BUNCH" || u.code === "ALAQIYAH") && (code === "QAT_BUNCH" || code === "ALAQIYAH"))) {
+      continue;
+    }
     const rawPrice = Number(obj.defaultUnitPrice);
     const defaultUnitPrice =
       Number.isFinite(rawPrice) && rawPrice > 0 ? Math.round(rawPrice * 10000) / 10000 : undefined;
@@ -174,8 +179,8 @@ function sanitizeUnitOptions(input: unknown): PortalUnitOption[] {
       ...(defaultUnitPrice !== undefined ? { defaultUnitPrice } : {}),
     });
   }
-  if (!clean.some((u) => u.code === "QAT_BUNCH" || u.labelAr.includes("علاقية قات"))) {
-    clean.unshift({ code: "QAT_BUNCH", labelAr: "علاقية قات", labelEn: "Qat Bunch" });
+  if (!clean.some((u) => u.code === "QAT_BUNCH" || u.code === "ALAQIYAH" || u.labelAr.includes("علاقية"))) {
+    clean.unshift({ code: "QAT_BUNCH", labelAr: "علاقية", labelEn: "Alaqiyah Bundle" });
   }
   if (!clean.some((u) => u.code === "OTHER")) {
     clean.push({ code: "OTHER", labelAr: "أخرى", labelEn: "Other" });

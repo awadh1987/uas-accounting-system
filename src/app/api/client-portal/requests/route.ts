@@ -133,7 +133,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         itemTitle: String(l.itemTitle || ""),
         requestedQty: Number(l.requestedQty || 0),
         unitCode: String(l.unitCode || "QAT_BUNCH"),
-        unitLabel: String(l.unitLabel || "علاقية قات"),
+        unitLabel: String(l.unitLabel || "علاقية"),
         customUnitLabel: l.customUnitLabel ? String(l.customUnitLabel) : null,
         unitPrice: l.unitPrice !== undefined ? Number(l.unitPrice) : undefined,
         saleMode: l.saleMode ? String(l.saleMode) : undefined,

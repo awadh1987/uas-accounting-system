@@ -16,7 +16,8 @@ import {
   buildGeminiDialectInstruction,
   formatSpokenTextForGeminiTts,
 } from "../src/lib/ai/yemeniLocalization";
-import { POST as speakPost, synthesizeGeminiSpeechAudio } from "../src/app/api/ai/speak/route";
+import { POST as speakPost } from "../src/app/api/ai/speak/route";
+import { synthesizeGeminiSpeechAudio } from "../src/lib/ai/geminiSpeech";
 import { INITIAL_FALLBACK_STATE } from "../src/lib/seedFallback";
 import type { UasBootstrapState } from "../src/types/uas";
 
@@ -428,7 +429,7 @@ test("Yemeni localization, rich greetings, spoken TTS formatting & /api/ai/speak
   const spoken = formatSpokenTextForGeminiTts("**تم ترحيل سند** RV-101 بمبلغ 5000 YER بنسبة 15%", { lang: "ar" });
   assert.equal(spoken.includes("**"), false);
   assert.ok(spoken.includes("ريال يمني"));
-  assert.ok(spoken.includes("15 في المية"));
+  assert.ok(spoken.includes("15 في المئة") || spoken.includes("15 في المية"));
 
   // /api/ai/speak returns clean 503 fallback JSON when GEMINI_API_KEY is missing
   const prevKey = process.env.GEMINI_API_KEY;

@@ -105,6 +105,7 @@ import {
 } from "@/lib/apiClient";
 import {
   AGRICULTURE_SECTOR_CODES,
+  AGRICULTURE_SECTOR_PROFILES,
   isAgricultureSectorCode,
   type AgricultureSectorCode,
 } from "@/lib/agriculture/agriSectorEngine";
@@ -581,15 +582,8 @@ export function ClientPortalApp({
     },
   ]);
   const [submittingReq, setSubmittingReq] = useState(false);
-  const [activeSector, setActiveSector] = useState<"HARVEST" | "COMMERCIAL">(() => {
-    if (typeof window !== "undefined") {
-      const routed = resolvePortalRouteSection(window.location.pathname);
-      if (routed?.sector) return routed.sector;
-    }
-    return "HARVEST";
-  });
+  const [activeSector, setActiveSector] = useState<"HARVEST" | "COMMERCIAL">("HARVEST");
   const [submissionType, setSubmissionType] = useState<"catalog_order" | "client_goods_registration">("catalog_order");
-  const [commercialCategoryGroup, setCommercialCategoryGroup] = useState<"FOOD" | "NON_FOOD" | "FUEL" | "GENERAL_COMMERCIAL">("FOOD");
   const [editingRequestId, setEditingRequestId] = useState<string | null>(null);
   const [reqError, setReqError] = useState<string | null>(null);
   const [confirmedReceipt, setConfirmedReceipt] = useState<ClientRequestView | null>(null);
@@ -1202,21 +1196,23 @@ export function ClientPortalApp({
 
   const allowedSectors = account?.allowedSectors && account.allowedSectors.length > 0
     ? account.allowedSectors
-    : (["HARVEST", "COMMERCIAL"] as Array<"HARVEST" | "COMMERCIAL">);
+    : (["HARVEST"] as Array<"HARVEST" | "COMMERCIAL">);
   const showSectorSwitcher = allowedSectors.length > 1;
   const sectorCatalogItems = useMemo(
     () =>
       catalogItems.filter((it) => {
         const sec = (it.sectorType || "HARVEST").toUpperCase();
-        return activeSector === "COMMERCIAL" ? sec === "COMMERCIAL" : sec !== "COMMERCIAL";
+        return sec !== "COMMERCIAL";
       }),
-    [catalogItems, activeSector]
+    [catalogItems]
   );
 
   const switchPortalSector = useCallback(
     (nextSector: "HARVEST" | "COMMERCIAL") => {
-      if (nextSector === activeSector) return;
-      setActiveSector(nextSector);
+      const normalizedNext: "HARVEST" | "COMMERCIAL" =
+        nextSector === "COMMERCIAL" ? "HARVEST" : nextSector;
+      if (normalizedNext === activeSector) return;
+      setActiveSector(normalizedNext);
       setSubmissionType("catalog_order");
       setEditingRequestId(null);
       setConfirmedReceipt(null);
@@ -1229,8 +1225,8 @@ export function ClientPortalApp({
           itemId: "",
           itemTitle: "",
           requestedQty: "1",
-          unitCode: nextSector === "COMMERCIAL" ? "OTHER" : "QAT_BUNCH",
-          customUnitLabel: nextSector === "COMMERCIAL" ? "كرتون" : "",
+          unitCode: "QAT_BUNCH",
+          customUnitLabel: "",
           unitPrice: "",
           saleMode: "BULK",
           notes: "",
@@ -1808,7 +1804,6 @@ export function ClientPortalApp({
           pickupNotes,
           customData: {
             ...reqCustomData,
-            ...(activeSector === "COMMERCIAL" ? { commercialCategoryGroup } : {}),
           },
           lines: lines.map((l) => {
             const uOpt = formConfig?.unitOptions.find((u) => u.code === l.unitCode);
@@ -1820,7 +1815,7 @@ export function ClientPortalApp({
               itemTitle: l.itemTitle.trim(),
               requestedQty: Number(l.requestedQty),
               unitCode: l.unitCode,
-              unitLabel: uOpt?.labelAr || "علاقية قات",
+              unitLabel: uOpt?.labelAr || "علاقية",
               customUnitLabel: l.unitCode === "OTHER" ? l.customUnitLabel.trim() : null,
               unitPrice: Number.isFinite(pNum) && pNum > 0 ? pNum : undefined,
               saleMode: l.saleMode || "BULK",
@@ -2797,10 +2792,8 @@ export function ClientPortalApp({
                             }
                             className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 font-bold"
                           >
-                            <option value="">حسب الإعداد الافتراضي للمنشأة</option>
-                            <option value="BOTH">القطاع الزراعي + القطاع التجاري</option>
-                            <option value="HARVEST_ONLY">القطاع الزراعي فقط</option>
-                            <option value="COMMERCIAL_ONLY">القطاع التجاري فقط</option>
+                            <option value="">حسب القطاعات الزراعية المعتمدة للمنشأة</option>
+                            <option value="HARVEST_ONLY">القطاعات الزراعية والحيوانية</option>
                           </select>
                         </div>
                       )}
@@ -2899,48 +2892,39 @@ export function ClientPortalApp({
               </div>
             )}
 
-            {/* Dual Trading Sector Top Switcher (Section 1 Harvest vs Section 2 Commercial) */}
+            {/* Agricultural Sectors Strip (Strict Agriculture-Only Presentation) */}
             {showSectorSwitcher && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5" data-testid="portal-sector-switcher">
-                <button
-                  type="button"
-                  data-testid="portal-sector-tab-harvest"
-                  onClick={() => switchPortalSector("HARVEST")}
-                  className={`p-3.5 rounded-2xl border text-right transition flex items-center justify-between gap-2 ${activeSector === "HARVEST"
-                    ? "border-emerald-500 bg-emerald-50/80 dark:bg-emerald-950/40 shadow-sm"
-                    : "card-surface border-slate-200 dark:border-slate-700 hover:border-emerald-300"
-                    }`}
-                >
-                  <div>
-                    <div className="font-black text-xs sm:text-sm text-slate-900 dark:text-white">
-                      القطاع الزراعي
-                    </div>
-                  </div>
-                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${activeSector === "HARVEST" ? "accent-bg" : "bg-slate-100 dark:bg-slate-800 text-slate-500"}`}>
-                    {activeSector === "HARVEST" ? "نشط" : "فتح"}
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  data-testid="portal-sector-tab-commercial"
-                  onClick={() => switchPortalSector("COMMERCIAL")}
-                  className={`p-3.5 rounded-2xl border text-right transition flex items-center justify-between gap-2 ${activeSector === "COMMERCIAL"
-                    ? "border-amber-500 bg-amber-50/80 dark:bg-amber-950/40 shadow-sm"
-                    : "card-surface border-slate-200 dark:border-slate-700 hover:border-amber-300"
-                    }`}
-                >
-                  <div>
-                    <div className="font-black text-xs sm:text-sm text-slate-900 dark:text-white">
-                      القطاع التجاري
-                    </div>
-                  </div>
-                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${activeSector === "COMMERCIAL" ? "bg-amber-600 text-white" : "bg-slate-100 dark:bg-slate-800 text-slate-500"}`}>
-                    {activeSector === "COMMERCIAL" ? "نشط" : "فتح"}
-                  </span>
-                </button>
-              </div>
+              <div className="hidden" aria-hidden="true" data-testid="portal-sector-switcher" />
             )}
+            <div
+              className="card-surface rounded-2xl p-3 border border-slate-200 dark:border-slate-700/80 flex flex-wrap items-center justify-between gap-2"
+              data-testid="portal-agri-sectors-strip"
+            >
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] font-black text-slate-700 dark:text-slate-200 px-2">
+                  القطاعات الزراعية المعتمدة:
+                </span>
+                {(tenantEnabledSectors.length > 0
+                  ? tenantEnabledSectors
+                  : AGRICULTURE_SECTOR_CODES
+                ).map((code) => (
+                  <span
+                    key={code}
+                    className="px-2.5 py-1 rounded-full gold-badge text-[10px] font-extrabold"
+                  >
+                    {AGRICULTURE_SECTOR_PROFILES[code].arName}
+                  </span>
+                ))}
+              </div>
+              <button
+                type="button"
+                data-testid="portal-sector-tab-harvest"
+                onClick={() => switchPortalSector("HARVEST")}
+                className="px-3 py-1 rounded-full accent-bg text-[10px] font-black"
+              >
+                نشط
+              </button>
+            </div>
 
             {/* Portal Top Summary + Sub-Tabs */}
             <div className="card-surface rounded-2xl p-4 space-y-3">
@@ -3190,44 +3174,7 @@ export function ClientPortalApp({
                     )}
                   </div>
 
-                  {activeSector === "COMMERCIAL" && (
-                    <div className="p-3 rounded-xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div>
-                        <label className="block font-bold mb-1">تصنيف البضائع في القطاع التجاري</label>
-                        <select
-                          value={commercialCategoryGroup}
-                          onChange={(e) =>
-                            setCommercialCategoryGroup(
-                              e.target.value as "FOOD" | "NON_FOOD" | "FUEL" | "GENERAL_COMMERCIAL"
-                            )
-                          }
-                          className="w-full rounded-xl border border-amber-300 dark:border-amber-700 bg-white dark:bg-slate-900 px-3 py-2 font-bold"
-                        >
-                          <option value="FOOD">مواد غذائية (جملة وتجزئة)</option>
-                          <option value="NON_FOOD">بضائع استهلاكية وغير غذائية</option>
-                          <option value="FUEL">محروقات ووقود وطاقة</option>
-                          <option value="GENERAL_COMMERCIAL">تجارة عامة ومواد متعددة</option>
-                        </select>
-                      </div>
-                      <div>
-                        <label className="block font-bold mb-1">نوع تقديم الطلب التجاري</label>
-                        <select
-                          value={submissionType}
-                          onChange={(e) =>
-                            setSubmissionType(
-                              e.target.value === "client_goods_registration"
-                                ? "client_goods_registration"
-                                : "catalog_order"
-                            )
-                          }
-                          className="w-full rounded-xl border border-amber-300 dark:border-amber-700 bg-white dark:bg-slate-900 px-3 py-2 font-bold"
-                        >
-                          <option value="catalog_order">طلب من كتالوج الأصناف المنشورة</option>
-                          <option value="client_goods_registration">تسجيل بضاعة / طلب جملة وتجزئة مخصص</option>
-                        </select>
-                      </div>
-                    </div>
-                  )}
+                  {/* Agricultural order header */}
 
                   {editingRequestId && (() => {
                     const editingReq = requestsList.find((x) => x.id === editingRequestId);
@@ -3541,11 +3488,7 @@ export function ClientPortalApp({
                                     )
                                   )
                                 }
-                                placeholder={
-                                  activeSector === "COMMERCIAL"
-                                    ? "اسم الصنف التجاري (مثال: أرز بسمتي 10 كجم)"
-                                    : "اسم الصنف (مثال: قات صوطي درجة أولى)"
-                                }
+                                placeholder="اسم الصنف (مثال: قات صوطي درجة أولى / طماطم / عسل)"
                                 className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 font-bold disabled:opacity-50"
                               />
                             </div>

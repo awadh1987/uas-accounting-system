@@ -31,7 +31,7 @@ import { resolveEffectiveTab } from "../src/lib/erpNavigation";
 
 const root = process.cwd();
 const read = (rel: string) => fs.readFileSync(path.join(root, rel), "utf8");
-const PROTECTED = ["default", "aljabri", "alameri", "yasser-albukli", "uas-ye"];
+const PROTECTED = ["default", "aljabri", "alameri", "yasser-albukli", "slym"];
 const TEST_TENANT_RE = /^(checkout|xintai|test-.*|demo-.*|sample-.*|ext-corp-.*|al[-_]jabri[-_]test.*|p3h-.*|phase\d.*)$/i;
 
 describe("Phase 23 — test tenant cleanup", () => {
@@ -93,7 +93,8 @@ describe("Phase 23 — clean sector titles & commercial/inbound-outbound capabil
     const shell = read("src/components/UasAppShell.tsx");
     const sidebar = read("src/components/SidebarNav.tsx");
     assert.ok(sidebar.includes('data-testid="workspace-sector-tab-harvest"'));
-    assert.ok(sidebar.includes('data-testid="workspace-sector-tab-commercial"'));
+    assert.ok(sidebar.includes('data-testid="sidebar-pin-toggle"'));
+    assert.equal(sidebar.includes("القطاع التجاري"), false);
     assert.ok(!shell.includes("المبيعات، المخزون وفرز المحصول، بوابة العملاء، والمحاسبة الشاملة"));
     assert.ok(!shell.includes("السلع الغذائية، غير الغذائية، المحروقات، المستودعات والرحلات (POD)"));
     assert.ok(shell.includes("pt-2 sm:pt-2.5 md:pt-3"));
@@ -317,7 +318,7 @@ describe("Phase 24 — subdomain URL sync, inventory field layout & 4-part separ
     assert.equal(resolveWorkspaceRouteSection("/sales/invoices")?.tab, "sales");
     assert.equal(resolveWorkspaceRouteSection("/procurement")?.tab, "procurement");
     assert.equal(resolveWorkspaceRouteSection("/harvest")?.tab, "dashboard");
-    assert.equal(resolveWorkspaceRouteSection("/commercial")?.sector, "COMMERCIAL");
+    assert.equal(resolveWorkspaceRouteSection("/commercial")?.tab, "inventory");
     assert.equal(
       resolveCanonicalWorkspacePath({
         activeTab: "customers",
@@ -351,9 +352,8 @@ describe("Phase 24 — subdomain URL sync, inventory field layout & 4-part separ
     assert.ok(read("src/app/globals.css").includes("select option,"));
     const shell = read("src/components/UasAppShell.tsx");
     assert.ok(!shell.includes('data-testid="workspace-4part-nav"'));
-    assert.ok(shell.includes('{activeTab === "commercial" ? ('));
-    assert.ok(!shell.includes('{activeTradingSector === "COMMERCIAL" ? ('));
-    assert.equal(resolveEffectiveTab("commercial"), "commercial");
+    assert.equal(shell.includes("CommercialSectorWorkspace"), false);
+    assert.equal(resolveEffectiveTab("commercial"), "inventory");
     assert.equal(
       resolveCanonicalWorkspacePath({
         activeTab: "expenses",
@@ -364,13 +364,14 @@ describe("Phase 24 — subdomain URL sync, inventory field layout & 4-part separ
     const sidebar = read("src/components/SidebarNav.tsx");
     for (const tid of [
       'data-testid="workspace-4part-nav"',
+      'data-testid="workspace-agri-sectors-group"',
       'data-testid="workspace-part-sales-portal"',
       'data-testid="workspace-nav-client-portal"',
       'data-testid="workspace-nav-client-ledgers"',
       'data-testid="workspace-nav-sales-invoices"',
       'data-testid="workspace-part-procurement"',
       'data-testid="workspace-sector-tab-harvest"',
-      'data-testid="workspace-sector-tab-commercial"',
+      'data-testid="sidebar-pin-toggle"',
     ]) {
       assert.ok(sidebar.includes(tid), tid);
     }

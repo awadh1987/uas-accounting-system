@@ -185,7 +185,7 @@ export function BulkItemImportModal({
             data-testid="portal-bulk-import-textarea"
             value={rawText}
             onChange={(e) => handleParseText(e.target.value)}
-            placeholder={`مثال:\nقات صوطي درجة أولى, 5, علاقية قات, 4500\nقات نهمي, 3, كيس, 12000, فرز خاص`}
+            placeholder={`مثال:\nقات صوطي درجة أولى, 5, علاقية, 4500\nقات نهمي, 3, كيس, 12000, فرز خاص`}
             className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900 p-3 font-mono text-xs"
           />
         </div>

@@ -2363,7 +2363,7 @@ export function UasAiCopilot({
   const tabQuickPromptsAr: Partial<Record<TabId, string[]>> = {
     inventory: [
       "مطابقة الحصاد والمخزون والفاقد",
-      "سجل دفعة حصاد 50 علاقي رقم 1",
+      "سجل دفعة حصاد 50 علاقية رقم 1",
     ],
     sales: [
       "مطابقة الحصاد والمخزون والمبيعات",

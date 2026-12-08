@@ -22,6 +22,12 @@ import {
   type ClientCatalogBoardStats,
   type StaffCatalogBoardItemView,
 } from "@/lib/clientPortal/portalTypes";
+import {
+  AGRICULTURE_SECTOR_CODES,
+  AGRICULTURE_SECTOR_PROFILES,
+  isAgricultureSectorCode,
+  type AgricultureSectorCode,
+} from "@/lib/agriculture/agriSectorEngine";
 import type { TenantFormConfig } from "@/lib/clientPortal/portalConfig";
 import { filterOutSyntheticTestRecords, isSyntheticTestRecord } from "@/lib/testRecordHygiene";
 import { formatIsoToDmy, formatMoney, formatRefreshTimestamp } from "@/lib/uiFormatters";
@@ -73,8 +79,9 @@ export function PortalCatalogBoardAdminSection({
   const [unitCode, setUnitCode] = useState("QAT_BUNCH");
   const [customUnitLabel, setCustomUnitLabel] = useState("");
   const [unitPrice, setUnitPrice] = useState("");
-  const [sectorType, setSectorType] = useState<"HARVEST" | "COMMERCIAL">("HARVEST");
-  const [categoryGroup, setCategoryGroup] = useState("HARVEST");
+  const [sectorType, setSectorType] = useState<AgricultureSectorCode>("QAT");
+  const [enabledSectors, setEnabledSectors] = useState<AgricultureSectorCode[]>([...AGRICULTURE_SECTOR_CODES]);
+  const [categoryGroup, setCategoryGroup] = useState("QAT");
   const [saleMode, setSaleMode] = useState<"BOTH" | "BULK" | "PARTIAL">("BOTH");
   const [partialUnitLabel, setPartialUnitLabel] = useState("");
   const [partialUnitPrice, setPartialUnitPrice] = useState("");
@@ -108,10 +115,20 @@ export function PortalCatalogBoardAdminSection({
           items?: StaffCatalogBoardItemView[];
           stats?: ClientCatalogBoardStats;
           inventorySuggestions?: InventorySuggestion[];
+          enabledSectors?: string[];
         };
         setItems(data.items || []);
         setStats(data.stats || null);
         setSuggestions(data.inventorySuggestions || []);
+        if (Array.isArray(data.enabledSectors) && data.enabledSectors.length > 0) {
+          const valid = data.enabledSectors
+            .map((s) => String(s || "").trim().toUpperCase())
+            .filter((s): s is AgricultureSectorCode => isAgricultureSectorCode(s));
+          if (valid.length > 0) {
+            setEnabledSectors(valid);
+            setSectorType((prev) => (valid.includes(prev) ? prev : valid[0]));
+          }
+        }
         setLastRefreshedAt(new Date().toISOString());
         if (manual) onToast("✅ تم تحديث لوحة الأصناف والفرز والأسعار");
       } finally {
@@ -142,8 +159,8 @@ export function PortalCatalogBoardAdminSection({
     setUnitCode("QAT_BUNCH");
     setCustomUnitLabel("");
     setUnitPrice("");
-    setSectorType("HARVEST");
-    setCategoryGroup("HARVEST");
+    setSectorType(enabledSectors[0] || "QAT");
+    setCategoryGroup(enabledSectors[0] || "QAT");
     setSaleMode("BOTH");
     setPartialUnitLabel("");
     setPartialUnitPrice("");
@@ -179,8 +196,11 @@ export function PortalCatalogBoardAdminSection({
     setUnitCode(it.unitCode || "QAT_BUNCH");
     setCustomUnitLabel(it.customUnitLabel || "");
     setUnitPrice(String(it.unitPrice || 0));
-    setSectorType(it.sectorType === "COMMERCIAL" ? "COMMERCIAL" : "HARVEST");
-    setCategoryGroup(it.categoryGroup || (it.sectorType === "COMMERCIAL" ? "GENERAL_COMMERCIAL" : "HARVEST"));
+    const nextSec: AgricultureSectorCode = isAgricultureSectorCode(it.sectorType)
+      ? it.sectorType
+      : enabledSectors[0] || "QAT";
+    setSectorType(nextSec);
+    setCategoryGroup(it.categoryGroup || nextSec);
     setSaleMode(it.saleMode === "BULK" || it.saleMode === "PARTIAL" ? it.saleMode : "BOTH");
     setPartialUnitLabel(it.partialUnitLabel || "");
     setPartialUnitPrice(it.partialUnitPrice ? String(it.partialUnitPrice) : "");
@@ -224,7 +244,7 @@ export function PortalCatalogBoardAdminSection({
           gradeLabel: finalGrade,
           categoryLabel,
           unitCode,
-          unitLabel: unitCode === "OTHER" ? customUnitLabel.trim() || "أخرى" : uOpt?.labelAr || "علاقية قات",
+          unitLabel: unitCode === "OTHER" ? customUnitLabel.trim() || "أخرى" : uOpt?.labelAr || "علاقية",
           customUnitLabel: unitCode === "OTHER" ? customUnitLabel.trim() : null,
           unitPrice: Number(unitPrice || 0),
           sectorType,
@@ -641,36 +661,40 @@ export function PortalCatalogBoardAdminSection({
           </div>
 
           <div className="sm:col-span-3">
-            <label className="block font-bold mb-1">القطاع</label>
+            <label className="block font-bold mb-1">القطاع الزراعي</label>
             <select
               value={sectorType}
               onChange={(e) => {
-                const next = e.target.value === "COMMERCIAL" ? "COMMERCIAL" : "HARVEST";
+                const raw = e.target.value;
+                const next: AgricultureSectorCode = isAgricultureSectorCode(raw)
+                  ? raw
+                  : enabledSectors[0] || "QAT";
                 setSectorType(next);
-                if (next === "COMMERCIAL" && categoryGroup === "HARVEST") {
-                  setCategoryGroup("GENERAL_COMMERCIAL");
-                } else if (next === "HARVEST") {
-                  setCategoryGroup("HARVEST");
-                }
+                setCategoryGroup(next);
               }}
               className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 font-bold"
             >
-              <option value="HARVEST">القطاع الزراعي</option>
-              <option value="COMMERCIAL">القطاع التجاري</option>
+              {enabledSectors.map((sec) => (
+                <option key={sec} value={sec}>
+                  {AGRICULTURE_SECTOR_PROFILES[sec].arName}
+                </option>
+              ))}
             </select>
           </div>
           <div className="sm:col-span-3">
-            <label className="block font-bold mb-1">التصنيف التجاري</label>
+            <label className="block font-bold mb-1">تصنيف المحصول / المنتج</label>
             <select
               value={categoryGroup}
               onChange={(e) => setCategoryGroup(e.target.value)}
               className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 font-bold"
             >
-              <option value="HARVEST">محصول زراعي وفرز</option>
-              <option value="FOOD">مواد غذائية (Food)</option>
-              <option value="NON_FOOD">بضائع استهلاكية / غير غذائية</option>
-              <option value="FUEL">محروقات ووقود (Fuel)</option>
-              <option value="GENERAL_COMMERCIAL">تجارة عامة جملة وتجزئة</option>
+              <option value="QAT">محصول طازج وفرز يومي</option>
+              <option value="VEGETABLES">خضروات طازجة</option>
+              <option value="FRUITS">فواكه طازجة</option>
+              <option value="CROPS_GRAINS">حبوب ومحاصيل جافة</option>
+              <option value="LIVESTOCK">مواشي وإنتاج حيواني</option>
+              <option value="DAIRY">ألبان ومشتقات مبردة</option>
+              <option value="HERBS_SPICES_INPUTS">أعشاب وتوابل ومدخلات زراعية</option>
             </select>
           </div>
           <div className="sm:col-span-3">
@@ -802,11 +826,11 @@ export function PortalCatalogBoardAdminSection({
                 <div className="space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-black text-sm">{it.titleAr}</span>
-                    {it.sectorType === "COMMERCIAL" && (
-                      <span className="px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-200 font-bold text-[10px]">
-                        القطاع التجاري
-                      </span>
-                    )}
+                    <span className="px-2 py-0.5 rounded-full gold-badge font-bold text-[10px]">
+                      {isAgricultureSectorCode(it.sectorType)
+                        ? AGRICULTURE_SECTOR_PROFILES[it.sectorType].arName
+                        : "قطاع زراعي"}
+                    </span>
                     {it.remainingQty !== null && it.remainingQty !== undefined && (
                       <span className="px-2 py-0.5 rounded-full bg-sky-100 dark:bg-sky-950 text-sky-800 dark:text-sky-200 font-mono font-bold text-[10px]">
                         المتبقي: {it.remainingQty}

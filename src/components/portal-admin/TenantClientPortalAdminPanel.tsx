@@ -34,6 +34,10 @@ import {
   RETURN_EDIT_PERMISSION_LABELS_AR,
   type ReturnEditPermissions,
 } from "@/lib/clientPortal/portalPolicy";
+import {
+  AGRICULTURE_SECTOR_CODES,
+  AGRICULTURE_SECTOR_PROFILES,
+} from "@/lib/agriculture/agriSectorEngine";
 import { PortalAdminPaymentGateSection } from "@/components/portal-admin/PortalAdminPaymentGateSection";
 import type { PaymentPaginationMeta } from "@/components/client-portal/ClientPaymentsSection";
 import { openExternalOrWhatsApp } from "@/lib/nativeBridge";
@@ -205,7 +209,7 @@ export function TenantClientPortalAdminPanel({
   const [reqViewMode, setReqViewMode] = useState<"directories" | "flat">("directories");
   const [selectedClientDir, setSelectedClientDir] = useState<string>("ALL");
   const [selectedMonthDir, setSelectedMonthDir] = useState<string>("ALL");
-  const [sectorFilter, setSectorFilter] = useState<"ALL" | "HARVEST" | "COMMERCIAL">("ALL");
+  const [sectorFilter, setSectorFilter] = useState<string>("ALL");
   const [collapsedDirs, setCollapsedDirs] = useState<Record<string, boolean>>({});
 
   // Server-side search & pagination for 1,000+ scale
@@ -489,7 +493,7 @@ export function TenantClientPortalAdminPanel({
           unitLabel:
             nextUnitCode === "OTHER"
               ? nextCustomUnit.trim() || "أخرى"
-              : unitOpt?.labelAr || "علاقية قات",
+              : unitOpt?.labelAr || "علاقية",
           customUnitLabel: nextUnitCode === "OTHER" ? nextCustomUnit.trim() : null,
           unitPrice:
             linePriceEdits[xl.id] !== undefined ? Number(linePriceEdits[xl.id]) : Number(xl.unitPrice || 0),
@@ -790,9 +794,11 @@ export function TenantClientPortalAdminPanel({
         const sectorScopedRequests =
           sectorFilter === "ALL"
             ? visibleRequests
-            : visibleRequests.filter(
-              (r) => (r.sectorType || "HARVEST").toUpperCase() === sectorFilter
-            );
+            : visibleRequests.filter((r) => {
+              const sec = (r.sectorType || "HARVEST").toUpperCase();
+              if (sectorFilter === "QAT") return sec === "QAT" || sec === "HARVEST";
+              return sec === sectorFilter;
+            });
         const grouped = groupRequestsByClientAndMonth(sectorScopedRequests);
         const filteredDirectories = grouped.directories
           .filter((d) => selectedClientDir === "ALL" || d.clientKey === selectedClientDir)
@@ -980,8 +986,8 @@ export function TenantClientPortalAdminPanel({
                                 requestedQty: 1,
                                 confirmedQty: 1,
                                 unitCode: "QAT_BUNCH",
-                                unitLabel: "علاقية قات",
-                                displayUnitLabel: "علاقية قات",
+                                unitLabel: "علاقية",
+                                displayUnitLabel: "علاقية",
                                 unitPrice: 0,
                                 lineTotal: 0,
                                 isNew: true,
@@ -1459,14 +1465,15 @@ export function TenantClientPortalAdminPanel({
                 </select>
                 <select
                   value={sectorFilter}
-                  onChange={(e) =>
-                    setSectorFilter(e.target.value as "ALL" | "HARVEST" | "COMMERCIAL")
-                  }
+                  onChange={(e) => setSectorFilter(e.target.value)}
                   className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 font-bold"
                 >
-                  <option value="ALL">كلا القطاعين</option>
-                  <option value="HARVEST">القطاع الزراعي</option>
-                  <option value="COMMERCIAL">القطاع التجاري</option>
+                  <option value="ALL">كل القطاعات الزراعية</option>
+                  {AGRICULTURE_SECTOR_CODES.map((secCode) => (
+                    <option key={secCode} value={secCode}>
+                      {AGRICULTURE_SECTOR_PROFILES[secCode].arName}
+                    </option>
+                  ))}
                 </select>
               </div>
 
@@ -2064,15 +2071,15 @@ export function TenantClientPortalAdminPanel({
                 </div>
               </div>
 
-              {/* Per-Sector Request Form Customization (Harvest vs Commercial) */}
+              {/* Agricultural Request Form Customization */}
               <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-3">
                 <div className="font-black text-slate-800 dark:text-slate-100">
-                  تخصيص نماذج القطاعات (القطاع الزراعي / القطاع التجاري)
+                  تخصيص نموذج الطلبات الزراعية
                 </div>
-                {(["HARVEST", "COMMERCIAL"] as const).map((secKey) => {
-                  const secLabel = secKey === "HARVEST" ? "القطاع الزراعي" : "القطاع التجاري";
+                {(["HARVEST"] as const).map((secKey) => {
+                  const secLabel = "القطاعات الزراعية";
                   const currentSec = formCfg.sectorForms?.[secKey] || {
-                    headingAr: secKey === "HARVEST" ? "طلب بضاعة جديدة" : "طلب تجاري (جملة / تجزئة)",
+                    headingAr: "طلب بضاعة جديدة",
                     subtitleAr: "",
                     allowUnlistedItems: true,
                     customFields: [] as Array<{
@@ -2088,19 +2095,13 @@ export function TenantClientPortalAdminPanel({
                     setFormCfg({
                       ...formCfg,
                       sectorForms: {
-                        HARVEST: formCfg.sectorForms?.HARVEST || {
-                          headingAr: "طلب بضاعة جديدة",
-                          subtitleAr: "",
-                          allowUnlistedItems: true,
-                          customFields: [],
-                        },
+                        HARVEST: { ...currentSec, ...patch },
                         COMMERCIAL: formCfg.sectorForms?.COMMERCIAL || {
-                          headingAr: "طلب تجاري (جملة / تجزئة)",
+                          headingAr: "طلب مستلزمات زراعية",
                           subtitleAr: "",
                           allowUnlistedItems: true,
                           customFields: [],
                         },
-                        [secKey]: { ...currentSec, ...patch },
                       },
                     });
                   return (

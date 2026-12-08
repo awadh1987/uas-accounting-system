@@ -1,25 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma, withTenantRoute } from "@/lib/prisma";
 import { ensureSqliteDatabaseReady } from "@/lib/sqliteBootstrap";
-import { DEFAULT_UOMS, slugifyLookupCode } from "@/lib/multiUnitInventoryEngine";
+import { slugifyLookupCode } from "@/lib/multiUnitInventoryEngine";
+import { ensureDefaultUomsSeeded } from "@/lib/inventorySeedDefaults";
 import { authorizeApiAction, forbiddenError, jsonError } from "@/lib/apiHelpers";
 import { hasGranularPermission } from "@/lib/permissions";
 
 export const dynamic = "force-dynamic";
-
-export async function ensureDefaultUomsSeeded() {
-  const existing = await prisma.unitOfMeasure.findMany({ select: { code: true } });
-  const existingCodes = new Set(existing.map((u) => u.code.toUpperCase()));
-  for (const u of DEFAULT_UOMS) {
-    if (!existingCodes.has(u.code.toUpperCase())) {
-      await prisma.unitOfMeasure.upsert({
-        where: { code: u.code },
-        update: {},
-        create: u,
-      });
-    }
-  }
-}
 
 export const GET = withTenantRoute(async function GET() {
   try {

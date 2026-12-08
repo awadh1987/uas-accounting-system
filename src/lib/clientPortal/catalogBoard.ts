@@ -43,7 +43,7 @@ function resolveDisplayUnitLabel(row: {
   if (row.unitCode === "OTHER" && row.customUnitLabel?.trim()) {
     return row.customUnitLabel.trim();
   }
-  return row.unitLabel || "علاقية قات";
+  return row.unitLabel || "علاقية";
 }
 
 /**
@@ -119,7 +119,7 @@ export function sanitizeClientCatalogBoardItem(row: {
     expiryDate: row.expiryDate ? String(row.expiryDate).slice(0, 10) : null,
     taxRate: Math.max(0, Number(row.taxRate || 0)),
     unitCode: row.unitCode || "QAT_BUNCH",
-    unitLabel: row.unitLabel || "علاقية قات",
+    unitLabel: row.unitLabel || "علاقية",
     customUnitLabel: row.customUnitLabel ?? null,
     displayUnitLabel: resolveDisplayUnitLabel(row),
     unitPrice: Math.max(0, Number(row.unitPrice || 0)),
@@ -276,7 +276,7 @@ export async function listStaffCatalogBoard(): Promise<{
       grade: it.grade,
       sellPrice: Number(it.wholesalePrice || it.retailPrice || 0),
       baseUnitCode: it.baseUnit?.code || "QAT_BUNCH",
-      baseUnitLabel: it.baseUnit?.nameAr || "علاقية قات",
+      baseUnitLabel: it.baseUnit?.nameAr || "علاقية",
       sectorType: normalizeItemOrPortalSector(it.sectorType, "HARVEST"),
     })),
   };
@@ -389,7 +389,7 @@ export async function upsertStaffCatalogBoardItem(params: {
     unitLabel:
       unitCode === "OTHER"
         ? customUnitLabel || "أخرى"
-        : String(params.unitLabel || "علاقية قات").trim() || "علاقية قات",
+        : String(params.unitLabel || "علاقية").trim() || "علاقية",
     customUnitLabel: unitCode === "OTHER" ? customUnitLabel : null,
     unitPrice,
     bulkUnitLabel: params.bulkUnitLabel?.trim() || null,
@@ -581,7 +581,7 @@ export async function seedCatalogBoardFromInventory(params: {
           sectorType: itemSec,
           categoryGroup: isAgricultureSectorCode(itemSec) ? itemSec : "HARVEST",
           unitCode: (it.baseUnit?.code || "QAT_BUNCH").toUpperCase(),
-          unitLabel: it.baseUnit?.nameAr || "علاقية قات",
+          unitLabel: it.baseUnit?.nameAr || "علاقية",
           unitPrice: Math.max(0, Number(it.wholesalePrice || it.retailPrice || 0)),
           currency: "YER",
           availabilityStatus: "AVAILABLE",

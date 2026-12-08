@@ -875,20 +875,18 @@ describe("Phase 21 & 22 — Unlimited Scale (1,000+ Tenants × 1,000+ Clients) &
       path.join(process.cwd(), "src/components/client-portal/ClientPortalApp.tsx"),
       "utf8"
     );
-    const commercialWsSrc = fs.readFileSync(
-      path.join(process.cwd(), "src/components/CommercialSectorWorkspace.tsx"),
+    const sidebarSrc = fs.readFileSync(
+      path.join(process.cwd(), "src/components/SidebarNav.tsx"),
       "utf8"
     );
-    assert.ok(appShellSrc.includes("القطاع الزراعي"));
-    assert.ok(appShellSrc.includes("القطاع التجاري"));
+    assert.equal(appShellSrc.includes("القطاع التجاري"), false);
+    assert.equal(sidebarSrc.includes("القطاع التجاري"), false);
+    assert.equal(portalAppSrc.includes("القطاع التجاري"), false);
+    assert.ok(portalAppSrc.includes("القطاعات الزراعية المعتمدة"));
     assert.equal(appShellSrc.includes("1. القطاع الحالي —"), false);
     assert.equal(appShellSrc.includes("2. القطاع التجاري —"), false);
-    assert.ok(portalAppSrc.includes("القطاع الزراعي"));
-    assert.ok(portalAppSrc.includes("القطاع التجاري"));
     assert.equal(portalAppSrc.includes("1. القطاع الحالي —"), false);
     assert.equal(portalAppSrc.includes("2. القطاع التجاري —"), false);
-    assert.ok(commercialWsSrc.includes("العودة إلى القطاع الزراعي"));
-    assert.equal(commercialWsSrc.includes("العودة إلى القطاع الحالي"), false);
 
     // 2. Verify Bulk Import & Harvest/Commercial isolation with full commercial fields
     const bulkRes = await inventoryItemsRoute.POST(
@@ -1048,7 +1046,7 @@ describe("Phase 21 & 22 — Unlimited Scale (1,000+ Tenants × 1,000+ Clients) &
           customFields: [{ key: "farm_note", labelAr: "ملاحظة المزرعة", type: "text", required: false }],
         },
         COMMERCIAL: {
-          headingAr: "نموذج القطاع التجاري المخصص",
+          headingAr: "نموذج المستلزمات الزراعية المخصص",
           subtitleAr: "طلبات الجملة والتجزئة",
           allowCustomPickup: true,
           customFields: [{ key: "tax_no", labelAr: "الرقم الضريبي", type: "text", required: true }],
@@ -1056,7 +1054,7 @@ describe("Phase 21 & 22 — Unlimited Scale (1,000+ Tenants × 1,000+ Clients) &
       },
     });
     assert.equal(normCfg.sectorForms?.HARVEST.headingAr, "نموذج القطاع الزراعي المخصص");
-    assert.equal(normCfg.sectorForms?.COMMERCIAL.headingAr, "نموذج القطاع التجاري المخصص");
+    assert.equal(normCfg.sectorForms?.COMMERCIAL.headingAr, "نموذج المستلزمات الزراعية المخصص");
     assert.equal(normCfg.sectorForms?.COMMERCIAL.customFields[0]?.labelAr, "الرقم الضريبي");
   });
 });

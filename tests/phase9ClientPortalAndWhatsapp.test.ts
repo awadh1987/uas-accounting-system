@@ -230,8 +230,13 @@ describe("Phase 9 — External Client Portal, Requests, Accounting Handover & Wh
     assert.equal(data.tenantSlug, TENANT_A);
     assert.equal(data.formConfig.requestHeadingAr, "تسجيل طلب");
     assert.ok(
-      data.formConfig.unitOptions.some((u: { code: string; labelAr: string }) => u.labelAr === "علاقية قات"),
-      "علاقية قات unit must be present by default"
+      data.formConfig.unitOptions.some((u: { code: string; labelAr: string }) => u.labelAr === "علاقية"),
+      "علاقية unit must be present by default"
+    );
+    assert.equal(
+      data.formConfig.unitOptions.some((u: { labelAr: string }) => u.labelAr.includes("علاقية قات")),
+      false,
+      "Legacy علاقية قات label should be normalized to علاقية"
     );
     assert.ok(
       data.formConfig.unitOptions.some((u: { code: string; labelAr: string }) => u.code === "OTHER" && u.labelAr === "أخرى"),

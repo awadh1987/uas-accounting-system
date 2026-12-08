@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import {
   BookOpen,
@@ -13,6 +13,10 @@ import {
   Users,
   X,
 } from "lucide-react";
+import {
+  AGRICULTURE_SECTOR_CODES,
+  AGRICULTURE_SECTOR_PROFILES,
+} from "@/lib/agriculture/agriSectorEngine";
 import { fmtNum } from "@/lib/formulas";
 import { resolveGroupForTab } from "@/lib/erpNavigation";
 import { canAccessModule } from "@/lib/permissions";
@@ -106,10 +110,10 @@ export function CommandSearchModal({
     const navTargets: Array<{ tab: TabId; titleAr: string; titleEn: string; groupAr: string; groupEn: string }> = [
       { tab: "dashboard", titleAr: "لوحة المشاريع والملخصات", titleEn: "Projects Dashboard & KPIs", groupAr: "الرئيسية", groupEn: "Overview" },
       { tab: "projects", titleAr: "المشاريع والقطفات والموازنة", titleEn: "Projects, Budgets & Harvests", groupAr: "المشاريع", groupEn: "Projects" },
-      { tab: "procurement", titleAr: "المشتريات والموردون", titleEn: "Procurement & Vendors", groupAr: "التجارة", groupEn: "Commerce" },
-      { tab: "sales", titleAr: "المبيعات والفواتير", titleEn: "Harvest Sales & Invoices", groupAr: "التجارة", groupEn: "Commerce" },
-      { tab: "customers", titleAr: "كشوفات العملاء", titleEn: "Customer Ledgers", groupAr: "التجارة", groupEn: "Commerce" },
-      { tab: "inventory", titleAr: "المخزون وفرز المحصول", titleEn: "Harvest Inventory & Grading", groupAr: "التجارة", groupEn: "Commerce" },
+      { tab: "procurement", titleAr: "المشتريات والموردون", titleEn: "Procurement & Vendors", groupAr: "المبيعات والتوريد", groupEn: "Sales & Supply" },
+      { tab: "sales", titleAr: "المبيعات والفواتير", titleEn: "Harvest Sales & Invoices", groupAr: "المبيعات والتوريد", groupEn: "Sales & Supply" },
+      { tab: "customers", titleAr: "كشوفات العملاء", titleEn: "Customer Ledgers", groupAr: "المبيعات والتوريد", groupEn: "Sales & Supply" },
+      { tab: "inventory", titleAr: "المخزون وفرز المحصول", titleEn: "Harvest Inventory & Grading", groupAr: "المبيعات والتوريد", groupEn: "Sales & Supply" },
       { tab: "expenses", titleAr: "المصروفات التشغيلية", titleEn: "Operating Expenses", groupAr: "العمليات", groupEn: "Operations" },
       { tab: "workers", titleAr: "العمال والأجور اليومية", titleEn: "Workers & Daily Wages", groupAr: "العمليات", groupEn: "Operations" },
       { tab: "coa", titleAr: "شجرة الحسابات (5-Tier COA)", titleEn: "5-Tier Chart of Accounts", groupAr: "المحاسبة", groupEn: "Accounting" },
@@ -145,6 +149,31 @@ export function CommandSearchModal({
             onClose();
           },
         });
+      }
+    }
+
+    if (canAccessModule(currentUser, "inventory")) {
+      for (const secCode of AGRICULTURE_SECTOR_CODES) {
+        const prof = AGRICULTURE_SECTOR_PROFILES[secCode];
+        if (
+          !q ||
+          prof.arName.toLowerCase().includes(q) ||
+          prof.enName.toLowerCase().includes(q) ||
+          secCode.toLowerCase().includes(q)
+        ) {
+          items.push({
+            id: `agri-sector-${secCode.toLowerCase()}`,
+            category: isAr ? "القطاعات الزراعية" : "Agricultural Sectors",
+            title: isAr ? prof.arName : prof.enName,
+            subtitle: `${isAr ? "قطاع زراعي معزول" : "Isolated Agri Sector"} • ${secCode}`,
+            badge: secCode,
+            icon: "nav",
+            onSelect: () => {
+              onNavigate("inventory");
+              onClose();
+            },
+          });
+        }
       }
     }
 
@@ -265,10 +294,11 @@ export function CommandSearchModal({
     return items.slice(0, 18);
   }, [query, state, currentUser, isAr, vendorItems, coaItems, onNavigate, onSelectProject, onClose]);
 
-  const [mounted, setMounted] = useState(false);
-  useEffect(() => {
-    setMounted(true);
-  }, []);
+  const mounted = useSyncExternalStore(
+    () => () => undefined,
+    () => true,
+    () => false
+  );
 
   if (!open || !mounted) return null;
 

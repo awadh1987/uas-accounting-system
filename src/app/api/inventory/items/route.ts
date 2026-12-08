@@ -1,9 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma, withTenantRoute } from "@/lib/prisma";
 import { ensureSqliteDatabaseReady } from "@/lib/sqliteBootstrap";
-import { ensureDefaultUomsSeeded } from "@/app/api/inventory/uom/route";
-import { ensureDefaultCategoriesSeeded } from "@/app/api/inventory/categories/route";
-import { ensureDefaultWarehousesSeeded } from "@/app/api/inventory/warehouses/route";
+import {
+  ensureDefaultCategoriesSeeded,
+  ensureDefaultUomsSeeded,
+  ensureDefaultWarehousesSeeded,
+} from "@/lib/inventorySeedDefaults";
 import {
   formatCompoundStockBreakdown,
   slugifyLookupCode,
