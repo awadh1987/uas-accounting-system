@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { MessageSquare, RefreshCw } from "lucide-react";
 import ThreadAttachmentsPanel, {
   MAX_CLIENT_ATTACHMENT_BYTES,
@@ -54,7 +54,9 @@ export function ClientOrderThreadsSection({
           ? `order:${orders[0].id}`
           : ""
   );
-  const [loading, setLoading] = useState(false);
+  const [initialLoading, setInitialLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [loadedKey, setLoadedKey] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [sending, setSending] = useState(false);
   const [messages, setMessages] = useState<ThreadMessageView[]>([]);
@@ -65,11 +67,36 @@ export function ClientOrderThreadsSection({
 
   const effectiveKey = compactSingleOrderId ? `order:${compactSingleOrderId}` : selectedKey;
 
+  // Stabilize all parent callbacks via ref so effects never loop on parent re-renders
+  const callbacksRef = useRef({
+    resolveHeaders,
+    apiUrl,
+    onToast,
+    onUnreadSummaryChange,
+    onOrderUpdated,
+    onConsumedInitialOrderId,
+  });
+  useEffect(() => {
+    callbacksRef.current = {
+      resolveHeaders,
+      apiUrl,
+      onToast,
+      onUnreadSummaryChange,
+      onOrderUpdated,
+      onConsumedInitialOrderId,
+    };
+  });
+
+  const loadedKeyRef = useRef<string | null>(null);
+  const requestSeqRef = useRef(0);
+
   const refreshUnreadSummary = useCallback(async () => {
-    if (!onUnreadSummaryChange) return;
+    const cb = callbacksRef.current;
+    if (!cb.onUnreadSummaryChange) return;
     try {
-      const res = await fetch(apiUrl("/api/portal/threads?summary=1"), {
-        headers: resolveHeaders(),
+      const res = await fetch(cb.apiUrl("/api/portal/threads?summary=1"), {
+        headers: cb.resolveHeaders(),
+        credentials: "include",
         cache: "no-store",
       });
       const data = (await res.json().catch(() => ({}))) as {
@@ -78,7 +105,7 @@ export function ClientOrderThreadsSection({
         unreadByRequestId?: Record<string, number>;
       };
       if (res.ok && data.success) {
-        onUnreadSummaryChange({
+        callbacksRef.current.onUnreadSummaryChange?.({
           unreadTotal: data.unreadTotal ?? 0,
           unreadByRequestId: data.unreadByRequestId ?? {},
         });
@@ -86,21 +113,34 @@ export function ClientOrderThreadsSection({
     } catch {
       // Non-fatal unread badge refresh
     }
-  }, [apiUrl, onUnreadSummaryChange, resolveHeaders]);
+  }, []);
 
   const loadThread = useCallback(
-    async (threadKey: string) => {
-      setLoading(true);
+    async (threadKey: string, opts?: { silent?: boolean }) => {
+      const cb = callbacksRef.current;
+      const isAlreadyLoadedForKey = loadedKeyRef.current === threadKey;
+      const useSilent = Boolean(opts?.silent || isAlreadyLoadedForKey);
+      const seq = ++requestSeqRef.current;
+
+      if (useSilent) {
+        setRefreshing(true);
+      } else {
+        setInitialLoading(true);
+      }
+
       try {
         const qs = new URLSearchParams();
         if (threadKey.startsWith("order:")) {
           qs.set("requestId", threadKey.slice("order:".length));
         }
         const query = qs.toString();
-        const res = await fetch(apiUrl(`/api/portal/threads${query ? `?${query}` : ""}`), {
-          headers: resolveHeaders(),
+        const res = await fetch(cb.apiUrl(`/api/portal/threads${query ? `?${query}` : ""}`), {
+          headers: cb.resolveHeaders(),
+          credentials: "include",
           cache: "no-store",
         });
+        if (seq !== requestSeqRef.current) return;
+
         const data = (await res.json().catch(() => ({}))) as {
           error?: string;
           messages?: ThreadMessageView[];
@@ -108,35 +148,56 @@ export function ClientOrderThreadsSection({
           threadContext?: ThreadOrderContextView | null;
         };
         if (!res.ok) {
-          onToast(data.error || "تعذر تحميل المحادثة");
+          if (!opts?.silent) {
+            callbacksRef.current.onToast(data.error || "تعذر تحميل المحادثة");
+          }
+          loadedKeyRef.current = threadKey;
+          setLoadedKey(threadKey);
           return;
         }
         setMessages(data.messages || []);
         setAttachmentsSummary(data.attachmentsSummary || []);
         setThreadContext(data.threadContext ?? null);
+        loadedKeyRef.current = threadKey;
+        setLoadedKey(threadKey);
         void refreshUnreadSummary();
       } catch {
-        onToast("تعذر الاتصال بالخادم لتحميل المحادثة");
+        if (seq !== requestSeqRef.current) return;
+        if (!opts?.silent) {
+          callbacksRef.current.onToast("تعذر الاتصال بالخادم لتحميل المحادثة");
+        }
+        loadedKeyRef.current = threadKey;
+        setLoadedKey(threadKey);
       } finally {
-        setLoading(false);
+        if (seq === requestSeqRef.current) {
+          setInitialLoading(false);
+          setRefreshing(false);
+        }
       }
     },
-    [apiUrl, onToast, refreshUnreadSummary, resolveHeaders]
+    [refreshUnreadSummary]
   );
 
   useEffect(() => {
     if (!initialOrderId || compactSingleOrderId) return;
     setSelectedKey(`order:${initialOrderId}`);
-    onConsumedInitialOrderId?.();
-  }, [compactSingleOrderId, initialOrderId, onConsumedInitialOrderId]);
+    callbacksRef.current.onConsumedInitialOrderId?.();
+  }, [compactSingleOrderId, initialOrderId]);
 
+  // Initial load on thread switch + silent background polling (preserves focus & draft text)
   useEffect(() => {
     let active = true;
-    Promise.resolve().then(() => {
-      if (active) void loadThread(effectiveKey);
-    });
+    void loadThread(effectiveKey, { silent: loadedKeyRef.current === effectiveKey });
+
+    const intervalId = window.setInterval(() => {
+      if (!active) return;
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      void loadThread(effectiveKey, { silent: true });
+    }, 12000);
+
     return () => {
       active = false;
+      window.clearInterval(intervalId);
     };
   }, [effectiveKey, loadThread]);
 
@@ -148,7 +209,9 @@ export function ClientOrderThreadsSection({
       const uploaded: PortalAttachmentRef[] = [];
       for (const file of arr) {
         if (file.size > MAX_CLIENT_ATTACHMENT_BYTES) {
-          onToast(`الملف "${file.name}" يتجاوز الحد الأقصى المسموح به (10 MB).`);
+          callbacksRef.current.onToast(
+            `الملف "${file.name}" يتجاوز الحد الأقصى المسموح به (10 MB).`
+          );
           continue;
         }
         const fd = new FormData();
@@ -158,11 +221,12 @@ export function ClientOrderThreadsSection({
         }
         fd.set("file", file);
 
-        const headers = { ...resolveHeaders() };
+        const headers = { ...callbacksRef.current.resolveHeaders() };
         delete headers["Content-Type"];
         delete headers["content-type"];
-        const res = await fetch(apiUrl("/api/portal/threads"), {
+        const res = await fetch(callbacksRef.current.apiUrl("/api/portal/threads"), {
           method: "POST",
+          credentials: "include",
           headers,
           body: fd,
         });
@@ -177,14 +241,14 @@ export function ClientOrderThreadsSection({
             ? [data.attachment]
             : [];
         if (!res.ok || items.length === 0) {
-          onToast(data.error || `تعذر رفع الملف ${file.name}`);
+          callbacksRef.current.onToast(data.error || `تعذر رفع الملف ${file.name}`);
           continue;
         }
         uploaded.push(...items);
       }
       if (uploaded.length > 0) {
         setPendingAttachments((prev) => [...prev, ...uploaded]);
-        onToast(`تم تجهيز ${uploaded.length} مرفق للإرسال`);
+        callbacksRef.current.onToast(`تم تجهيز ${uploaded.length} مرفق للإرسال`);
       }
     } finally {
       setUploading(false);
@@ -197,10 +261,11 @@ export function ClientOrderThreadsSection({
     const reqId = effectiveKey.startsWith("order:") ? effectiveKey.slice("order:".length) : null;
     setSending(true);
     try {
-      const res = await fetch(apiUrl("/api/portal/threads"), {
+      const res = await fetch(callbacksRef.current.apiUrl("/api/portal/threads"), {
         method: "POST",
+        credentials: "include",
         headers: {
-          ...resolveHeaders(),
+          ...callbacksRef.current.resolveHeaders(),
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
@@ -212,34 +277,42 @@ export function ClientOrderThreadsSection({
       });
       const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
-        onToast(data.error || "تعذر إرسال الرسالة");
+        callbacksRef.current.onToast(data.error || "تعذر إرسال الرسالة");
         return;
       }
       setMessageDraft("");
       setPendingAttachments([]);
-      await loadThread(effectiveKey);
+      await loadThread(effectiveKey, { silent: true });
     } finally {
       setSending(false);
     }
   };
 
   const handleRespondOffer = async (messageId: string, decision: "ACCEPT" | "REJECT") => {
-    const res = await fetch(apiUrl("/api/portal/threads"), {
+    const res = await fetch(callbacksRef.current.apiUrl("/api/portal/threads"), {
       method: "POST",
+      credentials: "include",
       headers: {
-        ...resolveHeaders(),
+        ...callbacksRef.current.resolveHeaders(),
         "Content-Type": "application/json",
       },
       body: JSON.stringify({ action: "RESPOND_OFFER", messageId, decision }),
     });
     const data = (await res.json().catch(() => ({}))) as { error?: string };
     if (!res.ok) {
-      onToast(data.error || "تعذر الرد على العرض");
+      callbacksRef.current.onToast(data.error || "تعذر الرد على العرض");
       return;
     }
-    onToast(decision === "ACCEPT" ? "✅ تم قبول العرض وتحديث الطلب" : "تم رفض العرض");
-    await Promise.all([loadThread(effectiveKey), Promise.resolve(onOrderUpdated?.())]);
+    callbacksRef.current.onToast(
+      decision === "ACCEPT" ? "✅ تم قبول العرض وتحديث الطلب" : "تم رفض العرض"
+    );
+    await Promise.all([
+      loadThread(effectiveKey, { silent: true }),
+      Promise.resolve(callbacksRef.current.onOrderUpdated?.()),
+    ]);
   };
+
+  const showInitialPlaceholder = initialLoading && loadedKey !== effectiveKey;
 
   return (
     <div className="space-y-4 text-xs" dir="rtl">
@@ -278,18 +351,27 @@ export function ClientOrderThreadsSection({
             </select>
             <button
               type="button"
-              onClick={() => void loadThread(effectiveKey)}
-              className="inline-flex items-center gap-1 px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold hover:bg-slate-50"
+              disabled={initialLoading || refreshing}
+              onClick={() => void loadThread(effectiveKey, { silent: loadedKey === effectiveKey })}
+              className="inline-flex items-center gap-1 px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold hover:bg-slate-50 disabled:opacity-60"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${initialLoading || refreshing ? "animate-spin" : ""}`}
+              />
               <span>تحديث</span>
             </button>
           </div>
         </div>
       )}
 
-      <div className={compactSingleOrderId ? "" : "card-surface rounded-2xl p-4 border border-slate-200 dark:border-slate-700"}>
-        {loading ? (
+      <div
+        className={
+          compactSingleOrderId
+            ? ""
+            : "card-surface rounded-2xl p-4 border border-slate-200 dark:border-slate-700"
+        }
+      >
+        {showInitialPlaceholder ? (
           <div className="py-10 text-center text-slate-500">جاري تحميل المحادثة والمرفقات...</div>
         ) : (
           <ThreadAttachmentsPanel

@@ -174,6 +174,7 @@ export function TeamChatPanel({
   const [messages, setMessages] = useState<ChatMessageView[]>([]);
   const [loadingChannels, setLoadingChannels] = useState(false);
   const [loadingMessages, setLoadingMessages] = useState(false);
+  const [loadedChannelId, setLoadedChannelId] = useState<string | null>(null);
   const [channelLoadError, setChannelLoadError] = useState<string | null>(null);
   const [messageLoadError, setMessageLoadError] = useState<string | null>(null);
   const [mobilePane, setMobilePane] = useState<"messages" | "channels">("messages");
@@ -243,8 +244,22 @@ export function TeamChatPanel({
     }
   }, []);
 
-  const loadChannels = useCallback(async () => {
-    setLoadingChannels(true);
+  const callbacksRef = useRef({
+    onUnreadCountChange,
+    onConsumedInitialDocumentTarget,
+  });
+  useEffect(() => {
+    callbacksRef.current = {
+      onUnreadCountChange,
+      onConsumedInitialDocumentTarget,
+    };
+  });
+
+  const loadedChannelIdRef = useRef<string | null>(null);
+  const msgSeqRef = useRef(0);
+
+  const loadChannels = useCallback(async (opts?: { silent?: boolean }) => {
+    if (!opts?.silent) setLoadingChannels(true);
     setChannelLoadError(null);
     try {
       const res = await safeFetchJson<{
@@ -261,7 +276,7 @@ export function TeamChatPanel({
         setStaffDirectory(res.data.staffDirectory || []);
         setDocumentReferences(res.data.documentReferences || []);
         if (typeof res.data.totalUnreadCount === "number") {
-          onUnreadCountChange?.(res.data.totalUnreadCount);
+          callbacksRef.current.onUnreadCountChange?.(res.data.totalUnreadCount);
         }
         setSelectedChannelId((prev) => {
           if (initialChannelId && list.some((c) => c.id === initialChannelId)) {
@@ -270,7 +285,7 @@ export function TeamChatPanel({
           if (prev && list.some((c) => c.id === prev)) return prev;
           return list[0]?.id || "";
         });
-      } else {
+      } else if (!opts?.silent) {
         setChannelLoadError(
           res.data?.error ||
             res.error ||
@@ -278,14 +293,16 @@ export function TeamChatPanel({
         );
       }
     } finally {
-      setLoadingChannels(false);
+      if (!opts?.silent) setLoadingChannels(false);
     }
-  }, [initialChannelId, isAr, onUnreadCountChange]);
+  }, [initialChannelId, isAr]);
 
   const loadMessages = useCallback(
-    async (channelId: string) => {
+    async (channelId: string, opts?: { silent?: boolean }) => {
       if (!channelId) return;
-      setLoadingMessages(true);
+      const seq = ++msgSeqRef.current;
+      const useSilent = Boolean(opts?.silent || loadedChannelIdRef.current === channelId);
+      if (!useSilent) setLoadingMessages(true);
       setMessageLoadError(null);
       try {
         const res = await safeFetchJson<{
@@ -293,23 +310,30 @@ export function TeamChatPanel({
           messages?: ChatMessageView[];
           error?: string;
         }>(`/api/chat/channels/${encodeURIComponent(channelId)}/messages`, { cache: "no-store" });
+        if (seq !== msgSeqRef.current) return;
         if (res.ok && res.data) {
           setMessages(res.data.messages || []);
+          loadedChannelIdRef.current = channelId;
+          setLoadedChannelId(channelId);
           setChannels((prev) =>
             prev.map((c) => (c.id === channelId ? { ...c, unreadCount: 0 } : c))
           );
           if (typeof window !== "undefined") {
             window.dispatchEvent(new CustomEvent("uas:chat-unread-changed"));
           }
-        } else {
+        } else if (!useSilent) {
           setMessageLoadError(
             res.data?.error ||
               res.error ||
               (isAr ? "تعذر تحميل رسائل القناة" : "Failed to load channel messages")
           );
+          loadedChannelIdRef.current = channelId;
+          setLoadedChannelId(channelId);
         }
       } finally {
-        setLoadingMessages(false);
+        if (seq === msgSeqRef.current && !useSilent) {
+          setLoadingMessages(false);
+        }
       }
     },
     [isAr]
@@ -357,27 +381,33 @@ export function TeamChatPanel({
         }),
       });
       if (active && res.ok && res.data?.channel) {
-        await loadChannels();
+        await loadChannels({ silent: true });
         setSelectedChannelId(res.data.channel.id);
         setMobilePane("messages");
       }
       if (active) {
-        onConsumedInitialDocumentTarget?.();
+        callbacksRef.current.onConsumedInitialDocumentTarget?.();
       }
     })();
     return () => {
       active = false;
     };
-  }, [open, initialDocumentTarget, loadChannels, onConsumedInitialDocumentTarget]);
+  }, [open, initialDocumentTarget, loadChannels]);
 
   useEffect(() => {
-    if (!open || !selectedChannelId) return;
+    if (!open || !selectedChannelId) return undefined;
     let active = true;
-    Promise.resolve().then(() => {
-      if (active) void loadMessages(selectedChannelId);
+    void loadMessages(selectedChannelId, {
+      silent: loadedChannelIdRef.current === selectedChannelId,
     });
+    const intervalId = window.setInterval(() => {
+      if (!active) return;
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      void loadMessages(selectedChannelId, { silent: true });
+    }, 12000);
     return () => {
       active = false;
+      window.clearInterval(intervalId);
     };
   }, [open, selectedChannelId, loadMessages]);
 
@@ -530,7 +560,7 @@ export function TeamChatPanel({
       setComposerBody("");
       setStagedAttachments([]);
       setSelectedDocRef(null);
-      void loadChannels();
+      void loadChannels({ silent: true });
     } finally {
       setSending(false);
     }
@@ -961,7 +991,7 @@ export function TeamChatPanel({
                   </button>
                 )}
               </div>
-            ) : loadingMessages || (loadingChannels && channels.length === 0) ? (
+            ) : (loadingMessages && loadedChannelId !== selectedChannelId) || (loadingChannels && channels.length === 0) ? (
               <div className="text-center py-8 text-slate-400">
                 {isAr ? "جاري تحميل الرسائل..." : "Loading messages..."}
               </div>

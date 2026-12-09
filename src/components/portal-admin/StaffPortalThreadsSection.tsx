@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -95,6 +95,8 @@ export function StaffPortalThreadsSection({
   const [selectedKey, setSelectedKey] = useState<string>("");
 
   const [detailLoading, setDetailLoading] = useState(false);
+  const [detailRefreshing, setDetailRefreshing] = useState(false);
+  const [loadedDetailKey, setLoadedDetailKey] = useState<string | null>(null);
   const [messages, setMessages] = useState<ThreadMessageView[]>([]);
   const [attachmentsSummary, setAttachmentsSummary] = useState<ThreadAttachmentSummaryItem[]>([]);
   const [threadContext, setThreadContext] = useState<ThreadOrderContextView | null>(null);
@@ -126,8 +128,29 @@ export function StaffPortalThreadsSection({
     [threads, selectedKey]
   );
 
-  const loadInbox = useCallback(async () => {
-    setInboxLoading(true);
+  const callbacksRef = useRef({
+    onToast,
+    onConsumedInitialOrderId,
+    onCreatedOrderOrReturn,
+  });
+  useEffect(() => {
+    callbacksRef.current = {
+      onToast,
+      onConsumedInitialOrderId,
+      onCreatedOrderOrReturn,
+    };
+  });
+
+  const threadsRef = useRef<StaffThreadSummaryItem[]>([]);
+  useEffect(() => {
+    threadsRef.current = threads;
+  }, [threads]);
+
+  const loadedDetailKeyRef = useRef<string | null>(null);
+  const detailSeqRef = useRef(0);
+
+  const loadInbox = useCallback(async (opts?: { silent?: boolean }) => {
+    if (!opts?.silent) setInboxLoading(true);
     try {
       const res = await fetch("/api/portal-admin/threads", { cache: "no-store" });
       const data = (await res.json().catch(() => ({}))) as {
@@ -135,31 +158,49 @@ export function StaffPortalThreadsSection({
         threads?: StaffThreadSummaryItem[];
       };
       if (!res.ok) {
-        onToast(data.error || "تعذر تحميل صندوق المحادثات");
+        if (!opts?.silent) {
+          callbacksRef.current.onToast(data.error || "تعذر تحميل صندوق المحادثات");
+        }
         return;
       }
       const list = data.threads ?? [];
+      threadsRef.current = list;
       setThreads(list);
       setSelectedKey((prev) => {
         if (prev && list.some((t) => t.key === prev)) return prev;
         return list[0]?.key ?? "";
       });
     } catch {
-      onToast("تعذر الاتصال بالخادم");
+      if (!opts?.silent) {
+        callbacksRef.current.onToast("تعذر الاتصال بالخادم");
+      }
     } finally {
-      setInboxLoading(false);
+      if (!opts?.silent) setInboxLoading(false);
     }
-  }, [onToast]);
+  }, []);
 
   const loadThreadMessages = useCallback(
-    async (thread: StaffThreadSummaryItem | null, explicitOrderId?: string) => {
+    async (
+      thread: StaffThreadSummaryItem | null,
+      explicitOrderId?: string,
+      opts?: { silent?: boolean }
+    ) => {
+      const targetKey = explicitOrderId ? `order:${explicitOrderId}` : thread?.key ?? "";
       if (!thread && !explicitOrderId) {
         setMessages([]);
         setAttachmentsSummary([]);
         setThreadContext(null);
+        loadedDetailKeyRef.current = null;
+        setLoadedDetailKey(null);
         return;
       }
-      setDetailLoading(true);
+      const seq = ++detailSeqRef.current;
+      const useSilent = Boolean(opts?.silent || loadedDetailKeyRef.current === targetKey);
+      if (useSilent) {
+        setDetailRefreshing(true);
+      } else {
+        setDetailLoading(true);
+      }
       try {
         const qs = new URLSearchParams();
         if (explicitOrderId) {
@@ -174,6 +215,7 @@ export function StaffPortalThreadsSection({
         const res = await fetch(`/api/portal-admin/threads?${qs.toString()}`, {
           cache: "no-store",
         });
+        if (seq !== detailSeqRef.current) return;
         const data = (await res.json().catch(() => ({}))) as {
           error?: string;
           messages?: ThreadMessageView[];
@@ -181,58 +223,78 @@ export function StaffPortalThreadsSection({
           threadContext?: ThreadOrderContextView | null;
         };
         if (!res.ok) {
-          onToast(data.error || "تعذر تحميل تفاصيل المحادثة");
+          if (!opts?.silent) {
+            callbacksRef.current.onToast(data.error || "تعذر تحميل تفاصيل المحادثة");
+          }
+          loadedDetailKeyRef.current = targetKey;
+          setLoadedDetailKey(targetKey);
           return;
         }
         setMessages(data.messages ?? []);
         setAttachmentsSummary(data.attachmentsSummary ?? []);
         setThreadContext(data.threadContext ?? null);
+        loadedDetailKeyRef.current = targetKey;
+        setLoadedDetailKey(targetKey);
       } catch {
-        onToast("تعذر الاتصال بالخادم");
+        if (seq !== detailSeqRef.current) return;
+        if (!opts?.silent) {
+          callbacksRef.current.onToast("تعذر الاتصال بالخادم");
+        }
+        loadedDetailKeyRef.current = targetKey;
+        setLoadedDetailKey(targetKey);
       } finally {
-        setDetailLoading(false);
+        if (seq === detailSeqRef.current) {
+          setDetailLoading(false);
+          setDetailRefreshing(false);
+        }
       }
     },
-    [onToast]
+    []
   );
 
-    useEffect(() => {
+  useEffect(() => {
     let active = true;
-    Promise.resolve().then(() => {
-      if (active) void loadInbox();
-    });
+    void loadInbox();
+    const intervalId = window.setInterval(() => {
+      if (!active) return;
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      void loadInbox({ silent: true });
+    }, 15000);
     return () => {
       active = false;
+      window.clearInterval(intervalId);
     };
   }, [loadInbox]);
 
   useEffect(() => {
     if (!initialOrderId) return;
-    let active = true;
-    Promise.resolve().then(() => {
-      if (!active) return;
-      const match = threads.find((t) => t.requestId === initialOrderId);
-      if (match) {
-        setSelectedKey(match.key);
-      }
-      void loadThreadMessages(match ?? null, initialOrderId);
-      onConsumedInitialOrderId?.();
-    });
-    return () => {
-      active = false;
-    };
-  }, [initialOrderId, threads, loadThreadMessages, onConsumedInitialOrderId]);
+    const match = threadsRef.current.find((t) => t.requestId === initialOrderId);
+    if (match) {
+      setSelectedKey(match.key);
+    }
+    void loadThreadMessages(match ?? null, initialOrderId);
+    callbacksRef.current.onConsumedInitialOrderId?.();
+  }, [initialOrderId, loadThreadMessages]);
 
   useEffect(() => {
-    if (!selectedThread) return;
+    if (!selectedKey) return undefined;
+    const current = threadsRef.current.find((t) => t.key === selectedKey) ?? null;
+    if (!current) return undefined;
     let active = true;
-    Promise.resolve().then(() => {
-      if (active) void loadThreadMessages(selectedThread);
+    void loadThreadMessages(current, undefined, {
+      silent: loadedDetailKeyRef.current === selectedKey,
     });
+    const intervalId = window.setInterval(() => {
+      if (!active) return;
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      const latest = threadsRef.current.find((t) => t.key === selectedKey) ?? current;
+      void loadThreadMessages(latest, undefined, { silent: true });
+    }, 12000);
     return () => {
       active = false;
+      window.clearInterval(intervalId);
     };
-  }, [selectedThread, loadThreadMessages]);
+  }, [selectedKey, loadThreadMessages]);
 
   const filteredThreads = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
@@ -320,7 +382,10 @@ export function StaffPortalThreadsSection({
       }
       setMessageDraft("");
       setPendingAttachments([]);
-      await Promise.all([loadThreadMessages(selectedThread, threadContext?.requestId ?? undefined), loadInbox()]);
+      await Promise.all([
+        loadThreadMessages(selectedThread, threadContext?.requestId ?? undefined, { silent: true }),
+        loadInbox({ silent: true }),
+      ]);
     } finally {
       setSending(false);
     }
@@ -420,9 +485,9 @@ export function StaffPortalThreadsSection({
       setImportTargetAttachment(null);
       setPreviewData(null);
       await Promise.all([
-        loadInbox(),
-        loadThreadMessages(selectedThread, activeReqId ?? undefined),
-        Promise.resolve(onCreatedOrderOrReturn?.()),
+        loadInbox({ silent: true }),
+        loadThreadMessages(selectedThread, activeReqId ?? undefined, { silent: true }),
+        Promise.resolve(callbacksRef.current.onCreatedOrderOrReturn?.()),
       ]);
     } finally {
       setCommitLoading(false);
@@ -490,7 +555,7 @@ export function StaffPortalThreadsSection({
           onClick={() => void loadInbox()}
           className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold hover:bg-slate-50"
         >
-          <RefreshCw className={`w-3.5 h-3.5 ${inboxLoading ? "animate-spin" : ""}`} />
+          <RefreshCw className={`w-3.5 h-3.5 ${inboxLoading || detailRefreshing ? "animate-spin" : ""}`} />
           <span>تحديث الصندوق</span>
         </button>
       </div>
@@ -606,7 +671,7 @@ export function StaffPortalThreadsSection({
             <div className="py-16 text-center text-slate-400">
               اختر محادثة من القائمة الجانبية لعرض الرسائل والمرفقات أو استيراد جداول Excel/CSV.
             </div>
-          ) : detailLoading ? (
+          ) : detailLoading && loadedDetailKey !== (selectedKey || (threadContext?.requestId ? `order:${threadContext.requestId}` : "")) ? (
             <div className="py-16 text-center text-slate-500">جاري تحميل المحادثة والمرفقات...</div>
           ) : (
             <div className="space-y-3">

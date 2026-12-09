@@ -470,18 +470,22 @@ export function ClientPortalApp({
   onBackHomeAction,
   initialAuthTab,
   initialPortalSection,
+  initialSector,
+  initialStmtTab,
 }: {
   onBackHomeAction?: () => void;
   initialAuthTab?: "login" | "register" | "forgot";
   initialPortalSection?: PortalSectionTab;
+  initialSector?: "HARVEST" | "COMMERCIAL";
+  initialStmtTab?: "bills" | "receipts" | "ledger" | "notifications";
 }) {
   const [loadingConfig, setLoadingConfig] = useState(true);
+  const [portalHydrated, setPortalHydrated] = useState(false);
+  const [isSubdomainHost, setIsSubdomainHost] = useState(false);
   const [tenantNameAr, setTenantNameAr] = useState("بوابة العملاء");
   const [tenantSlug, setTenantSlug] = useState("default");
   const [brandColor, setBrandColor] = useState("#059669");
-  const [portalTheme, setPortalTheme] = useState<ThemeName>(() =>
-    readStoredThemePreset(PORTAL_THEME_STORAGE_KEY, "emerald")
-  );
+  const [portalTheme, setPortalTheme] = useState<ThemeName>("emerald");
   const [logoUrl, setLogoUrl] = useState("");
   const [contactPhone, setContactPhone] = useState("");
   const [formConfig, setFormConfig] = useState<TenantFormConfig | null>(null);
@@ -494,53 +498,15 @@ export function ClientPortalApp({
   ]);
 
   const [account, setAccount] = useState<ClientAccountView | null>(null);
-  const [authTab, setAuthTab] = useState<"login" | "register" | "forgot">(() => {
-    if (initialAuthTab) return initialAuthTab;
-    if (typeof window !== "undefined") {
-      const sp = new URLSearchParams(window.location.search);
-      if (sp.get("tab") === "register") return "register";
-      if (sp.get("tab") === "forgot") return "forgot";
-    }
-    return "login";
-  });
-  const [portalTab, setPortalTab] = useState<PortalSectionTab>(() => {
-    if (initialPortalSection) return initialPortalSection;
-    if (typeof window !== "undefined") {
-      const routed = resolvePortalRouteSection(window.location.pathname);
-      if (routed) return routed.tab;
-      try {
-        const sp = new URLSearchParams(window.location.search);
-        const sec = (sp.get("section") || sp.get("portalTab") || "").trim();
-        if (
-          sec === "catalog" ||
-          sec === "new_request" ||
-          sec === "requests" ||
-          sec === "threads" ||
-          sec === "statement" ||
-          sec === "payments" ||
-          sec === "profile"
-        ) {
-          return sec;
-        }
-      } catch {
-        // ignore
-      }
-    }
-    return "new_request";
-  });
-  const [guestSection, setGuestSection] = useState<"auth" | "catalog">(() => {
-    if (initialPortalSection === "catalog") return "catalog";
-    if (typeof window !== "undefined") {
-      try {
-        const sp = new URLSearchParams(window.location.search);
-        const sec = (sp.get("section") || sp.get("portalTab") || "").trim();
-        if (sec === "catalog") return "catalog";
-      } catch {
-        // ignore
-      }
-    }
-    return "auth";
-  });
+  const [authTab, setAuthTab] = useState<"login" | "register" | "forgot">(
+    initialAuthTab || "login"
+  );
+  const [portalTab, setPortalTab] = useState<PortalSectionTab>(
+    initialPortalSection || "new_request"
+  );
+  const [guestSection, setGuestSection] = useState<"auth" | "catalog">(
+    initialPortalSection === "catalog" ? "catalog" : "auth"
+  );
   const [toast, setToast] = useState<string | null>(null);
   const [showBulkImportModal, setShowBulkImportModal] = useState(false);
   const [showQuickRepeat, setShowQuickRepeat] = useState(false);
@@ -601,7 +567,9 @@ export function ClientPortalApp({
     },
   ]);
   const [submittingReq, setSubmittingReq] = useState(false);
-  const [activeSector, setActiveSector] = useState<"HARVEST" | "COMMERCIAL">("HARVEST");
+  const [activeSector, setActiveSector] = useState<"HARVEST" | "COMMERCIAL">(
+    initialSector || "HARVEST"
+  );
   const [submissionType, setSubmissionType] = useState<"catalog_order" | "client_goods_registration">("catalog_order");
   const [editingRequestId, setEditingRequestId] = useState<string | null>(null);
   const [reqError, setReqError] = useState<string | null>(null);
@@ -660,13 +628,9 @@ export function ClientPortalApp({
     resubmitTarget?: ClientPaymentReceiptView | null;
   }>({});
 
-  const [stmtTab, setStmtTab] = useState<"bills" | "receipts" | "ledger" | "notifications">(() => {
-    if (typeof window !== "undefined") {
-      const routed = resolvePortalRouteSection(window.location.pathname);
-      if (routed?.stmtTab) return routed.stmtTab;
-    }
-    return "bills";
-  });
+  const [stmtTab, setStmtTab] = useState<"bills" | "receipts" | "ledger" | "notifications">(
+    initialStmtTab || "bills"
+  );
   const [billStatusFilter, setBillStatusFilter] = useState<"ALL" | "OPEN" | "PAID">("ALL");
   const [stmtSummary, setStmtSummary] = useState<ClientStatementSummaryView>({
     creditLimit: 0,
@@ -702,20 +666,65 @@ export function ClientPortalApp({
   const [confirmPassInput, setConfirmPassInput] = useState("");
   const [changingPass, setChangingPass] = useState(false);
 
+  // Post-hydration synchronization of client-only localStorage theme & URL query state
   useEffect(() => {
+    if (typeof window === "undefined") return;
+    setPortalTheme(readStoredThemePreset(PORTAL_THEME_STORAGE_KEY, "emerald"));
+    setIsSubdomainHost(Boolean(extractSubdomainSlugFromHost(window.location.host)));
+
+    try {
+      const sp = new URLSearchParams(window.location.search);
+      if (!initialAuthTab) {
+        const tabParam = sp.get("tab");
+        if (tabParam === "register" || tabParam === "forgot") {
+          setAuthTab(tabParam);
+        }
+      }
+      if (!initialPortalSection) {
+        const routed = resolvePortalRouteSection(window.location.pathname);
+        if (routed) {
+          setPortalTab(routed.tab);
+          if (routed.tab === "catalog") setGuestSection("catalog");
+          if (routed.sector) setActiveSector(routed.sector);
+          if (routed.stmtTab) setStmtTab(routed.stmtTab);
+        } else {
+          const sec = (sp.get("section") || sp.get("portalTab") || "").trim();
+          if (
+            sec === "catalog" ||
+            sec === "new_request" ||
+            sec === "requests" ||
+            sec === "threads" ||
+            sec === "statement" ||
+            sec === "payments" ||
+            sec === "profile"
+          ) {
+            setPortalTab(sec);
+            if (sec === "catalog") setGuestSection("catalog");
+          }
+        }
+      }
+    } catch {
+      // ignore URL parsing errors
+    }
+    setPortalHydrated(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (!portalHydrated) return undefined;
     applyThemeToDocument(portalTheme, brandColor, PORTAL_THEME_STORAGE_KEY);
     if (
       portalTheme !== "system" ||
       typeof window === "undefined" ||
       typeof window.matchMedia !== "function"
     ) {
-      return;
+      return undefined;
     }
     const mq = window.matchMedia("(prefers-color-scheme: dark)");
     const onChange = () => applyThemeToDocument("system", brandColor, PORTAL_THEME_STORAGE_KEY);
     mq.addEventListener?.("change", onChange);
     return () => mq.removeEventListener?.("change", onChange);
-  }, [portalTheme, brandColor]);
+  }, [portalHydrated, portalTheme, brandColor]);
 
   const showNotice = useCallback((msg: string) => {
     setToast(msg);
@@ -965,6 +974,51 @@ export function ClientPortalApp({
       setStmtLoading(false);
     }
   }, [account, stmtFrom, stmtTo, showNotice]);
+
+  const handleUnreadSummaryChange = useCallback(
+    ({
+      unreadTotal,
+      unreadByRequestId,
+    }: {
+      unreadTotal: number;
+      unreadByRequestId: Record<string, number>;
+    }) => {
+      setThreadUnreadTotal((prev) => (prev === unreadTotal ? prev : unreadTotal));
+      setThreadUnreadByOrder((prev) => {
+        const prevKeys = Object.keys(prev);
+        const nextKeys = Object.keys(unreadByRequestId);
+        if (
+          prevKeys.length === nextKeys.length &&
+          nextKeys.every((k) => prev[k] === unreadByRequestId[k])
+        ) {
+          return prev;
+        }
+        return unreadByRequestId;
+      });
+    },
+    []
+  );
+
+  const handleConsumedInitialThreadOrder = useCallback(() => {
+    setThreadInitialOrderId(null);
+  }, []);
+
+  const handleCloseOrderThreadDrawer = useCallback(() => {
+    setDrawerOrderThread(null);
+  }, []);
+
+  const handleThreadOrderUpdated = useCallback(() => loadRequests(false), [loadRequests]);
+
+  const threadOrderOptions = useMemo(
+    () =>
+      requestsList.map((r) => ({
+        id: r.id,
+        requestNumber: r.requestNumber,
+        statusLabelAr: r.statusLabelAr,
+        unreadCount: threadUnreadByOrder[r.id] || 0,
+      })),
+    [requestsList, threadUnreadByOrder]
+  );
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -2400,10 +2454,10 @@ export function ClientPortalApp({
             ) : (
               <Link
                 href={
-                  typeof window !== "undefined" &&
-                    !extractSubdomainSlugFromHost(window.location.host) &&
-                    tenantSlug &&
-                    tenantSlug !== "default"
+                  portalHydrated &&
+                  !isSubdomainHost &&
+                  tenantSlug &&
+                  tenantSlug !== "default"
                     ? `/?slug=${encodeURIComponent(tenantSlug)}`
                     : "/"
                 }
@@ -5080,22 +5134,14 @@ export function ClientPortalApp({
             {/* TAB: PER-ORDER & GENERAL CLIENT PORTAL THREADS */}
             {portalTab === "threads" && (
               <ClientOrderThreadsSection
-                orders={requestsList.map((r) => ({
-                  id: r.id,
-                  requestNumber: r.requestNumber,
-                  statusLabelAr: r.statusLabelAr,
-                  unreadCount: threadUnreadByOrder[r.id] || 0,
-                }))}
+                orders={threadOrderOptions}
                 initialOrderId={threadInitialOrderId}
-                onConsumedInitialOrderId={() => setThreadInitialOrderId(null)}
+                onConsumedInitialOrderId={handleConsumedInitialThreadOrder}
                 resolveHeaders={resolveClientHeaders}
                 apiUrl={apiUrl}
                 onToast={showNotice}
-                onUnreadSummaryChange={({ unreadTotal, unreadByRequestId }) => {
-                  setThreadUnreadTotal(unreadTotal);
-                  setThreadUnreadByOrder(unreadByRequestId);
-                }}
-                onOrderUpdated={() => loadRequests(false)}
+                onUnreadSummaryChange={handleUnreadSummaryChange}
+                onOrderUpdated={handleThreadOrderUpdated}
               />
             )}
           </div>
@@ -5105,7 +5151,7 @@ export function ClientPortalApp({
       {/* Per-Order Direct Chat Drawer */}
       <SlideOverDrawer
         open={Boolean(drawerOrderThread)}
-        onClose={() => setDrawerOrderThread(null)}
+        onClose={handleCloseOrderThreadDrawer}
         title={drawerOrderThread ? `محادثة الطلب ${drawerOrderThread.requestNumber}` : "محادثة الطلب"}
         subtitle={drawerOrderThread ? `${drawerOrderThread.statusLabelAr} • المراسلة والمرفقات المباشرة مع المنشأة` : undefined}
         size="xl"
@@ -5117,11 +5163,8 @@ export function ClientPortalApp({
             resolveHeaders={resolveClientHeaders}
             apiUrl={apiUrl}
             onToast={showNotice}
-            onUnreadSummaryChange={({ unreadTotal, unreadByRequestId }) => {
-              setThreadUnreadTotal(unreadTotal);
-              setThreadUnreadByOrder(unreadByRequestId);
-            }}
-            onOrderUpdated={() => loadRequests(false)}
+            onUnreadSummaryChange={handleUnreadSummaryChange}
+            onOrderUpdated={handleThreadOrderUpdated}
           />
         )}
       </SlideOverDrawer>
