@@ -8,6 +8,7 @@ import { sanitizeSpeechText } from "@/lib/speechSanitizer";
 export const DEFAULT_GEMINI_TTS_MODELS = [
   "gemini-3.8-flash-tts",
   "gemini-3.8-flash-lite-tts",
+  "gemini-2.5-flash-preview-tts",
   "gemini-2.5-pro-preview-tts",
 ];
 
@@ -105,12 +106,7 @@ export async function synthesizeGeminiSpeechAudio(params: {
   );
 
   const voiceName = params.voiceName || (lang === "ar" ? "Orus" : "Aoede");
-  const deliveryInstruction =
-    lang === "ar"
-      ? dialect === "yemeni"
-        ? "اقرأ النص التالي بصوت دافئ وهادئ وواضح بنبرة عربية يمنية طبيعية ومحببة بدون زيادة أو تغيير في النص:"
-        : "اقرأ النص التالي بصوت دافئ وواضح وبهدوء واتزان بدون أي إضافة:"
-      : "Read the following text aloud in a calm, warm, natural advisory voice without adding extra words:";
+  // Never prepend delivery instructions to `contents` — TTS models read them aloud.
 
   const ai = new GoogleGenAI({ apiKey, httpOptions: { apiVersion: "v1beta" } });
   let lastError = "TTS_UNAVAILABLE";
@@ -123,7 +119,7 @@ export async function synthesizeGeminiSpeechAudio(params: {
       for (const chunkText of chunks) {
         const response = await ai.models.generateContent({
           model,
-          contents: `${deliveryInstruction}\n\n${chunkText}`,
+          contents: chunkText,
           config: {
             responseModalities: ["AUDIO"],
             speechConfig: {

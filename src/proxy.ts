@@ -3,7 +3,21 @@ import { extractSubdomainSlugFromHost } from "@/lib/tenant/tenantSlug";
 import { buildCorsHeaders } from "@/lib/cors";
 
 export function proxy(request: NextRequest) {
-  const isApiRoute = request.nextUrl.pathname.startsWith("/api/");
+  const pathname = request.nextUrl.pathname;
+  const isApiRoute = pathname.startsWith("/api/");
+  if (!isApiRoute && (request.headers.has("next-action") || request.method === "POST")) {
+    return NextResponse.json(
+      {
+        ok: false,
+        code: "STALE_SERVER_ACTION",
+        error: "جلسة الصفحة قديمة، يرجى تحديث الصفحة / Page bundle updated; please reload.",
+      },
+      {
+        status: 400,
+        headers: { "Cache-Control": "no-store, must-revalidate" },
+      }
+    );
+  }
   const corsHeaders = isApiRoute ? buildCorsHeaders(request.headers.get("origin")) : {};
   const resolvedSlug =
     extractSubdomainSlugFromHost(request.headers.get("x-forwarded-host")) ||
@@ -17,6 +31,7 @@ export function proxy(request: NextRequest) {
   if (resolvedSlug) {
     // Authoritatively bind subdomain slug from Host/X-Forwarded-Host so spoofed client headers cannot override it.
     requestHeaders.set("x-uas-resolved-tenant", resolvedSlug);
+    requestHeaders.set("x-uas-tenant-id", resolvedSlug);
   }
 
   const response = NextResponse.next({
@@ -59,5 +74,6 @@ export const config = {
     "/workers",
     "/system",
     "/audit",
+    "/((?!api|_next/static|_next/image|favicon.ico).*)",
   ],
 };

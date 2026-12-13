@@ -70,7 +70,10 @@ interface PublicSummary {
 
 const noopSubscribe = () => () => { };
 const getClientInstalledSnapshot = () => isInstalledClientApp();
-const getServerInstalledSnapshot = () => true;
+const getServerInstalledSnapshot = () => false;
+const getClientHostSlugSnapshot = () =>
+  typeof window !== "undefined" ? extractSubdomainSlugFromHost(window.location.host) : null;
+const getServerHostSlugSnapshot = (): string | null => null;
 
 interface VerifyResult {
   verified: boolean;
@@ -122,7 +125,13 @@ export function LandingPage({
       loginUrl: string;
     }>
   >([]);
-  const [tenantPortalInfo, setTenantPortalInfo] = useState<{
+  const hostSlug = useSyncExternalStore(
+    noopSubscribe,
+    getClientHostSlugSnapshot,
+    getServerHostSlugSnapshot
+  );
+  const isHostSub = Boolean(hostSlug);
+  const [fetchedTenantPortalInfo, setFetchedTenantPortalInfo] = useState<{
     isTenantWorkspace: boolean;
     tenantSlug: string | null;
     tenantUrl: string;
@@ -131,21 +140,20 @@ export function LandingPage({
     welcomeNoticeAr?: string;
     welcomeNoticeEn?: string;
     supportEmail?: string;
-  } | null>(() => {
-    const hostSlug =
-      typeof window !== "undefined" ? extractSubdomainSlugFromHost(window.location.host) : null;
-    return hostSlug
+  } | null>(null);
+  const tenantPortalInfo =
+    fetchedTenantPortalInfo ??
+    (hostSlug
       ? {
-        isTenantWorkspace: true,
-        tenantSlug: hostSlug,
-        tenantUrl: `https://${hostSlug}.qat.world`,
-      }
-      : null;
-  });
+          isTenantWorkspace: true,
+          tenantSlug: hostSlug,
+          tenantUrl: `https://${hostSlug}.qat.world`,
+        }
+      : null);
 
   useEffect(() => {
     let active = true;
-    const hostSlug =
+    const currentHostSlug =
       typeof window !== "undefined" ? extractSubdomainSlugFromHost(window.location.host) : null;
 
     fetch("/api/public/tenant")
@@ -159,10 +167,12 @@ export function LandingPage({
           setTenantClientCards(data.clientCards);
         }
         if (data.isTenantWorkspace) {
-          setTenantPortalInfo({
+          setFetchedTenantPortalInfo({
             isTenantWorkspace: Boolean(data.isTenantWorkspace),
-            tenantSlug: data.tenantSlug || hostSlug,
-            tenantUrl: data.tenantUrl || (hostSlug ? `https://${hostSlug}.qat.world` : "https://qat.world"),
+            tenantSlug: data.tenantSlug || currentHostSlug,
+            tenantUrl:
+              data.tenantUrl ||
+              (currentHostSlug ? `https://${currentHostSlug}.qat.world` : "https://qat.world"),
             taglineAr: data.profile?.taglineAr || "",
             taglineEn: data.profile?.taglineEn || "",
             welcomeNoticeAr: data.profile?.welcomeNoticeAr || "",
@@ -531,9 +541,6 @@ export function LandingPage({
             className="max-w-7xl mx-auto px-4 sm:px-8 pb-10 space-y-5"
           >
             {(() => {
-              const isHostSub =
-                typeof window !== "undefined" &&
-                Boolean(extractSubdomainSlugFromHost(window.location.host));
               const slugQuery =
                 !isHostSub && activeTenantSlug && activeTenantSlug !== "default"
                   ? `slug=${encodeURIComponent(activeTenantSlug)}`

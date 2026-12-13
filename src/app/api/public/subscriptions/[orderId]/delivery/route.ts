@@ -37,7 +37,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ orderId: st
         uaskey,
         receiptNo: order.receiptNo,
         licenseId: order.licenseId,
-        workspaceUrl: `https://${order.slug}.trading-ye.online`,
+        workspaceUrl: `https://${order.slug}.qat.world`,
       });
     }
     const file = resolveSafeLicenseDownloadFile(order.slug, type === "txt" ? "txt" : "uas");

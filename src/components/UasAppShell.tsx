@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Eye, Globe, Lock, Receipt, Users } from "lucide-react";
 import { CoaTreeTab } from "@/components/CoaTreeTab";
 import { CommandSearchModal } from "@/components/CommandSearchModal";
@@ -118,79 +118,131 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
 }
 
+const shellNoopSubscribe = () => () => {};
+const getHydratedClientSnapshot = () => true;
+const getHydratedServerSnapshot = () => false;
+const getClientShellThemeSnapshot = (): ThemeName => readStoredThemePreset(THEME_STORAGE_KEY, "emerald");
+const getServerShellThemeSnapshot = (): ThemeName => "emerald";
+const getClientSidebarPinnedSnapshot = (): boolean => {
+  if (typeof window === "undefined") return false;
+  try {
+    return window.localStorage.getItem("uas_sidebar_pinned_v1") === "1";
+  } catch {
+    return false;
+  }
+};
+const getServerFalseSnapshot = () => false;
+const getClientInitialViewModeSnapshot = (): "landing" | "login" | "erp" | "client_portal" => {
+  if (typeof window === "undefined") return "landing";
+  try {
+    const sp = new URLSearchParams(window.location.search);
+    if (sp.get("portal") === "client") return "client_portal";
+  } catch {
+    // ignore
+  }
+  return isInstalledClientApp() ? "login" : "landing";
+};
+const getServerInitialViewModeSnapshot = (): "landing" | "login" | "erp" | "client_portal" => "landing";
+const getClientInitialPortalTabSnapshot = (): "login" | "register" => {
+  if (typeof window === "undefined") return "login";
+  try {
+    return new URLSearchParams(window.location.search).get("tab") === "register" ? "register" : "login";
+  } catch {
+    return "login";
+  }
+};
+const getServerInitialPortalTabSnapshot = (): "login" | "register" => "login";
+type ClientPortalInitialSection = "catalog" | "new_request" | "requests" | "statement" | "profile";
+const getClientInitialPortalSectionSnapshot = (): ClientPortalInitialSection => {
+  if (typeof window === "undefined") return "new_request";
+  try {
+    const sp = new URLSearchParams(window.location.search);
+    const sec = (sp.get("section") || sp.get("portalTab") || "").trim();
+    if (
+      sec === "catalog" ||
+      sec === "new_request" ||
+      sec === "requests" ||
+      sec === "statement" ||
+      sec === "profile"
+    ) {
+      return sec;
+    }
+  } catch {
+    // ignore
+  }
+  return "new_request";
+};
+const getServerInitialPortalSectionSnapshot = (): ClientPortalInitialSection => "new_request";
+
 export function UasAppShell() {
   const [state, setState] = useState<UasBootstrapState>(INITIAL_FALLBACK_STATE);
   const [loading, setLoading] = useState(true);
-  const [viewMode, setViewMode] = useState<"landing" | "login" | "erp" | "client_portal">(() => {
-    if (typeof window !== "undefined") {
-      try {
-        const sp = new URLSearchParams(window.location.search);
-        if (sp.get("portal") === "client") return "client_portal";
-      } catch {
-        // ignore
-      }
-    }
-    return isInstalledClientApp() ? "login" : "landing";
-  });
+  const shellHydrated = useSyncExternalStore(
+    shellNoopSubscribe,
+    getHydratedClientSnapshot,
+    getHydratedServerSnapshot
+  );
+  const storedInitialViewMode = useSyncExternalStore(
+    shellNoopSubscribe,
+    getClientInitialViewModeSnapshot,
+    getServerInitialViewModeSnapshot
+  );
+  const [viewModeOverride, setViewMode] = useState<
+    "landing" | "login" | "erp" | "client_portal" | null
+  >(null);
+  const viewMode = viewModeOverride ?? storedInitialViewMode;
   const [activeTab, setActiveTab] = useState<TabId>("dashboard");
   const [salesViewMode, setSalesViewMode] = useState<"sales" | "customers">("sales");
-  const [clientPortalInitialTab, setClientPortalInitialTab] = useState<"login" | "register">(() => {
-    if (typeof window !== "undefined") {
-      try {
-        if (new URLSearchParams(window.location.search).get("tab") === "register") {
-          return "register";
-        }
-      } catch {
-        // ignore
-      }
-    }
-    return "login";
-  });
-  const [clientPortalInitialSection, setClientPortalInitialSection] = useState<
-    "catalog" | "new_request" | "requests" | "statement" | "profile"
-  >(() => {
-    if (typeof window !== "undefined") {
-      try {
-        const sec = (
-          new URLSearchParams(window.location.search).get("section") ||
-          new URLSearchParams(window.location.search).get("portalTab") ||
-          ""
-        ).trim();
-        if (
-          sec === "catalog" ||
-          sec === "new_request" ||
-          sec === "requests" ||
-          sec === "statement" ||
-          sec === "profile"
-        ) {
-          return sec;
-        }
-      } catch {
-        // ignore
-      }
-    }
-    return "new_request";
-  });
+  const storedPortalTab = useSyncExternalStore(
+    shellNoopSubscribe,
+    getClientInitialPortalTabSnapshot,
+    getServerInitialPortalTabSnapshot
+  );
+  const [clientPortalInitialTabOverride, setClientPortalInitialTab] = useState<
+    "login" | "register" | null
+  >(null);
+  const clientPortalInitialTab = clientPortalInitialTabOverride ?? storedPortalTab;
+  const storedPortalSection = useSyncExternalStore(
+    shellNoopSubscribe,
+    getClientInitialPortalSectionSnapshot,
+    getServerInitialPortalSectionSnapshot
+  );
+  const [clientPortalInitialSectionOverride, setClientPortalInitialSection] =
+    useState<ClientPortalInitialSection | null>(null);
+  const clientPortalInitialSection = clientPortalInitialSectionOverride ?? storedPortalSection;
   const [customersInitialSection, setCustomersInitialSection] = useState<
     "cards" | "ledger" | "both" | "portal" | "whatsapp"
   >("cards");
-  const [sidebarPinned, setSidebarPinned] = useState<boolean>(() => {
-    if (typeof window !== "undefined") {
-      try {
-        return window.localStorage.getItem("uas_sidebar_pinned_v1") === "1";
-      } catch {
-        return false;
-      }
-    }
-    return false;
-  });
+  const storedSidebarPinned = useSyncExternalStore(
+    shellNoopSubscribe,
+    getClientSidebarPinnedSnapshot,
+    getServerFalseSnapshot
+  );
+  const [sidebarPinnedOverride, setSidebarPinnedOverride] = useState<boolean | null>(null);
+  const sidebarPinned: boolean = sidebarPinnedOverride ?? storedSidebarPinned;
+  const setSidebarPinned = useCallback((next: React.SetStateAction<boolean>) => {
+    setSidebarPinnedOverride((prev) => {
+      const base = prev ?? getClientSidebarPinnedSnapshot();
+      return typeof next === "function" ? (next as (p: boolean) => boolean)(base) : next;
+    });
+  }, []);
   const [selectedAgriSector, setSelectedAgriSector] = useState<AgricultureSectorCode>("QAT");
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [searchModalOpen, setSearchModalOpen] = useState(false);
   const [lang, setLang] = useState<LanguageCode>("ar");
-  const [theme, setTheme] = useState<ThemeName>(() =>
-    readStoredThemePreset(THEME_STORAGE_KEY, "emerald")
+  const storedTheme = useSyncExternalStore(
+    shellNoopSubscribe,
+    getClientShellThemeSnapshot,
+    getServerShellThemeSnapshot
   );
+  const [themeOverride, setThemeOverride] = useState<ThemeName | null>(null);
+  const theme: ThemeName = themeOverride ?? storedTheme;
+  const setTheme = useCallback((next: React.SetStateAction<ThemeName>) => {
+    setThemeOverride((prev) => {
+      const base = prev ?? getClientShellThemeSnapshot();
+      return typeof next === "function" ? (next as (p: ThemeName) => ThemeName)(base) : next;
+    });
+  }, []);
   const [currency, setCurrency] = useState<CurrencyCode>("YER");
   const [offlineMode, setOfflineMode] = useState(false);
   const [offlineQueueCount, setOfflineQueueCount] = useState(0);
@@ -221,6 +273,7 @@ export function UasAppShell() {
   const [activeTradingSector, setActiveTradingSector] = useState<"HARVEST" | "COMMERCIAL">("HARVEST");
 
   useEffect(() => {
+    if (!shellHydrated) return;
     if (typeof window !== "undefined") {
       try {
         window.localStorage.setItem("uas_sidebar_pinned_v1", sidebarPinned ? "1" : "0");
@@ -228,7 +281,7 @@ export function UasAppShell() {
         // ignore storage restriction
       }
     }
-  }, [sidebarPinned]);
+  }, [sidebarPinned, shellHydrated]);
   const [voucherModal, setVoucherModal] = useState<VoucherModalPayload | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [deferredInstallPrompt, setDeferredInstallPrompt] =
@@ -449,8 +502,15 @@ export function UasAppShell() {
       let targetTab: TabId | null = null;
       let targetSubTab: string | null = null;
       let targetSalesView: "sales" | "customers" = "sales";
+      let hasPathRoute = false;
 
+      let isClientPortalQuery = false;
       if (typeof window !== "undefined") {
+        try {
+          isClientPortalQuery = new URLSearchParams(window.location.search).get("portal") === "client";
+        } catch {
+          isClientPortalQuery = false;
+        }
         savedUserId = window.localStorage.getItem("uas_user");
         savedViewMode = window.localStorage.getItem("uas_view_mode");
 
@@ -464,6 +524,7 @@ export function UasAppShell() {
         }
         const pathRoute = resolveWorkspaceRouteSection(window.location.pathname, window.location.search);
         if (pathRoute) {
+          hasPathRoute = true;
           targetTab = pathRoute.tab;
           if (pathRoute.sector) {
             setActiveTradingSector(pathRoute.sector);
@@ -511,8 +572,11 @@ export function UasAppShell() {
           window.localStorage.setItem("uas_user", matchedUser.id);
         }
 
-        const finalViewMode =
-          savedViewMode === "landing" || savedViewMode === "login" ? savedViewMode : "erp";
+        const finalViewMode = isClientPortalQuery
+          ? "client_portal"
+          : !hasPathRoute && (savedViewMode === "landing" || savedViewMode === "login")
+            ? savedViewMode
+            : "erp";
         setViewMode(finalViewMode);
         if (typeof window !== "undefined") {
           window.localStorage.setItem("uas_view_mode", finalViewMode);
@@ -556,8 +620,11 @@ export function UasAppShell() {
       } else {
         setCurrentUser(null);
         const rawHash = typeof window !== "undefined" ? window.location.hash.replace(/^#\/?/, "") : "";
-        const unauthView =
-          isClientApp || savedViewMode === "login" || rawHash === "login" ? "login" : "landing";
+        const unauthView = isClientPortalQuery
+          ? "client_portal"
+          : isClientApp || savedViewMode === "login" || rawHash === "login"
+            ? "login"
+            : "landing";
         setViewMode(unauthView);
         if (typeof window !== "undefined") {
           if (unauthView === "login" && !isClientApp) {
@@ -585,7 +652,7 @@ export function UasAppShell() {
     return () => {
       active = false;
     };
-  }, [checkLicensingStatus]);
+  }, [checkLicensingStatus, setTheme]);
 
   // Sync viewMode to localStorage after initial hydration
   useEffect(() => {
@@ -874,6 +941,7 @@ export function UasAppShell() {
   }, [state.enterpriseProfile, lang, viewMode, currentUser]);
 
   useEffect(() => {
+    if (!shellHydrated) return;
     const brandColor = state.enterpriseProfile?.brandColor;
     applyThemeToDocument(theme, brandColor, THEME_STORAGE_KEY);
     if (theme !== "system" || typeof window === "undefined" || typeof window.matchMedia !== "function") {
@@ -883,7 +951,7 @@ export function UasAppShell() {
     const onChange = () => applyThemeToDocument("system", brandColor, THEME_STORAGE_KEY);
     mq.addEventListener?.("change", onChange);
     return () => mq.removeEventListener?.("change", onChange);
-  }, [theme, state.enterpriseProfile?.brandColor]);
+  }, [shellHydrated, theme, state.enterpriseProfile?.brandColor]);
 
   useEffect(() => {
     document.body.classList.toggle("mobile-simulator-active", mobileSimulatorActive);
@@ -1342,7 +1410,29 @@ export function UasAppShell() {
       setSelectedProjectId("ALL");
       setSelectedHarvest("ALL");
     }
-    if (!canAccessModule(u, activeTab)) {
+    const loginPathRoute =
+      typeof window !== "undefined"
+        ? resolveWorkspaceRouteSection(window.location.pathname, window.location.search)
+        : null;
+    if (loginPathRoute) {
+      const resolvedPathTab = resolveEffectiveTab(loginPathRoute.tab, u);
+      if (canAccessModule(u, resolvedPathTab)) {
+        if (loginPathRoute.sector) {
+          setActiveTradingSector(loginPathRoute.sector);
+        }
+        if (loginPathRoute.customersSection) {
+          setCustomersInitialSection(loginPathRoute.customersSection);
+        }
+        if (loginPathRoute.salesViewMode === "customers" || resolvedPathTab === "customers") {
+          setSalesViewMode("customers");
+        } else if (loginPathRoute.salesViewMode === "sales" || resolvedPathTab === "sales") {
+          setSalesViewMode("sales");
+        }
+        setActiveTab(resolvedPathTab);
+      } else {
+        setActiveTab(getAccessibleTabs(u)[0] || "dashboard");
+      }
+    } else if (!canAccessModule(u, activeTab)) {
       const fallback = getAccessibleTabs(u)[0] || "dashboard";
       setActiveTab(fallback);
     }
@@ -2575,7 +2665,7 @@ export function UasAppShell() {
             selectedSubProjectId: selectedSubProjectId === "ALL" ? null : selectedSubProjectId,
             selectedHarvest: selectedHarvest === "ALL" ? null : selectedHarvest,
             tenantSlug: state.enterpriseProfile?.tenantSlug ?? null,
-            runtimeMode: getStoredRuntimeMode(),
+            runtimeMode: shellHydrated ? getStoredRuntimeMode() : "local",
             offlineQueueCount,
             pendingConflictsCount,
             isOffline: offlineMode,

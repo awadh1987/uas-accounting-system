@@ -57,8 +57,8 @@ interface OrderView {
   billingCycle?: string;
 }
 
-const ORDER_STORAGE_KEY = "trading-ye:subscription-order";
-const ROOT_DOMAIN = "trading-ye.online";
+const ORDER_STORAGE_KEY = "uas-qat:subscription-order";
+const ROOT_DOMAIN = "qat.world";
 
 /** Commercial wholesale / partial-quantity trading feature bullets per tier. */
 const TIER_FEATURES: Record<PlanId, { ar: string[]; en: string[] }> = {
@@ -331,48 +331,48 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
-        <fieldset data-testid="subscription-cycle-switch" className="flex items-center gap-1 rounded-xl border border-slate-300 dark:border-slate-600 p-1 bg-white dark:bg-slate-900">
-          <legend className="sr-only">{isAr ? "دورة الفوترة" : "Billing cycle"}</legend>
-          {(["MONTHLY", "ANNUAL"] as BillingCycle[]).map((c) => (
-            <label
-              key={c}
-              htmlFor={`${uid}-cycle-${c}`}
-              className={`cursor-pointer rounded-lg px-3.5 py-2 text-xs font-black min-h-9 flex items-center ${cycle === c ? "bg-emerald-600 text-white" : "text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"}`}
-            >
-              <input id={`${uid}-cycle-${c}`} type="radio" name="billingCycle" className="sr-only" value={c} checked={cycle === c} onChange={() => setCycle(c)} />
-              {c === "MONTHLY" ? (isAr ? "شهري (30 يوماً)" : "Monthly (30 days)") : isAr ? "سنوي (365 يوماً)" : "Annual (365 days)"}
-            </label>
-          ))}
-        </fieldset>
-        <fieldset data-testid="subscription-currency-switch" className="flex items-center gap-1 rounded-xl border border-slate-300 dark:border-slate-600 p-1 bg-white dark:bg-slate-900">
-          <legend className="sr-only">{isAr ? "عملة الدفع" : "Payment currency"}</legend>
-          {CURRENCIES.map((c) => (
-            <label
-              key={c}
-              htmlFor={`${uid}-cur-${c}`}
-              title={isAr ? CURRENCY_LABEL[c].ar : CURRENCY_LABEL[c].en}
-              className={`cursor-pointer rounded-lg px-3.5 py-2 text-xs font-black min-h-9 flex items-center ${currency === c ? "bg-emerald-600 text-white" : "text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"}`}
-            >
-              <input
-                id={`${uid}-cur-${c}`}
-                type="radio"
-                name="currency"
-                className="sr-only"
-                value={c}
-                checked={currency === c}
-                onChange={() => {
-                  setCurrency(c);
-                  const cur = methods.find((m) => m.id === method);
-                  if (cur && !cur.currencies.includes(c)) {
-                    const alt = methods.find((m) => m.available && m.currencies.includes(c));
-                    if (alt) setMethod(alt.id);
-                  }
-                }}
-              />
-              <Bdi>{c}</Bdi>
-            </label>
-          ))}
-        </fieldset>
+          <fieldset data-testid="subscription-cycle-switch" className="flex items-center gap-1 rounded-xl border border-slate-300 dark:border-slate-600 p-1 bg-white dark:bg-slate-900">
+            <legend className="sr-only">{isAr ? "دورة الفوترة" : "Billing cycle"}</legend>
+            {(["MONTHLY", "ANNUAL"] as BillingCycle[]).map((c) => (
+              <label
+                key={c}
+                htmlFor={`${uid}-cycle-${c}`}
+                className={`cursor-pointer rounded-lg px-3.5 py-2 text-xs font-black min-h-9 flex items-center ${cycle === c ? "bg-emerald-600 text-white" : "text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"}`}
+              >
+                <input id={`${uid}-cycle-${c}`} type="radio" name="billingCycle" className="sr-only" value={c} checked={cycle === c} onChange={() => setCycle(c)} />
+                {c === "MONTHLY" ? (isAr ? "شهري (30 يوماً)" : "Monthly (30 days)") : isAr ? "سنوي (365 يوماً)" : "Annual (365 days)"}
+              </label>
+            ))}
+          </fieldset>
+          <fieldset data-testid="subscription-currency-switch" className="flex items-center gap-1 rounded-xl border border-slate-300 dark:border-slate-600 p-1 bg-white dark:bg-slate-900">
+            <legend className="sr-only">{isAr ? "عملة الدفع" : "Payment currency"}</legend>
+            {CURRENCIES.map((c) => (
+              <label
+                key={c}
+                htmlFor={`${uid}-cur-${c}`}
+                title={isAr ? CURRENCY_LABEL[c].ar : CURRENCY_LABEL[c].en}
+                className={`cursor-pointer rounded-lg px-3.5 py-2 text-xs font-black min-h-9 flex items-center ${currency === c ? "bg-emerald-600 text-white" : "text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"}`}
+              >
+                <input
+                  id={`${uid}-cur-${c}`}
+                  type="radio"
+                  name="currency"
+                  className="sr-only"
+                  value={c}
+                  checked={currency === c}
+                  onChange={() => {
+                    setCurrency(c);
+                    const cur = methods.find((m) => m.id === method);
+                    if (cur && !cur.currencies.includes(c)) {
+                      const alt = methods.find((m) => m.available && m.currencies.includes(c));
+                      if (alt) setMethod(alt.id);
+                    }
+                  }}
+                />
+                <Bdi>{c}</Bdi>
+              </label>
+            ))}
+          </fieldset>
         </div>
       </div>
 
@@ -455,21 +455,21 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
               <h3 className="sm:col-span-2 font-black text-sm text-slate-900 dark:text-white">
                 {isAr ? "التفعيل الفوري" : "Instant activation"}
               </h3>
-                <div
-                  data-testid="trial-30d-banner"
-                  className="sm:col-span-2 rounded-2xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-950 dark:text-emerald-100 space-y-1"
-                >
-                  <p className="font-black">
-                    {isAr
-                      ? "فترة تجريبية مجانية لمدة شهر واحد (30 يوماً) عند التسجيل"
-                      : "1-Month (30-Day) Free Trial Included on Registration"}
-                  </p>
-                  <p className="text-[11px] opacity-90">
-                    {isAr
-                      ? "تبدأ مساحة عملك فوراً بحالة تجريبية لمدة 30 يوماً، وفي حال عدم تأكيد السداد قبل انتهاء المدة يتم إيقاف الحساب مؤقتاً (SUSPENDED) ثم إعادة تفعيله تلقائياً فور تأكيد الدفع."
-                      : "Your workspace starts immediately on a 30-day trial; if payment is not confirmed by day 30, the workspace moves to SUSPENDED and reactivates once payment is confirmed."}
-                  </p>
-                </div>
+              <div
+                data-testid="trial-30d-banner"
+                className="sm:col-span-2 rounded-2xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-950 dark:text-emerald-100 space-y-1"
+              >
+                <p className="font-black">
+                  {isAr
+                    ? "فترة تجريبية مجانية لمدة شهر واحد (30 يوماً) عند التسجيل"
+                    : "1-Month (30-Day) Free Trial Included on Registration"}
+                </p>
+                <p className="text-[11px] opacity-90">
+                  {isAr
+                    ? "تبدأ مساحة عملك فوراً بحالة تجريبية لمدة 30 يوماً، وفي حال عدم تأكيد السداد قبل انتهاء المدة يتم إيقاف الحساب مؤقتاً (SUSPENDED) ثم إعادة تفعيله تلقائياً فور تأكيد الدفع."
+                    : "Your workspace starts immediately on a 30-day trial; if payment is not confirmed by day 30, the workspace moves to SUSPENDED and reactivates once payment is confirmed."}
+                </p>
+              </div>
 
               <div className="sm:col-span-2">
                 <label htmlFor={`${uid}-company`} className={labelCls}>{isAr ? "اسم المنشأة التجارية" : "Organization name"}</label>

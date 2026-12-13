@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import type { Prisma } from "@prisma/client";
 import { prisma, withTenantRoute } from "@/lib/prisma";
 import { ensureSqliteDatabaseReady } from "@/lib/sqliteBootstrap";
 import {
@@ -47,11 +48,23 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
       assertInternalSectorAccess(sectorCfg.scope, sectorType, "inventory_movements:GET");
     }
 
+    let itemSectorFilter: Prisma.StringFilter | string | undefined;
+    if (sectorType === "COMMERCIAL") {
+      itemSectorFilter = "COMMERCIAL";
+    } else if (sectorType === "HARVEST") {
+      itemSectorFilter = { in: Array.from(new Set(["HARVEST", ...sectorCfg.enabledSectors])) };
+    } else if (sectorType && isAgricultureSectorCode(sectorType)) {
+      itemSectorFilter =
+        sectorType === sectorCfg.primarySector
+          ? { in: [sectorType, "HARVEST"] }
+          : sectorType;
+    }
+
     const movements = await prisma.stockMovement.findMany({
       where: {
         ...(itemId ? { itemId } : {}),
         ...(warehouseId ? { warehouseId } : {}),
-        ...(sectorType ? { item: { sectorType } } : {}),
+        ...(itemSectorFilter ? { item: { sectorType: itemSectorFilter } } : {}),
       },
       orderBy: { createdAt: "desc" },
       take: 150,

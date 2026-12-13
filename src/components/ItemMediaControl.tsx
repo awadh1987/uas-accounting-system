@@ -16,6 +16,32 @@ import {
   ZoomIn,
 } from "lucide-react";
 
+import {
+  getStoredSessionToken,
+  getStoredTenantId,
+  getStoredTenantSlug,
+  isNativeAndroid,
+} from "@/lib/apiClient";
+import { extractSubdomainSlugFromHost } from "@/lib/tenant/tenantSlug";
+
+function buildMediaAuthHeaders(includeJson = false): Record<string, string> {
+  const headers: Record<string, string> = includeJson ? { "Content-Type": "application/json" } : {};
+  const token = getStoredSessionToken();
+  if (token) {
+    headers["Authorization"] = `Bearer ${token}`;
+    headers["x-uas-session-token"] = token;
+  }
+  const hostSub =
+    !isNativeAndroid() && typeof window !== "undefined"
+      ? extractSubdomainSlugFromHost(window.location.host)
+      : null;
+  const tid = hostSub || getStoredTenantSlug() || getStoredTenantId();
+  if (tid && tid !== "default") {
+    headers["x-uas-tenant-id"] = tid;
+  }
+  return headers;
+}
+
 export type ItemMediaSize =
   | "xs"
   | "sm"
@@ -233,6 +259,8 @@ export default function ItemMediaControl({
 
         const res = await fetch("/api/inventory/item-image", {
           method: "POST",
+          headers: buildMediaAuthHeaders(false),
+          credentials: "include",
           body: form,
         });
         const data = (await res.json().catch(() => ({}))) as {
@@ -293,7 +321,8 @@ export default function ItemMediaControl({
     try {
       const res = await fetch("/api/inventory/item-image", {
         method: "DELETE",
-        headers: { "Content-Type": "application/json" },
+        headers: buildMediaAuthHeaders(true),
+        credentials: "include",
         body: JSON.stringify({ inventoryItemId, catalogItemId }),
       });
       const data = (await res.json().catch(() => ({}))) as {

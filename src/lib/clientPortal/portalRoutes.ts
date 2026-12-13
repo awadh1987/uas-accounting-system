@@ -24,7 +24,7 @@ export const CLIENT_PORTAL_ROUTE_SECTIONS: Record<string, PortalRouteSection> = 
   catalog: { tab: "catalog" },
   orders: { tab: "requests" },
   requests: { tab: "requests" },
-  "inbound-outbound": { tab: "requests" },
+  "inbound-outbound": { tab: "requests", sector: "HARVEST" },
   threads: { tab: "threads" },
   chat: { tab: "threads" },
   invoices: { tab: "statement", stmtTab: "bills" },
@@ -68,7 +68,9 @@ export function resolveCanonicalPortalPath(params: {
   portalTab: PortalRouteTab;
   activeSector?: SectorType;
   stmtTab?: PortalStmtTab;
+  currentPath?: string;
 }): string {
+  const currentClean = String(params.currentPath || "").toLowerCase().replace(/\/+$/, "");
   switch (params.portalTab) {
     case "new_request":
       return params.activeSector === "COMMERCIAL"
@@ -77,6 +79,11 @@ export function resolveCanonicalPortalPath(params: {
     case "catalog":
       return "/client/portal/catalog";
     case "requests":
+      if (currentClean.endsWith("/inbound-outbound")) {
+        return currentClean.startsWith("/portal/")
+          ? "/portal/inbound-outbound"
+          : "/client/portal/inbound-outbound";
+      }
       return "/client/portal/orders";
     case "threads":
       return "/client/portal/threads";

@@ -349,16 +349,33 @@ export function resolveApiBaseUrl(opts?: {
     return "";
   }
 
-  if (s) {
-    const saved = s.getItem(SERVER_URL_STORAGE_KEY);
-    if (saved && saved.trim()) {
-      return saved.trim().replace(/\/+$/, "");
-    }
-  }
-
   const host = (win?.location?.hostname || "").toLowerCase();
   const proto = (win?.location?.protocol || "").toLowerCase();
   const isCapacitorLocalOrigin = onAndroid && (host === "localhost" || proto === "capacitor:" || proto === "file:" || !host);
+  const isLiveWebHttpOrigin =
+    !onAndroid &&
+    (proto === "http:" || proto === "https:") &&
+    Boolean(host) &&
+    host !== "localhost" &&
+    host !== "127.0.0.1";
+
+  if (isLiveWebHttpOrigin && (host === "qat.world" || host.endsWith(".qat.world"))) {
+    return opts?.preferCloudFallback
+      ? win?.location?.origin || DEFAULT_CLOUD_API_URL
+      : "";
+  }
+
+  if (s) {
+    const saved = s.getItem(SERVER_URL_STORAGE_KEY);
+    if (saved && saved.trim()) {
+      const cleaned = saved.trim().replace(/\/+$/, "");
+      const currentOrigin = (win?.location?.origin || "").trim().replace(/\/+$/, "").toLowerCase();
+      if (!onAndroid && currentOrigin && cleaned.toLowerCase() === currentOrigin) {
+        return opts?.preferCloudFallback ? currentOrigin : "";
+      }
+      return cleaned;
+    }
+  }
 
   if (isCapacitorLocalOrigin) {
     const urls = getStoredServerUrls(s);
@@ -496,8 +513,12 @@ export async function safeFetchJson<T = Record<string, unknown>>(
     }
 
     if (!headers.has("x-uas-tenant-id") && !headers.has("X-UAS-Tenant-Id")) {
-      const tid = getStoredTenantId();
-      if (tid) {
+      const hostSub =
+        !isNativeAndroid() && typeof window !== "undefined"
+          ? extractSubdomainSlugFromHost(window.location.host)
+          : null;
+      const tid = hostSub || getStoredTenantId();
+      if (tid && tid !== "default") {
         headers.set("x-uas-tenant-id", tid);
       }
     }

@@ -107,8 +107,8 @@ type SectorReconciliationConfig = {
 
 const SECTOR_RECONCILIATION_CONFIG: Record<string, SectorReconciliationConfig> = {
   QAT: {
-    title: "{sectorReconCfg.title}",
-    subtitle: "{sectorReconCfg.subtitle}",
+    title: "مطابقة مخزون العلاقيات (المقطوف مقابل المباع والفاقد والمتبقي)",
+    subtitle: "رقابة دقيقة على كميات العلاقيات لكل قطفة ولكل درجة لمنع العجز أو الفاقد غير المبرر",
     unitLabel: "علاقية",
     createBtnLabel: "تسجيل دفعة حصاد",
     emptyTitle: "لا توجد دفعات حصاد مسجلة في المخزون",

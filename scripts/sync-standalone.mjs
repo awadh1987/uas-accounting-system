@@ -33,7 +33,14 @@ function mergeDirPreserveExisting(src, dest) {
   }
 }
 
-for (const persistentSubdir of ["item-images", "thread-attachments"]) {
+for (const persistentSubdir of [
+  "item-images",
+  "uploads",
+  "vision-archive",
+  "copilot-memory",
+  "thread-attachments",
+  "portal-thread-attachments",
+]) {
   fs.mkdirSync(path.join(rootDir, "data", persistentSubdir), { recursive: true });
   mergeDirPreserveExisting(
     path.join(standaloneDir, "data", persistentSubdir),
@@ -57,6 +64,14 @@ if (fs.existsSync(sqliteSrc)) {
   fs.mkdirSync(path.join(standaloneDir, "prisma"), { recursive: true });
   fs.copyFileSync(sqliteSrc, path.join(standaloneDir, "prisma", "dev.db"));
 }
+
+const schemaSrc = path.join(rootDir, "prisma", "schema.prisma");
+if (fs.existsSync(schemaSrc)) {
+  fs.mkdirSync(path.join(standaloneDir, "prisma"), { recursive: true });
+  fs.copyFileSync(schemaSrc, path.join(standaloneDir, "prisma", "schema.prisma"));
+}
+copyDirClean(path.join(rootDir, "prisma", "migrations"), path.join(standaloneDir, "prisma", "migrations"));
+copyDirClean(path.join(rootDir, "node_modules", ".prisma"), path.join(standaloneDir, "node_modules", ".prisma"));
 
 for (const stalePath of [
   path.join(standaloneDir, "prisma", "tenants_registry.json"),

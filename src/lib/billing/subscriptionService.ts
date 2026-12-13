@@ -365,7 +365,7 @@ export async function createSubscriptionOrder(
       for (let i = 0; i < 50 && !slug; i++) {
         const candidate = generateTenantSlug(companyName, {
           existingSlugs: taken,
-          rootDomain: "trading-ye.online",
+          rootDomain: "qat.world",
         }).slug;
         if (await deps.isSlugTaken(candidate)) taken.add(candidate);
         else slug = candidate;

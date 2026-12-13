@@ -322,14 +322,13 @@ export function MultiUnitInventoryPanel({
   const handleArchiveItem = useCallback(
     async (item: InventoryItemRecord) => {
       try {
-        const res = await fetch("/api/system/lifecycle", {
+        const res = await safeFetchJson<{ message?: string; error?: string }>("/api/system/lifecycle", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ entityType: "InventoryItem", id: item.id, action: "ARCHIVE" }),
         });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.message || data.error);
-        notify(data.message || "تمت أرشفة الصنف بنجاح");
+        if (!res.ok) throw new Error(res.data?.message || res.data?.error || res.error);
+        notify(res.data?.message || "تمت أرشفة الصنف بنجاح");
         await loadAll();
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : "تعذر أرشفة الصنف";
@@ -342,14 +341,13 @@ export function MultiUnitInventoryPanel({
   const handleRestoreItem = useCallback(
     async (item: InventoryItemRecord) => {
       try {
-        const res = await fetch("/api/system/lifecycle", {
+        const res = await safeFetchJson<{ message?: string; error?: string }>("/api/system/lifecycle", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ entityType: "InventoryItem", id: item.id, action: "RESTORE" }),
         });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.message || data.error);
-        notify(data.message || "تمت استعادة الصنف بنجاح");
+        if (!res.ok) throw new Error(res.data?.message || res.data?.error || res.error);
+        notify(res.data?.message || "تمت استعادة الصنف بنجاح");
         await loadAll();
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : "تعذر استعادة الصنف";
@@ -369,14 +367,13 @@ export function MultiUnitInventoryPanel({
       )
         return;
       try {
-        const res = await fetch("/api/system/lifecycle", {
+        const res = await safeFetchJson<{ message?: string; error?: string }>("/api/system/lifecycle", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ entityType: "InventoryItem", id: item.id, action: "SAFE_DELETE" }),
         });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.message || data.error);
-        notify(data.message || "تمت العملية بنجاح");
+        if (!res.ok) throw new Error(res.data?.message || res.data?.error || res.error);
+        notify(res.data?.message || "تمت العملية بنجاح");
         await loadAll();
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : "تعذر حذف الصنف";
@@ -483,7 +480,7 @@ export function MultiUnitInventoryPanel({
       categories[0];
     const matchedWh =
       warehouses.find((w) => w.code === `WH-SEC-${activeAgriSectorCode}`) ||
-      warehouses.find((w) => w.code === "MAIN") ||
+      warehouses.find((w) => w.code === "WH-MAIN" || w.code === "MAIN" || w.isDefault) ||
       warehouses[0];
     const matchedUnit =
       units.find((u) => u.code?.toUpperCase() === preset.unitCodeHint.toUpperCase()) ||
