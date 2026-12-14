@@ -4,6 +4,7 @@ import { listPaymentMethods } from "@/lib/billing/paymentEngines";
 import { billingError, billingJson, clientIp, rateLimited } from "@/lib/billing/routeSupport";
 import { createSubscriptionOrder, submitTransferProof, toPublicOrder } from "@/lib/billing/subscriptionService";
 import { getPricingConfig } from "@/lib/billing/pricingStore";
+import { AGRICULTURE_SECTOR_CODES, AGRICULTURE_SECTOR_PROFILES } from "@/lib/agriculture/agriSectorEngine";
 
 export const dynamic = "force-dynamic";
 
@@ -22,6 +23,11 @@ export async function GET() {
     rates: cfg.rates,
     plans: cfg.plans.filter((p) => p.active),
     methods: listPaymentMethods().filter((m) => m.available),
+    sectors: AGRICULTURE_SECTOR_CODES.map((code) => ({
+      code,
+      arName: AGRICULTURE_SECTOR_PROFILES[code].arName,
+      enName: AGRICULTURE_SECTOR_PROFILES[code].enName,
+    })),
   });
 }
 
@@ -36,6 +42,19 @@ export async function POST(req: NextRequest) {
     const rawAmount = body.payment_amount ?? body.amount;
     const paymentAmount =
       typeof rawAmount === "number" && Number.isFinite(rawAmount) && rawAmount > 0 ? rawAmount : undefined;
+    const rawSectors =
+      body.selected_sectors !== undefined
+        ? body.selected_sectors
+        : body.selectedSectors !== undefined
+          ? body.selectedSectors
+          : body.enabled_sectors !== undefined
+            ? body.enabled_sectors
+            : body.enabledSectors;
+    const selectedSectors = Array.isArray(rawSectors)
+      ? rawSectors.map((s) => String(s ?? ""))
+      : rawSectors !== undefined
+        ? ([] as string[])
+        : undefined;
     const result = await createSubscriptionOrder({
       idempotencyKey: req.headers.get("idempotency-key") || str(body.idempotencyKey),
       registrationMode: str(body.registration_mode) || str(body.registrationMode) || undefined,
@@ -53,6 +72,7 @@ export async function POST(req: NextRequest) {
       adminName: str(body.adminName) || str(body.owner_name),
       adminPassword: str(body.adminPassword) || str(body.password),
       paymentAmount,
+      selectedSectors,
     });
     let current = result.order;
     const transferReference = (
@@ -92,6 +112,9 @@ export async function POST(req: NextRequest) {
         payment_method: current.paymentMethodRaw || String(current.method || "none").toLowerCase(),
         payment_reference: current.paymentReference ?? current.proof?.reference ?? null,
         default_currency: current.currency,
+        selected_sectors: current.selectedSectors && current.selectedSectors.length > 0 ? current.selectedSectors : ["QAT"],
+        enabled_sectors: current.selectedSectors && current.selectedSectors.length > 0 ? current.selectedSectors : ["QAT"],
+        primary_sector: current.primarySector || current.selectedSectors?.[0] || "QAT",
         order: toPublicOrder(current),
         accessToken: result.accessToken,
         instructionsAr: init?.instructionsAr,

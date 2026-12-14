@@ -1,5 +1,7 @@
 import { PrismaClient } from "@prisma/client";
 import { normalizeTenantId } from "@/lib/tenant/tenantContext";
+import { updateTenantMetadata } from "@/lib/tenant/tenantRegistry";
+import { normalizeSelectedSectorsInput } from "@/lib/agriculture/agriSectorEngine";
 
 export const TRIAL_DURATION_DAYS = 30;
 export const TRIAL_DURATION_MS = TRIAL_DURATION_DAYS * 24 * 60 * 60 * 1000;
@@ -31,6 +33,7 @@ export async function startThirtyDayTrial(params: {
   nameAr?: string | null;
   nameEn?: string | null;
   plan?: string | null;
+  selectedSectors?: string[] | null;
 }): Promise<TrialStartResult> {
   const db = getTrialDb();
   const normTenantId = normalizeTenantId(params.tenantId);
@@ -100,6 +103,21 @@ export async function startThirtyDayTrial(params: {
     },
   });
 
+  if (params.selectedSectors && params.selectedSectors.length > 0) {
+    const { valid } = normalizeSelectedSectorsInput(params.selectedSectors);
+    if (valid.length > 0) {
+      try {
+        updateTenantMetadata(normSlug, {
+          enabledSectors: valid,
+          primarySector: valid[0],
+          ...(valid.length > 1 ? { tenantType: "INTEGRATED_AGRI_ENTERPRISE" } : {}),
+        });
+      } catch {
+        // non-fatal if registry entry isn't local
+      }
+    }
+  }
+
   return {
     started: true,
     alreadyUsedTrial: false,
@@ -146,10 +164,25 @@ export async function registerPaidPermanentTenant(params: {
   nameAr?: string | null;
   nameEn?: string | null;
   plan?: string | null;
+  selectedSectors?: string[] | null;
 }): Promise<void> {
   const db = getTrialDb();
   const normTenantId = normalizeTenantId(params.tenantId);
   const normSlug = String(params.slug || normTenantId).trim().toLowerCase();
+  if (params.selectedSectors && params.selectedSectors.length > 0) {
+    const { valid } = normalizeSelectedSectorsInput(params.selectedSectors);
+    if (valid.length > 0) {
+      try {
+        updateTenantMetadata(normSlug, {
+          enabledSectors: valid,
+          primarySector: valid[0],
+          ...(valid.length > 1 ? { tenantType: "INTEGRATED_AGRI_ENTERPRISE" } : {}),
+        });
+      } catch {
+        // non-fatal if registry entry isn't local
+      }
+    }
+  }
   await db.tenantRegistry.upsert({
     where: { tenantId: normTenantId },
     create: {

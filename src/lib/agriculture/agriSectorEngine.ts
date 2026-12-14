@@ -855,6 +855,52 @@ export function formatLotGradeMeta(gradeLabel: string, meta: LotMetaPayload): st
   return `${cleanGrade}${LOT_META_SPLIT}${JSON.stringify(compact)}`;
 }
 
+const SECTOR_INPUT_ALIASES: Record<string, AgricultureSectorCode> = {
+  qat: "QAT",
+  vegetables: "VEGETABLES",
+  veg: "VEGETABLES",
+  fruits: "FRUITS",
+  fruit: "FRUITS",
+  crops: "CROPS_GRAINS",
+  grains: "CROPS_GRAINS",
+  crops_grains: "CROPS_GRAINS",
+  livestock: "LIVESTOCK",
+  cattle: "LIVESTOCK",
+  dairy: "DAIRY",
+  milk: "DAIRY",
+  herbs: "HERBS_SPICES_INPUTS",
+  spices: "HERBS_SPICES_INPUTS",
+  inputs: "HERBS_SPICES_INPUTS",
+  herbs_spices_inputs: "HERBS_SPICES_INPUTS",
+};
+
+export function normalizeSelectedSectorsInput(raw: unknown): {
+  valid: AgricultureSectorCode[];
+  invalid: string[];
+} {
+  const arr = Array.isArray(raw) ? raw : [];
+  const valid: AgricultureSectorCode[] = [];
+  const invalid: string[] = [];
+  const seen = new Set<AgricultureSectorCode>();
+  for (const item of arr) {
+    const cleaned = String(item ?? "").trim();
+    if (!cleaned) continue;
+    const upper = cleaned.toUpperCase();
+    const mapped = isAgricultureSectorCode(upper)
+      ? upper
+      : SECTOR_INPUT_ALIASES[cleaned.toLowerCase()];
+    if (!mapped) {
+      invalid.push(cleaned);
+      continue;
+    }
+    if (!seen.has(mapped)) {
+      seen.add(mapped);
+      valid.push(mapped);
+    }
+  }
+  return { valid, invalid };
+}
+
 export function parseLotGradeMeta(rawGrade: string | null | undefined): {
   gradeLabel: string;
   meta: LotMetaPayload;

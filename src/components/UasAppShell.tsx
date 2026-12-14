@@ -99,7 +99,11 @@ import {
   ensureNotificationChannelsAndPermission,
   flushQueuedNotifications,
 } from "@/lib/notifications/clientNotificationBridge";
-import type { AgricultureSectorCode } from "@/lib/agriculture/agriSectorEngine";
+import {
+  AGRICULTURE_SECTOR_CODES,
+  AGRICULTURE_SECTOR_PROFILES,
+  type AgricultureSectorCode,
+} from "@/lib/agriculture/agriSectorEngine";
 import type {
   LanguageCode,
   TabId,
@@ -227,6 +231,10 @@ export function UasAppShell() {
     });
   }, []);
   const [selectedAgriSector, setSelectedAgriSector] = useState<AgricultureSectorCode>("QAT");
+  const [enabledAgriSectors, setEnabledAgriSectors] = useState<AgricultureSectorCode[]>(["QAT"]);
+  const [manageSectorsOpen, setManageSectorsOpen] = useState(false);
+  const [sectorDraft, setSectorDraft] = useState<AgricultureSectorCode[]>(["QAT"]);
+  const [savingSectors, setSavingSectors] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [searchModalOpen, setSearchModalOpen] = useState(false);
   const [lang, setLang] = useState<LanguageCode>("ar");
@@ -1509,6 +1517,71 @@ export function UasAppShell() {
     canAccessModule(activeUser, sub.id)
   );
 
+  useEffect(() => {
+    if (!currentUser || viewMode !== "erp") return;
+    let active = true;
+    safeFetchJson<{
+      success?: boolean;
+      enabledSectors?: AgricultureSectorCode[];
+      primarySector?: AgricultureSectorCode;
+    }>("/api/tenant/sectors", { cache: "no-store" })
+      .then((res) => {
+        if (!active || !res.ok || !res.data?.enabledSectors?.length) return;
+        const list = res.data.enabledSectors;
+        const primary = res.data.primarySector || list[0];
+        setEnabledAgriSectors(list);
+        setSectorDraft(list);
+        setSelectedAgriSector((prev) => (list.includes(prev) ? prev : primary));
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [currentUser, viewMode]);
+
+  const handleSaveActiveSectors = async () => {
+    if (sectorDraft.length === 0) return;
+    setSavingSectors(true);
+    try {
+      const res = await safeFetchJson<{
+        success?: boolean;
+        enabledSectors?: AgricultureSectorCode[];
+        primarySector?: AgricultureSectorCode;
+        error?: string;
+      }>("/api/tenant/sectors", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          selected_sectors: sectorDraft,
+          enabledSectors: sectorDraft,
+        }),
+      });
+      if (!res.ok || !res.data?.success) {
+        showToast(res.data?.error || res.error || "تعذر تحديث القطاعات النشطة");
+        return;
+      }
+      const nextList = res.data.enabledSectors || sectorDraft;
+      const nextPrimary = res.data.primarySector || nextList[0];
+      setEnabledAgriSectors(nextList);
+      setSectorDraft(nextList);
+      setSelectedAgriSector((prev) => (nextList.includes(prev) ? prev : nextPrimary));
+      setManageSectorsOpen(false);
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(
+          new CustomEvent("uas:sectors-updated", { detail: { enabledSectors: nextList } })
+        );
+      }
+      showToast(
+        lang === "ar"
+          ? "تم تحديث القطاعات الزراعية النشطة وتجهيز مستودعاتها"
+          : "Active agricultural sectors updated and provisioned"
+      );
+      await refreshFromServer();
+    } finally {
+      setSavingSectors(false);
+    }
+  };
+
   return (
     <div className="min-h-screen flex flex-col">
       {/* Top Notification Toast */}
@@ -1707,6 +1780,10 @@ export function UasAppShell() {
             onOpenLogin={() => setViewMode("login")}
             onLogout={handleLogout}
             onOpenTeamChat={() => setTeamChatOpen(true)}
+            onOpenManageSectors={() => {
+              setSectorDraft(enabledAgriSectors);
+              setManageSectorsOpen(true);
+            }}
             unreadChatCount={unreadChatCount}
             teamChatOpen={teamChatOpen}
           />
@@ -2651,6 +2728,99 @@ export function UasAppShell() {
         }}
         onToast={showToast}
       />
+
+      {manageSectorsOpen && (
+        <div
+          data-testid="manage-active-sectors-modal"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
+          dir={lang === "ar" ? "rtl" : "ltr"}
+        >
+          <div className="w-full max-w-lg rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-5 shadow-2xl space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-base font-black text-slate-900 dark:text-white">
+                  {lang === "ar" ? "إدارة القطاعات الزراعية النشطة" : "Manage Active Agricultural Sectors"}
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  {lang === "ar"
+                    ? "اختر القطاعات التي تعمل بها منشأتك؛ يتم تجهيز مستودع ومركز تكلفة مستقل لكل قطاع مفعّل."
+                    : "Choose active sectors for your workspace; warehouses and cost centers are auto-provisioned without deleting historical records."}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setManageSectorsOpen(false)}
+                className="rounded-lg px-2 py-1 text-xs font-bold text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {AGRICULTURE_SECTOR_CODES.map((sec) => {
+                const prof = AGRICULTURE_SECTOR_PROFILES[sec];
+                const checked = sectorDraft.includes(sec);
+                const isPrimary = sectorDraft[0] === sec;
+                return (
+                  <button
+                    key={sec}
+                    type="button"
+                    data-testid={`manage-sector-${sec.toLowerCase()}`}
+                    onClick={() =>
+                      setSectorDraft((prev) =>
+                        prev.includes(sec)
+                          ? prev.length > 1
+                            ? prev.filter((c) => c !== sec)
+                            : prev
+                          : [...prev, sec]
+                      )
+                    }
+                    className={`rounded-xl border px-3 py-2.5 text-start text-xs font-bold flex items-center justify-between gap-2 transition ${
+                      checked
+                        ? "border-emerald-600 bg-emerald-50 text-emerald-950 dark:bg-emerald-950/50 dark:text-emerald-100"
+                        : "border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300"
+                    }`}
+                  >
+                    <span>{lang === "ar" ? prof.arName : prof.enName}</span>
+                    {isPrimary ? (
+                      <span className="rounded bg-emerald-600 text-white px-1.5 py-0.5 text-[10px]">
+                        {lang === "ar" ? "رئيسي" : "Primary"}
+                      </span>
+                    ) : checked ? (
+                      <span className="text-emerald-600 font-black">✓</span>
+                    ) : null}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() => setManageSectorsOpen(false)}
+                className="rounded-xl border border-slate-300 dark:border-slate-700 px-4 py-2 text-xs font-bold"
+              >
+                {lang === "ar" ? "إلغاء" : "Cancel"}
+              </button>
+              <button
+                type="button"
+                data-testid="save-active-sectors-btn"
+                disabled={savingSectors || sectorDraft.length === 0}
+                onClick={() => void handleSaveActiveSectors()}
+                className="rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white px-4 py-2 text-xs font-black"
+              >
+                {savingSectors
+                  ? lang === "ar"
+                    ? "جاري الحفظ..."
+                    : "Saving..."
+                  : lang === "ar"
+                    ? "حفظ وتجهيز القطاعات"
+                    : "Save & Provision Sectors"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {!currentUser?.mustChangePassword && (
         <UasAiCopilot

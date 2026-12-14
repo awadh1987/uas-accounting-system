@@ -1,7 +1,12 @@
 "use client";
 
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { CheckCircle2, CreditCard, Download, Landmark, Loader2, Wallet } from "lucide-react";
+import { CheckCircle2, CreditCard, Download, Landmark, Loader2, Sprout, Wallet } from "lucide-react";
+import {
+  AGRICULTURE_SECTOR_CODES,
+  AGRICULTURE_SECTOR_PROFILES,
+  type AgricultureSectorCode,
+} from "@/lib/agriculture/agriSectorEngine";
 import { getApiBaseUrl } from "@/lib/apiClient";
 import { generateTenantSlug } from "@/lib/tenant/tenantSlug";
 import { useProcessing } from "@/components/processing/ProcessingOverlayProvider";
@@ -100,6 +105,7 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
   const [plans, setPlans] = useState<PlanInfo[]>([]);
   const [methods, setMethods] = useState<MethodInfo[]>([]);
   const [registrationMode, setRegistrationMode] = useState<RegistrationMode>("trial_30d");
+  const [selectedSectors, setSelectedSectors] = useState<AgricultureSectorCode[]>(["QAT"]);
   const [plan, setPlan] = useState<PlanId>("pro");
   const [method, setMethod] = useState<MethodId>("BANK_TRANSFER");
   const [directMethod, setDirectMethod] = useState<DirectMethodId>("kuraimi");
@@ -203,6 +209,16 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
     else setMethod("CARD_GATEWAY");
   };
 
+  const toggleSector = (code: AgricultureSectorCode) => {
+    setSelectedSectors((prev) => {
+      if (prev.includes(code)) {
+        if (prev.length <= 1) return prev;
+        return prev.filter((c) => c !== code);
+      }
+      return [...prev, code];
+    });
+  };
+
   const settlementAccounts = useMemo(() => {
     const manual = methods.filter((m) => m.kind === "manual" && m.currencies.includes(currency));
     const ordered = [...manual].sort((a, b) => (a.id === method ? -1 : b.id === method ? 1 : 0));
@@ -213,6 +229,10 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
     e.preventDefault();
     if (passwordMode === "custom" && adminPassword.length < 8) {
       setError(isAr ? "كلمة المرور 8 أحرف على الأقل" : "Password must be at least 8 characters");
+      return;
+    }
+    if (selectedSectors.length === 0) {
+      setError(isAr ? "يرجى اختيار قطاع زراعي واحد على الأقل" : "Please select at least one agricultural sector");
       return;
     }
     setBusy(true);
@@ -242,6 +262,8 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
           adminPassword: passwordMode === "custom" ? adminPassword : undefined,
           transferReference: isPaid && isManual ? transferReference : undefined,
           payment_reference: isPaid && isManual ? transferReference : undefined,
+          selected_sectors: selectedSectors,
+          selectedSectors,
         }),
       });
       const data = (await res.json()) as {
@@ -767,6 +789,86 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
                   )}
                 </>
               )}
+
+              <div className="sm:col-span-2 space-y-2.5" data-testid="registration-sectors-selector">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5 text-xs font-black text-slate-800 dark:text-slate-100">
+                    <Sprout className="w-4 h-4 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                    {isAr ? "القطاعات الزراعية النشطة (اختر قطاعاً أو أكثر)" : "Agricultural Sectors (select 1 or more)"}
+                  </span>
+                  <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-300 tabular-nums">
+                    {isAr
+                      ? `${selectedSectors.length} من ${AGRICULTURE_SECTOR_CODES.length} · الرئيسي: ${AGRICULTURE_SECTOR_PROFILES[selectedSectors[0] || "QAT"].arName}`
+                      : `${selectedSectors.length} of ${AGRICULTURE_SECTOR_CODES.length} · Primary: ${AGRICULTURE_SECTOR_PROFILES[selectedSectors[0] || "QAT"].enName}`}
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    data-testid="reg-sectors-preset-all"
+                    onClick={() => setSelectedSectors([...AGRICULTURE_SECTOR_CODES])}
+                    className="rounded-lg border border-slate-300 dark:border-slate-600 px-2.5 py-1 text-[11px] font-bold hover:border-emerald-600"
+                  >
+                    {isAr ? "تحديد الكل (7)" : "Select All (7)"}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="reg-sectors-preset-qat"
+                    onClick={() => setSelectedSectors(["QAT"])}
+                    className="rounded-lg border border-slate-300 dark:border-slate-600 px-2.5 py-1 text-[11px] font-bold hover:border-emerald-600"
+                  >
+                    {isAr ? "القات فقط" : "Qat Only"}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="reg-sectors-preset-produce"
+                    onClick={() => setSelectedSectors(["VEGETABLES", "FRUITS"])}
+                    className="rounded-lg border border-slate-300 dark:border-slate-600 px-2.5 py-1 text-[11px] font-bold hover:border-emerald-600"
+                  >
+                    {isAr ? "الفواكه والخضروات" : "Fruits & Vegetables"}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="reg-sectors-preset-livestock-dairy"
+                    onClick={() => setSelectedSectors(["LIVESTOCK", "DAIRY"])}
+                    className="rounded-lg border border-slate-300 dark:border-slate-600 px-2.5 py-1 text-[11px] font-bold hover:border-emerald-600"
+                  >
+                    {isAr ? "المواشي والألبان" : "Livestock & Dairy"}
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
+                  {AGRICULTURE_SECTOR_CODES.map((sec) => {
+                    const prof = AGRICULTURE_SECTOR_PROFILES[sec];
+                    const active = selectedSectors.includes(sec);
+                    const isPrimary = selectedSectors[0] === sec;
+                    return (
+                      <button
+                        key={sec}
+                        type="button"
+                        data-testid={`reg-sector-${sec.toLowerCase()}`}
+                        aria-pressed={active}
+                        onClick={() => toggleSector(sec)}
+                        className={`rounded-xl border px-3 py-2 text-start text-xs font-bold transition min-h-11 flex items-center justify-between gap-1.5 ${
+                          active
+                            ? "border-emerald-600 bg-emerald-50 text-emerald-950 dark:bg-emerald-950/50 dark:text-emerald-100"
+                            : "border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-emerald-500"
+                        }`}
+                      >
+                        <span className="truncate">{isAr ? prof.arName : prof.enName}</span>
+                        {isPrimary ? (
+                          <span className="rounded bg-emerald-600 text-white px-1.5 py-0.5 text-[9px] font-black shrink-0">
+                            {isAr ? "رئيسي" : "1st"}
+                          </span>
+                        ) : active ? (
+                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" aria-hidden="true" />
+                        ) : null}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
 
               {error && (
                 <p role="alert" className="sm:col-span-2 text-sm font-bold text-rose-700 dark:text-rose-400">{error}</p>

@@ -44,6 +44,10 @@ import {
   startThirtyDayTrial,
   TRIAL_DURATION_MS,
 } from "./trialLifecycle";
+import {
+  normalizeSelectedSectorsInput,
+  type AgricultureSectorCode,
+} from "@/lib/agriculture/agriSectorEngine";
 
 export type OrderStatus =
   | "PENDING_PAYMENT"
@@ -65,6 +69,8 @@ export interface SubscriptionOrder {
   paymentReference?: string | null;
   trialStartedAt?: string | null;
   trialEndsAt?: string | null;
+  selectedSectors?: AgricultureSectorCode[];
+  primarySector?: AgricultureSectorCode;
   amount: number;
   currency: string;
   /** MONTHLY (30 days) or ANNUAL (365 days). */
@@ -282,6 +288,7 @@ export interface CreateOrderInput {
   adminPassword?: string;
   paymentReference?: string;
   paymentAmount?: number;
+  selectedSectors?: string[];
 }
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -302,6 +309,8 @@ export function toPublicOrder(order: SubscriptionOrder) {
     paymentReference: order.paymentReference ?? order.proof?.reference ?? null,
     trialStartedAt: order.trialStartedAt ?? null,
     trialEndsAt: order.trialEndsAt ?? null,
+    selectedSectors: order.selectedSectors && order.selectedSectors.length > 0 ? order.selectedSectors : ["QAT"],
+    primarySector: order.primarySector || order.selectedSectors?.[0] || "QAT",
     amount: order.amount,
     currency: order.currency,
     billingCycle: order.billingCycle || "ANNUAL",
@@ -387,6 +396,25 @@ export async function createSubscriptionOrder(
     throw new SubscriptionError("Password must be 8-64 characters", "INVALID_PASSWORD");
   }
 
+  let selectedSectors: AgricultureSectorCode[] = ["QAT"];
+  if (input.selectedSectors !== undefined) {
+    if (!Array.isArray(input.selectedSectors)) {
+      throw new SubscriptionError("selected_sectors must be an array of sector codes", "INVALID_SECTORS");
+    }
+    const parsedSectors = normalizeSelectedSectorsInput(input.selectedSectors);
+    if (parsedSectors.invalid.length > 0) {
+      throw new SubscriptionError(
+        `Invalid agricultural sector(s): ${parsedSectors.invalid.join(", ")}`,
+        "INVALID_SECTORS"
+      );
+    }
+    if (parsedSectors.valid.length === 0) {
+      throw new SubscriptionError("At least one agricultural sector must be selected", "INVALID_SECTORS");
+    }
+    selectedSectors = parsedSectors.valid;
+  }
+  const primarySector = selectedSectors[0];
+
   const deps = await getDeps();
 
   return withStoreLock(async () => {
@@ -450,6 +478,8 @@ export async function createSubscriptionOrder(
       paymentReference: null,
       trialStartedAt,
       trialEndsAt,
+      selectedSectors,
+      primarySector,
       amount,
       currency,
       billingCycle,
@@ -490,6 +520,8 @@ export async function createSubscriptionOrder(
           adminName: order.adminName,
           adminPassword: rawPassword || randomAdminPassword(),
           provisionTenant: true,
+          selectedSectors,
+          ...(selectedSectors.length > 1 ? { tenantType: "INTEGRATED_AGRI_ENTERPRISE" } : {}),
         });
         order.status = "LICENSE_ISSUED";
         order.licenseId = issued.licenseId;
@@ -509,6 +541,7 @@ export async function createSubscriptionOrder(
           nameAr: order.nameAr,
           nameEn: order.nameEn,
           plan: plan.id,
+          selectedSectors,
         }).catch((e) => console.warn("[Trial Lifecycle]", e));
       } catch (err) {
         order.lastError = (err instanceof Error ? err.message : "Trial provisioning failed").slice(0, 300);
@@ -529,6 +562,7 @@ export async function createSubscriptionOrder(
         nameAr: order.nameAr,
         nameEn: order.nameEn,
         plan: plan.id,
+        selectedSectors,
       }).catch((e) => console.warn("[Paid Permanent Registry]", e));
     }
 
@@ -638,6 +672,12 @@ export async function confirmPaymentAndIssueLicense(
         adminPassword:
           (paid.adminPasswordEnc && decryptOrderSecret(paid.adminPasswordEnc)) || randomAdminPassword(),
         provisionTenant: true,
+        ...(paid.selectedSectors && paid.selectedSectors.length > 0
+          ? {
+              selectedSectors: paid.selectedSectors,
+              ...(paid.selectedSectors.length > 1 ? { tenantType: "INTEGRATED_AGRI_ENTERPRISE" } : {}),
+            }
+          : {}),
       });
       const done = await updateOrder(orderId, (o) => {
         o.status = "LICENSE_ISSUED";

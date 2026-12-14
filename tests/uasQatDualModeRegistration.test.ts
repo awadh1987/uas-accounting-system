@@ -142,4 +142,133 @@ describe("uas-qat dual-mode registration (trial_30d vs paid_permanent)", () => {
     assert.equal(order.status, "PENDING_PAYMENT");
     assert.equal(order.amount, 115);
   });
+
+  it("supports single-sector, multi-sector, backward-compatible default, and rejects invalid sectors", async () => {
+    const reqSingle = new NextRequest("https://qat.world/api/public/subscriptions", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "idempotency-key": "uq-sector-single-001",
+      },
+      body: JSON.stringify({
+        companyName: "مزرعة الفواكه الحديثة",
+        preferredSlug: "modern-fruits-co",
+        contactEmail: "fruits@example.ye",
+        selected_sectors: ["fruits"],
+      }),
+    });
+    const resSingle = await createRoute.POST(reqSingle);
+    assert.equal(resSingle.status, 201);
+    const bodySingle = (await resSingle.json()) as Record<string, unknown>;
+    assert.deepEqual(bodySingle.selected_sectors, ["FRUITS"]);
+    assert.deepEqual(bodySingle.enabled_sectors, ["FRUITS"]);
+    assert.equal(bodySingle.primary_sector, "FRUITS");
+    assert.equal(
+      issued.some(
+        (x) =>
+          x.slug === "modern-fruits-co" &&
+          Array.isArray(x.selectedSectors) &&
+          (x.selectedSectors as string[]).length === 1 &&
+          (x.selectedSectors as string[])[0] === "FRUITS"
+      ),
+      true
+    );
+
+    const reqMulti = new NextRequest("https://qat.world/api/public/subscriptions", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "idempotency-key": "uq-sector-multi-001",
+      },
+      body: JSON.stringify({
+        registration_mode: "paid_permanent",
+        plan_tier: "pro",
+        billing_cycle: "monthly",
+        default_currency: "YER",
+        payment_method: "kuraimi",
+        payment_reference: "KRM-MULTI-001",
+        companyName: "مجمع السلة المتكاملة",
+        preferredSlug: "basket-multi-co",
+        contactEmail: "multi@example.ye",
+        selected_sectors: ["vegetables", "fruits", "dairy"],
+      }),
+    });
+    const resMulti = await createRoute.POST(reqMulti);
+    assert.equal(resMulti.status, 201);
+    const bodyMulti = (await resMulti.json()) as Record<string, unknown>;
+    assert.deepEqual(bodyMulti.selected_sectors, ["VEGETABLES", "FRUITS", "DAIRY"]);
+    assert.deepEqual(bodyMulti.enabled_sectors, ["VEGETABLES", "FRUITS", "DAIRY"]);
+    assert.equal(bodyMulti.primary_sector, "VEGETABLES");
+
+    const reqDefault = new NextRequest("https://qat.world/api/public/subscriptions", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "idempotency-key": "uq-sector-default-001",
+      },
+      body: JSON.stringify({
+        companyName: "مؤسسة الافتراضي للقات",
+        preferredSlug: "default-qat-co",
+        contactEmail: "defqat@example.ye",
+      }),
+    });
+    const resDefault = await createRoute.POST(reqDefault);
+    assert.equal(resDefault.status, 201);
+    const bodyDefault = (await resDefault.json()) as Record<string, unknown>;
+    assert.deepEqual(bodyDefault.selected_sectors, ["QAT"]);
+    assert.equal(bodyDefault.primary_sector, "QAT");
+
+    const reqBad = new NextRequest("https://qat.world/api/public/subscriptions", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "idempotency-key": "uq-sector-bad-001",
+      },
+      body: JSON.stringify({
+        companyName: "شركة قطاع خاطئ",
+        preferredSlug: "bad-sector-co",
+        contactEmail: "bad@example.ye",
+        selected_sectors: ["unknown_sector"],
+      }),
+    });
+    const resBad = await createRoute.POST(reqBad);
+    assert.equal(resBad.status, 400);
+
+    const getRes = await createRoute.GET();
+    const getBody = (await getRes.json()) as { sectors?: Array<{ code: string }> };
+    assert.equal(Array.isArray(getBody.sectors) && getBody.sectors.length, 7);
+  });
+
+  it("provisions WH-SEC and CC-SEC infrastructure for selected and newly added sectors without deleting prior data", async () => {
+    const { prisma } = await import("../src/lib/prisma");
+    const { ensureSectorInfrastructureProvisionedTx } = await import(
+      "../src/lib/agriculture/sectorWorkspaceServer"
+    );
+
+    const initial = await prisma.$transaction((tx) =>
+      ensureSectorInfrastructureProvisionedTx(tx, ["VEGETABLES", "DAIRY"])
+    );
+    assert.deepEqual(
+      initial.warehouses.map((w) => w.code),
+      ["WH-SEC-VEGETABLES", "WH-SEC-DAIRY"]
+    );
+    assert.deepEqual(
+      initial.costCenters.map((c) => c.code),
+      ["CC-SEC-VEGETABLES", "CC-SEC-DAIRY"]
+    );
+
+    const expanded = await prisma.$transaction((tx) =>
+      ensureSectorInfrastructureProvisionedTx(tx, ["VEGETABLES", "DAIRY", "FRUITS"])
+    );
+    assert.deepEqual(
+      expanded.warehouses.map((w) => w.code),
+      ["WH-SEC-VEGETABLES", "WH-SEC-DAIRY", "WH-SEC-FRUITS"]
+    );
+
+    const whCount = await prisma.warehouse.count({
+      where: { code: { in: ["WH-SEC-VEGETABLES", "WH-SEC-DAIRY", "WH-SEC-FRUITS"] } },
+    });
+    assert.equal(whCount, 3);
+    await prisma.$disconnect();
+  });
 });

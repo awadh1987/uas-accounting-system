@@ -63,6 +63,7 @@ interface SidebarNavProps {
   onOpenLogin: () => void;
   onLogout?: () => void;
   onOpenTeamChat?: () => void;
+  onOpenManageSectors?: () => void;
   unreadChatCount?: number;
   teamChatOpen?: boolean;
 }
@@ -104,6 +105,7 @@ export function SidebarNav({
   onOpenLogin,
   onLogout,
   onOpenTeamChat,
+  onOpenManageSectors,
   unreadChatCount = 0,
   teamChatOpen = false,
 }: SidebarNavProps) {
@@ -133,20 +135,36 @@ export function SidebarNav({
 
   useEffect(() => {
     let active = true;
-    safeFetchJson<{
-      success?: boolean;
-      scope?: { allowedSectors?: AgricultureSectorCode[] };
-    }>("/api/agriculture/sectors", { cache: "no-store" })
-      .then((res) => {
-        if (!active || !res.ok) return;
-        const allowed = res.data?.scope?.allowedSectors;
-        if (Array.isArray(allowed) && allowed.length > 0) {
-          setEnabledAgriSectors(allowed);
-        }
-      })
-      .catch(() => undefined);
+    const loadSectors = () => {
+      safeFetchJson<{
+        success?: boolean;
+        enabledSectors?: AgricultureSectorCode[];
+        scope?: { allowedSectors?: AgricultureSectorCode[] };
+      }>("/api/tenant/sectors", { cache: "no-store" })
+        .then((res) => {
+          if (!active) return;
+          const allowed = res.ok
+            ? res.data?.enabledSectors || res.data?.scope?.allowedSectors
+            : null;
+          if (Array.isArray(allowed) && allowed.length > 0) {
+            setEnabledAgriSectors(allowed);
+          }
+        })
+        .catch(() => undefined);
+    };
+    loadSectors();
+    const onUpdated = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ enabledSectors?: AgricultureSectorCode[] }>).detail;
+      if (detail?.enabledSectors && detail.enabledSectors.length > 0) {
+        setEnabledAgriSectors(detail.enabledSectors);
+      } else {
+        loadSectors();
+      }
+    };
+    window.addEventListener("uas:sectors-updated", onUpdated);
     return () => {
       active = false;
+      window.removeEventListener("uas:sectors-updated", onUpdated);
     };
   }, []);
 
@@ -473,6 +491,22 @@ export function SidebarNav({
                           </button>
                         );
                       })}
+                      {onOpenManageSectors && !readOnly && (
+                        <button
+                          type="button"
+                          data-testid="sidebar-manage-sectors-btn"
+                          onClick={() => {
+                            onOpenManageSectors();
+                            if (isMobileDrawer) onCloseMobile();
+                          }}
+                          className="w-full text-start px-2.5 py-1.5 mt-1 rounded-lg text-[10px] font-bold flex items-center gap-1.5 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 transition border border-dashed border-emerald-500/40"
+                        >
+                          <Settings2 className="w-3 h-3 shrink-0" />
+                          <span className="truncate">
+                            {isAr ? "إدارة القطاعات النشطة" : "Manage Active Sectors"}
+                          </span>
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>
