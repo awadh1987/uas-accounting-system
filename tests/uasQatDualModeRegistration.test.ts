@@ -269,6 +269,64 @@ describe("uas-qat dual-mode registration (trial_30d vs paid_permanent)", () => {
       where: { code: { in: ["WH-SEC-VEGETABLES", "WH-SEC-DAIRY", "WH-SEC-FRUITS"] } },
     });
     assert.equal(whCount, 3);
+  });
+
+  it("resolves all 7 starter sector catalog presets and loads items idempotently without overwriting", async () => {
+    const { AGRICULTURE_SECTOR_CODES, getStarterSectorCatalogPreset } = await import(
+      "../src/lib/agriculture/agriSectorEngine"
+    );
+    const { DEFAULT_UOMS } = await import("../src/lib/multiUnitInventoryEngine");
+    const validUnitCodes = new Set(DEFAULT_UOMS.map((u) => u.code.toUpperCase()));
+
+    assert.equal(AGRICULTURE_SECTOR_CODES.length, 7);
+    for (const sector of AGRICULTURE_SECTOR_CODES) {
+      const pack = getStarterSectorCatalogPreset(sector);
+      assert.equal(pack.sectorCode, sector);
+      assert.ok(pack.items.length >= 3, `Expected >= 3 starter items for ${sector}`);
+      for (const item of pack.items) {
+        assert.ok(item.sku.startsWith("STARTER-"));
+        assert.ok(item.nameAr.length > 0 && item.nameEn.length > 0);
+        assert.ok(
+          validUnitCodes.has(item.unitCode.toUpperCase()),
+          `Invalid unitCode ${item.unitCode} for ${sector}`
+        );
+      }
+    }
+
+    const { prisma } = await import("../src/lib/prisma");
+    const { loadStarterSectorCatalogTx } = await import(
+      "../src/lib/agriculture/sectorWorkspaceServer"
+    );
+
+    const targetSectors = ["QAT", "VEGETABLES", "DAIRY"] as const;
+    const expectedTotal = targetSectors.reduce(
+      (acc, sec) => acc + getStarterSectorCatalogPreset(sec).items.length,
+      0
+    );
+
+    const firstPass = await prisma.$transaction((tx) =>
+      loadStarterSectorCatalogTx(tx, [...targetSectors])
+    );
+    assert.equal(firstPass.createdCount, expectedTotal);
+    assert.equal(firstPass.skippedCount, 0);
+
+    // Verify idempotency: second run creates 0 and skips all existing SKUs
+    const secondPass = await prisma.$transaction((tx) =>
+      loadStarterSectorCatalogTx(tx, [...targetSectors])
+    );
+    assert.equal(secondPass.createdCount, 0);
+    assert.equal(secondPass.skippedCount, expectedTotal);
+
+    const dbCount = await prisma.inventoryItem.count({
+      where: {
+        sku: {
+          in: targetSectors.flatMap((sec) =>
+            getStarterSectorCatalogPreset(sec).items.map((it) => it.sku)
+          ),
+        },
+      },
+    });
+    assert.equal(dbCount, expectedTotal);
     await prisma.$disconnect();
   });
 });

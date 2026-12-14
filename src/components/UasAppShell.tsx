@@ -235,6 +235,7 @@ export function UasAppShell() {
   const [manageSectorsOpen, setManageSectorsOpen] = useState(false);
   const [sectorDraft, setSectorDraft] = useState<AgricultureSectorCode[]>(["QAT"]);
   const [savingSectors, setSavingSectors] = useState(false);
+  const [loadStarterCatalogOnSave, setLoadStarterCatalogOnSave] = useState(true);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [searchModalOpen, setSearchModalOpen] = useState(false);
   const [lang, setLang] = useState<LanguageCode>("ar");
@@ -1547,6 +1548,7 @@ export function UasAppShell() {
         success?: boolean;
         enabledSectors?: AgricultureSectorCode[];
         primarySector?: AgricultureSectorCode;
+        starterCatalogSummary?: { createdCount: number; skippedCount: number };
         error?: string;
       }>("/api/tenant/sectors", {
         method: "PATCH",
@@ -1554,6 +1556,7 @@ export function UasAppShell() {
         body: JSON.stringify({
           selected_sectors: sectorDraft,
           enabledSectors: sectorDraft,
+          loadStarterCatalog: loadStarterCatalogOnSave,
         }),
       });
       if (!res.ok || !res.data?.success) {
@@ -1562,6 +1565,7 @@ export function UasAppShell() {
       }
       const nextList = res.data.enabledSectors || sectorDraft;
       const nextPrimary = res.data.primarySector || nextList[0];
+      const loadedItems = res.data.starterCatalogSummary?.createdCount ?? 0;
       setEnabledAgriSectors(nextList);
       setSectorDraft(nextList);
       setSelectedAgriSector((prev) => (nextList.includes(prev) ? prev : nextPrimary));
@@ -1573,8 +1577,12 @@ export function UasAppShell() {
       }
       showToast(
         lang === "ar"
-          ? "تم تحديث القطاعات الزراعية النشطة وتجهيز مستودعاتها"
-          : "Active agricultural sectors updated and provisioned"
+          ? loadedItems > 0
+            ? `تم تحديث القطاعات وتجهيز مستودعاتها وتحميل ${loadedItems} أصناف جاهزة`
+            : "تم تحديث القطاعات الزراعية النشطة وتجهيز مستودعاتها"
+          : loadedItems > 0
+            ? `Active sectors updated & ${loadedItems} starter catalog items loaded`
+            : "Active agricultural sectors updated and provisioned"
       );
       await refreshFromServer();
     } finally {
@@ -2793,6 +2801,21 @@ export function UasAppShell() {
                 );
               })}
             </div>
+
+            <label className="flex items-start gap-2.5 rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/60 dark:bg-emerald-950/20 px-3 py-2.5 text-xs cursor-pointer">
+              <input
+                type="checkbox"
+                data-testid="manage-sectors-load-starter-checkbox"
+                checked={loadStarterCatalogOnSave}
+                onChange={(e) => setLoadStarterCatalogOnSave(e.target.checked)}
+                className="mt-0.5 accent-emerald-600"
+              />
+              <span className="font-semibold text-slate-700 dark:text-slate-200">
+                {lang === "ar"
+                  ? "تحميل كتالوج الأصناف الجاهز للقطاعات المفعّلة (آمن ولا يمس الأصناف الحالية)"
+                  : "Load starter catalog items for active sectors (idempotent, non-destructive)"}
+              </span>
+            </label>
 
             <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
               <button

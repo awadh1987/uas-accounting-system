@@ -12,7 +12,9 @@ import {
 import {
   ensureSectorInfrastructureProvisionedTx,
   getActiveTenantSectorConfig,
+  loadStarterSectorCatalogTx,
   saveTenantSectorOnboardingTx,
+  type StarterSectorCatalogLoadResult,
 } from "@/lib/agriculture/sectorWorkspaceServer";
 
 export const dynamic = "force-dynamic";
@@ -82,8 +84,11 @@ export const PATCH = withTenantRoute(async function PATCH(req: NextRequest) {
       return jsonError("يجب تفعيل قطاع زراعي واحد على الأقل / At least one sector must remain active", 400);
     }
 
+    const shouldLoadStarterCatalog =
+      body.loadStarterCatalog === true || body.load_starter_catalog === true;
+
     const currentCfg = await getActiveTenantSectorConfig();
-    const saved = await prisma.$transaction(async (tx) => {
+    const { saved, starterCatalogSummary } = await prisma.$transaction(async (tx) => {
       const nextCfg = await saveTenantSectorOnboardingTx(tx, {
         tenantId: currentCfg.tenantId,
         tenantType:
@@ -95,13 +100,21 @@ export const PATCH = withTenantRoute(async function PATCH(req: NextRequest) {
         actorUserId: auth.actor.userId,
         provisionInfrastructure: true,
       });
+
+      let catalogSummary: StarterSectorCatalogLoadResult | null = null;
+      if (shouldLoadStarterCatalog) {
+        catalogSummary = await loadStarterSectorCatalogTx(tx, nextCfg.enabledSectors);
+      }
+
       await appendAuditLogTx(tx, {
         ...auth.actor,
         actionType: "تحديث قطاعات المنشأة الزراعية",
         entityReference: `TenantSectors:${nextCfg.enabledSectors.join(",")}`,
-        details: `القطاعات النشطة: ${nextCfg.enabledSectors.join(", ")} (القطاع الرئيسي: ${nextCfg.primarySector})`,
+        details: catalogSummary
+          ? `القطاعات النشطة: ${nextCfg.enabledSectors.join(", ")} (القطاع الرئيسي: ${nextCfg.primarySector}) — تحميل الكتالوج الجاهز: +${catalogSummary.createdCount} / تخطي ${catalogSummary.skippedCount}`
+          : `القطاعات النشطة: ${nextCfg.enabledSectors.join(", ")} (القطاع الرئيسي: ${nextCfg.primarySector})`,
       });
-      return nextCfg;
+      return { saved: nextCfg, starterCatalogSummary: catalogSummary };
     });
 
     return NextResponse.json({
@@ -115,6 +128,7 @@ export const PATCH = withTenantRoute(async function PATCH(req: NextRequest) {
       scope: saved.scope,
       onboarding: saved.onboarding,
       sectorProfiles: saved.enabledSectors.map((c) => AGRICULTURE_SECTOR_PROFILES[c]),
+      ...(starterCatalogSummary ? { starterCatalogSummary } : {}),
     });
   } catch (err) {
     if (err instanceof SectorIsolationError) {

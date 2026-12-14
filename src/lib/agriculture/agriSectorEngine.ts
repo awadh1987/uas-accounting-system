@@ -922,3 +922,347 @@ export function parseLotGradeMeta(rawGrade: string | null | undefined): {
   }
   return { gradeLabel, meta: {} };
 }
+
+export interface StarterCatalogItemPreset {
+  sku: string;
+  nameAr: string;
+  nameEn: string;
+  unitCode: string;
+  grade: string;
+  origin: string;
+  purchasePrice: number;
+  wholesalePrice: number;
+  retailPrice: number;
+  minSellPrice: number;
+  itemType?: "STOCKABLE" | "CONSUMABLE";
+}
+
+export interface StarterSectorCatalogPack {
+  sectorCode: AgricultureSectorCode;
+  categoryCode: string;
+  categoryNameAr: string;
+  categoryNameEn: string;
+  items: StarterCatalogItemPreset[];
+}
+
+export const STARTER_SECTOR_CATALOG_PRESETS: Record<
+  AgricultureSectorCode,
+  StarterSectorCatalogPack
+> = {
+  QAT: {
+    sectorCode: "QAT",
+    categoryCode: "CAT-SEC-QAT",
+    categoryNameAr: "كتالوج قطاع القات",
+    categoryNameEn: "Qat Sector Catalog",
+    items: [
+      {
+        sku: "STARTER-QAT-01",
+        nameAr: "قات صوطي ممتاز",
+        nameEn: "Premium Sawti Qat",
+        unitCode: "ALAQIYAH",
+        grade: "GRADE_A",
+        origin: "الضالع / يافع",
+        purchasePrice: 4500,
+        wholesalePrice: 5200,
+        retailPrice: 6000,
+        minSellPrice: 4800,
+      },
+      {
+        sku: "STARTER-QAT-02",
+        nameAr: "قات همداني درجة أولى",
+        nameEn: "Hamdani Grade-A Qat",
+        unitCode: "ALAQIYAH",
+        grade: "GRADE_A",
+        origin: "همدان — صنعاء",
+        purchasePrice: 4000,
+        wholesalePrice: 4700,
+        retailPrice: 5400,
+        minSellPrice: 4300,
+      },
+      {
+        sku: "STARTER-QAT-03",
+        nameAr: "قات شامي ربطات",
+        nameEn: "Shami Bundled Qat",
+        unitCode: "RABTAH",
+        grade: "GRADE_B",
+        origin: "حجة / المحويت",
+        purchasePrice: 2800,
+        wholesalePrice: 3400,
+        retailPrice: 4000,
+        minSellPrice: 3000,
+      },
+    ],
+  },
+  VEGETABLES: {
+    sectorCode: "VEGETABLES",
+    categoryCode: "CAT-SEC-VEGETABLES",
+    categoryNameAr: "كتالوج قطاع الخضروات",
+    categoryNameEn: "Vegetables Sector Catalog",
+    items: [
+      {
+        sku: "STARTER-VEG-01",
+        nameAr: "طماطم حقلية طازجة",
+        nameEn: "Fresh Field Tomatoes",
+        unitCode: "CRATE",
+        grade: "GRADE_A",
+        origin: "ذمار / رداع",
+        purchasePrice: 3200,
+        wholesalePrice: 3800,
+        retailPrice: 4400,
+        minSellPrice: 3400,
+      },
+      {
+        sku: "STARTER-VEG-02",
+        nameAr: "بطاطس ذمار فرز أول",
+        nameEn: "Dhamar Potatoes Grade-1",
+        unitCode: "SACK",
+        grade: "GRADE_A",
+        origin: "قاع جهران — ذمار",
+        purchasePrice: 6500,
+        wholesalePrice: 7500,
+        retailPrice: 8500,
+        minSellPrice: 6900,
+      },
+      {
+        sku: "STARTER-VEG-03",
+        nameAr: "بصل أحمر بلدي",
+        nameEn: "Local Red Onions",
+        unitCode: "KG",
+        grade: "STANDARD",
+        origin: "تهامة / أبين",
+        purchasePrice: 450,
+        wholesalePrice: 550,
+        retailPrice: 650,
+        minSellPrice: 480,
+      },
+    ],
+  },
+  FRUITS: {
+    sectorCode: "FRUITS",
+    categoryCode: "CAT-SEC-FRUITS",
+    categoryNameAr: "كتالوج قطاع الفواكه",
+    categoryNameEn: "Fruits Sector Catalog",
+    items: [
+      {
+        sku: "STARTER-FRT-01",
+        nameAr: "مانجو تهامة فاخر",
+        nameEn: "Tihama Premium Mangoes",
+        unitCode: "CARTON",
+        grade: "EXPORT",
+        origin: "الحديدة / تهامة",
+        purchasePrice: 4200,
+        wholesalePrice: 5000,
+        retailPrice: 5800,
+        minSellPrice: 4500,
+      },
+      {
+        sku: "STARTER-FRT-02",
+        nameAr: "عنب رازقي صعدي",
+        nameEn: "Raziqi Grapes",
+        unitCode: "CRATE",
+        grade: "GRADE_A",
+        origin: "بني حشيش / صعدة",
+        purchasePrice: 5800,
+        wholesalePrice: 6800,
+        retailPrice: 7800,
+        minSellPrice: 6200,
+      },
+      {
+        sku: "STARTER-FRT-03",
+        nameAr: "موز بلدي مبرد",
+        nameEn: "Chilled Local Bananas",
+        unitCode: "CRATE",
+        grade: "STANDARD",
+        origin: "أبين / لحج",
+        purchasePrice: 3000,
+        wholesalePrice: 3600,
+        retailPrice: 4200,
+        minSellPrice: 3200,
+      },
+    ],
+  },
+  CROPS_GRAINS: {
+    sectorCode: "CROPS_GRAINS",
+    categoryCode: "CAT-SEC-CROPS_GRAINS",
+    categoryNameAr: "كتالوج قطاع المحاصيل والحبوب",
+    categoryNameEn: "Crops & Grains Sector Catalog",
+    items: [
+      {
+        sku: "STARTER-CRP-01",
+        nameAr: "بن يمني حراز فاخر",
+        nameEn: "Harazi Yemeni Coffee Beans",
+        unitCode: "KG",
+        grade: "SPECIALTY",
+        origin: "حراز — صنعاء",
+        purchasePrice: 8500,
+        wholesalePrice: 10200,
+        retailPrice: 12000,
+        minSellPrice: 9200,
+      },
+      {
+        sku: "STARTER-CRP-02",
+        nameAr: "قمح بلدي حصاد موسمي",
+        nameEn: "Local Harvest Wheat Grain",
+        unitCode: "SACK",
+        grade: "GRADE_A",
+        origin: "مأرب / الجوف",
+        purchasePrice: 14000,
+        wholesalePrice: 15800,
+        retailPrice: 17500,
+        minSellPrice: 14800,
+      },
+      {
+        sku: "STARTER-CRP-03",
+        nameAr: "ذرة رفيعة بلدية",
+        nameEn: "Local White Sorghum Grain",
+        unitCode: "SACK",
+        grade: "STANDARD",
+        origin: "إب / تعز",
+        purchasePrice: 12500,
+        wholesalePrice: 14200,
+        retailPrice: 15800,
+        minSellPrice: 13200,
+      },
+    ],
+  },
+  LIVESTOCK: {
+    sectorCode: "LIVESTOCK",
+    categoryCode: "CAT-SEC-LIVESTOCK",
+    categoryNameAr: "كتالوج قطاع الثروة الحيوانية",
+    categoryNameEn: "Livestock Sector Catalog",
+    items: [
+      {
+        sku: "STARTER-LVS-01",
+        nameAr: "خروف بلدي حي",
+        nameEn: "Local Sheep (Live)",
+        unitCode: "HEAD",
+        grade: "PRIME",
+        origin: "المراعي المحلية",
+        purchasePrice: 95000,
+        wholesalePrice: 110000,
+        retailPrice: 122000,
+        minSellPrice: 102000,
+      },
+      {
+        sku: "STARTER-LVS-02",
+        nameAr: "تيس بلدي حي",
+        nameEn: "Local Goat (Live)",
+        unitCode: "HEAD",
+        grade: "GRADE_A",
+        origin: "مزارع المرتفعات",
+        purchasePrice: 78000,
+        wholesalePrice: 90000,
+        retailPrice: 100000,
+        minSellPrice: 84000,
+      },
+      {
+        sku: "STARTER-LVS-03",
+        nameAr: "عجل تسمين (وزن حي)",
+        nameEn: "Fattening Calf (Live Weight)",
+        unitCode: "LIVE_KG",
+        grade: "GRADE_A",
+        origin: "حظائر التسمين",
+        purchasePrice: 3600,
+        wholesalePrice: 4100,
+        retailPrice: 4500,
+        minSellPrice: 3850,
+      },
+    ],
+  },
+  DAIRY: {
+    sectorCode: "DAIRY",
+    categoryCode: "CAT-SEC-DAIRY",
+    categoryNameAr: "كتالوج قطاع الألبان والحليب",
+    categoryNameEn: "Dairy & Milk Sector Catalog",
+    items: [
+      {
+        sku: "STARTER-DRY-01",
+        nameAr: "حليب طازج مبرد",
+        nameEn: "Chilled Raw Fresh Milk",
+        unitCode: "LITER",
+        grade: "GRADE_A",
+        origin: "محطة تجميع الألبان",
+        purchasePrice: 750,
+        wholesalePrice: 900,
+        retailPrice: 1100,
+        minSellPrice: 820,
+      },
+      {
+        sku: "STARTER-DRY-02",
+        nameAr: "لبن رائب بلدي",
+        nameEn: "Fresh Traditional Laban",
+        unitCode: "LITER",
+        grade: "GRADE_A",
+        origin: "معمل الألبان",
+        purchasePrice: 850,
+        wholesalePrice: 1050,
+        retailPrice: 1250,
+        minSellPrice: 930,
+      },
+      {
+        sku: "STARTER-DRY-03",
+        nameAr: "جبن بلدي طازج معلب",
+        nameEn: "Fresh Local Packaged Cheese",
+        unitCode: "CARTON",
+        grade: "GRADE_A",
+        origin: "تهامة / إب",
+        purchasePrice: 6800,
+        wholesalePrice: 8000,
+        retailPrice: 9200,
+        minSellPrice: 7300,
+      },
+    ],
+  },
+  HERBS_SPICES_INPUTS: {
+    sectorCode: "HERBS_SPICES_INPUTS",
+    categoryCode: "CAT-SEC-HERBS_SPICES_INPUTS",
+    categoryNameAr: "كتالوج الأعشاب والتوابل والمدخلات",
+    categoryNameEn: "Herbs, Spices & Agri-Inputs Catalog",
+    items: [
+      {
+        sku: "STARTER-HRB-01",
+        nameAr: "حلبة بلدية نظيفة",
+        nameEn: "Cleaned Local Fenugreek",
+        unitCode: "KG",
+        grade: "GRADE_A",
+        origin: "صنعاء / ذمار",
+        purchasePrice: 1900,
+        wholesalePrice: 2400,
+        retailPrice: 2800,
+        minSellPrice: 2100,
+      },
+      {
+        sku: "STARTER-HRB-02",
+        nameAr: "كمون يمني عطري",
+        nameEn: "Aromatic Yemeni Cumin",
+        unitCode: "KG",
+        grade: "GRADE_A",
+        origin: "صعدة / عمران",
+        purchasePrice: 3200,
+        wholesalePrice: 3900,
+        retailPrice: 4500,
+        minSellPrice: 3500,
+      },
+      {
+        sku: "STARTER-HRB-03",
+        nameAr: "سماد مركب NPK زراعي",
+        nameEn: "Agricultural NPK Fertilizer",
+        unitCode: "BAG",
+        grade: "INDUSTRIAL",
+        origin: "توريد مستلزمات زراعية",
+        purchasePrice: 16500,
+        wholesalePrice: 18500,
+        retailPrice: 20500,
+        minSellPrice: 17500,
+        itemType: "CONSUMABLE",
+      },
+    ],
+  },
+};
+
+export function getStarterSectorCatalogPreset(
+  sectorCode: AgricultureSectorCode
+): StarterSectorCatalogPack {
+  return STARTER_SECTOR_CATALOG_PRESETS[sectorCode] ?? STARTER_SECTOR_CATALOG_PRESETS.QAT;
+}
+

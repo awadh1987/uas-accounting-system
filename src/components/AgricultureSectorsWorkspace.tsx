@@ -254,6 +254,7 @@ export function AgricultureSectorsWorkspace({
 }: AgricultureSectorsWorkspaceProps) {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [loadingStarterCatalog, setLoadingStarterCatalog] = useState(false);
   const [subTab, setSubTab] = useState<WorkspaceSubTab>("lots");
   const [enabledSectors, setEnabledSectors] = useState<AgricultureSectorCode[]>([]);
   const [activeSector, setActiveSector] = useState<AgricultureSectorCode>("QAT");
@@ -743,6 +744,38 @@ export function AgricultureSectorsWorkspace({
     }
   }
 
+  async function handleLoadStarterCatalog() {
+    if (readOnly) return;
+    setLoadingStarterCatalog(true);
+    try {
+      const res = await safeFetchJson<{
+        success?: boolean;
+        createdCount?: number;
+        skippedCount?: number;
+        error?: string;
+      }>("/api/tenant/sectors/starter-catalog", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sector: activeSector }),
+      });
+      if (!res.ok || !res.data?.success) {
+        notify(res.data?.error || res.error || "تعذر تحميل كتالوج القطاع الجاهز");
+        return;
+      }
+      const created = Number(res.data.createdCount ?? 0);
+      const skipped = Number(res.data.skippedCount ?? 0);
+      const sectorLabel = AGRICULTURE_SECTOR_PROFILES[activeSector]?.arName || activeSector;
+      notify(
+        created > 0
+          ? `✅ تم تحميل ${created} أصناف جاهزة لقطاع (${sectorLabel}) وتخطي ${skipped} موجودة مسبقاً`
+          : `ℹ️ كتالوج قطاع (${sectorLabel}) محمّل بالفعل (${skipped} أصناف جاهزة)`
+      );
+      await Promise.all([loadSectors(activeSector), onRefreshState?.()]);
+    } finally {
+      setLoadingStarterCatalog(false);
+    }
+  }
+
   if (loading && enabledSectors.length === 0) {
     return (
       <div className="card-surface rounded-2xl p-4 text-xs text-slate-500">
@@ -781,14 +814,30 @@ export function AgricultureSectorsWorkspace({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => void loadSectors(activeSector)}
-          className="px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 font-bold inline-flex items-center gap-1.5 hover:bg-slate-50 dark:hover:bg-slate-800"
-        >
-          <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
-          <span>تحديث القطاعات</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {!readOnly && (
+            <button
+              type="button"
+              data-testid="load-starter-sector-catalog-btn"
+              disabled={loadingStarterCatalog || busy}
+              onClick={() => void handleLoadStarterCatalog()}
+              className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white font-extrabold inline-flex items-center gap-1.5 shadow-xs"
+            >
+              <Boxes className={`w-3.5 h-3.5 ${loadingStarterCatalog ? "animate-pulse" : ""}`} />
+              <span>
+                {loadingStarterCatalog ? "جاري تحميل الكتالوج..." : "تحميل كتالوج القطاع الجاهز"}
+              </span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => void loadSectors(activeSector)}
+            className="px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 font-bold inline-flex items-center gap-1.5 hover:bg-slate-50 dark:hover:bg-slate-800"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
+            <span>تحديث القطاعات</span>
+          </button>
+        </div>
       </div>
 
       {/* Strictly Scoped Sector Tabs (Only Enabled Sectors Rendered) */}

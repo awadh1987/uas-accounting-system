@@ -14,6 +14,7 @@ import {
   buildOnboardingSectorSelection,
   createInternalWorkspaceScope,
   formatWarehouseSectorLocation,
+  getStarterSectorCatalogPreset,
   isAgricultureSectorCode,
   normalizeParticipantRole,
   normalizeTenantBusinessType,
@@ -249,6 +250,133 @@ export async function ensureSectorInfrastructureProvisionedTx(
   }
 
   return { warehouses, costCenters };
+}
+
+export interface StarterSectorCatalogLoadResult {
+  sectorsProcessed: AgricultureSectorCode[];
+  createdCount: number;
+  skippedCount: number;
+  itemsBySector: Record<string, { created: string[]; skipped: string[] }>;
+}
+
+/**
+ * Idempotently seeds starter bilingual catalog items and sector categories
+ * into the active tenant schema without overwriting or deleting existing items.
+ */
+export async function loadStarterSectorCatalogTx(
+  tx: Prisma.TransactionClient,
+  sectorCodes: AgricultureSectorCode[]
+): Promise<StarterSectorCatalogLoadResult> {
+  const seen = new Set<AgricultureSectorCode>();
+  const uniqueSectors: AgricultureSectorCode[] = [];
+  for (const code of sectorCodes) {
+    if (isAgricultureSectorCode(code) && !seen.has(code)) {
+      seen.add(code);
+      uniqueSectors.push(code);
+    }
+  }
+  if (uniqueSectors.length === 0) {
+    return { sectorsProcessed: [], createdCount: 0, skippedCount: 0, itemsBySector: {} };
+  }
+
+  const infra = await ensureSectorInfrastructureProvisionedTx(tx, uniqueSectors);
+  const warehouseBySector = new Map(infra.warehouses.map((w) => [w.sectorCode, w]));
+
+  const units = await tx.unitOfMeasure.findMany({ select: { id: true, code: true } });
+  const unitByCode = new Map(units.map((u) => [u.code.toUpperCase(), u.id]));
+  const fallbackUnitId = unitByCode.get("KG") ?? unitByCode.get("PIECE") ?? units[0]?.id;
+
+  let createdCount = 0;
+  let skippedCount = 0;
+  const itemsBySector: Record<string, { created: string[]; skipped: string[] }> = {};
+
+  for (const sectorCode of uniqueSectors) {
+    const pack = getStarterSectorCatalogPreset(sectorCode);
+    const warehouse = warehouseBySector.get(sectorCode);
+    const category = await tx.itemCategory.upsert({
+      where: { code: pack.categoryCode },
+      update: {},
+      create: {
+        code: pack.categoryCode,
+        nameAr: pack.categoryNameAr,
+        nameEn: pack.categoryNameEn,
+        isCustom: false,
+      },
+    });
+
+    const created: string[] = [];
+    const skipped: string[] = [];
+
+    for (const preset of pack.items) {
+      const existing = await tx.inventoryItem.findUnique({
+        where: { sku: preset.sku },
+        select: { id: true },
+      });
+      if (existing) {
+        skippedCount += 1;
+        skipped.push(preset.sku);
+        continue;
+      }
+
+      const baseUnitId = unitByCode.get(preset.unitCode.toUpperCase()) ?? fallbackUnitId;
+      if (!baseUnitId) {
+        skippedCount += 1;
+        skipped.push(preset.sku);
+        continue;
+      }
+
+      const item = await tx.inventoryItem.create({
+        data: {
+          sku: preset.sku,
+          nameAr: preset.nameAr,
+          nameEn: preset.nameEn,
+          categoryId: category.id,
+          itemType: preset.itemType ?? "STOCKABLE",
+          sectorType: sectorCode,
+          grade: preset.grade,
+          origin: preset.origin,
+          baseUnitId,
+          defaultWarehouseId: warehouse?.id ?? null,
+          purchasePrice: preset.purchasePrice,
+          wholesalePrice: preset.wholesalePrice,
+          retailPrice: preset.retailPrice,
+          minSellPrice: preset.minSellPrice,
+          isActive: true,
+        },
+        select: { id: true },
+      });
+
+      if (warehouse?.id) {
+        await tx.stockBalance.upsert({
+          where: {
+            itemId_warehouseId: {
+              itemId: item.id,
+              warehouseId: warehouse.id,
+            },
+          },
+          update: {},
+          create: {
+            itemId: item.id,
+            warehouseId: warehouse.id,
+            qtyOnHandBase: 0,
+            avgUnitCostBase: preset.purchasePrice,
+          },
+        });
+      }
+
+      createdCount += 1;
+      created.push(preset.sku);
+    }
+
+    itemsBySector[sectorCode] = { created, skipped };
+  }
+
+  return {
+    sectorsProcessed: uniqueSectors,
+    createdCount,
+    skippedCount,
+    itemsBySector,
+  };
 }
 
 export async function saveTenantSectorOnboardingTx(
