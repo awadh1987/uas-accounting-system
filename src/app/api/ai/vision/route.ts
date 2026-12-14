@@ -10,7 +10,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { withTenantRoute } from "@/lib/prisma";
 import { authorizeApiAction } from "@/lib/apiHelpers";
-import { getActiveTenantId } from "@/lib/tenant/tenantContext";
 import { getActiveTenantId, getActiveTenantSlug } from "@/lib/tenant/tenantContext";
 import { normalizeMemoryTenantSlug } from "@/lib/ai/copilotMemoryTypes";
 import { retrieveServerCopilotMemories } from "@/lib/ai/copilotMemoryStore";
@@ -26,16 +25,6 @@ import type { CopilotDialectMode } from "@/lib/ai/yemeniLocalization";
 export const dynamic = "force-dynamic";
 
 export const GET = withTenantRoute(async function GET(req: NextRequest) {
-  const auth = await authorizeApiAction({}, req, {});
-  if (!auth.ok) return auth.response;
-  const tenantSlug = normalizeMemoryTenantSlug(getActiveTenantId());
-  const recordId = req.nextUrl?.searchParams.get("recordId") || undefined;
-  const attachments = listTenantVisionAttachments({ tenantSlug, recordId });
-  return NextResponse.json({
-    success: true,
-    tenantSlug,
-    attachments,
-  });
   try {
     const auth = await authorizeApiAction({}, req, {});
     if (!auth.ok) return auth.response;
@@ -67,12 +56,10 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     let fileName: string | undefined;
     let authResult: Awaited<ReturnType<typeof authorizeApiAction>>;
 
-    let fileName = typeof bodyObj.fileName === "string" ? bodyObj.fileName : undefined;
     if (contentType.includes("multipart/form-data")) {
       authResult = await authorizeApiAction({}, req, {});
       if (!authResult.ok) return authResult.response;
 
-    if (contentType.includes("multipart/form-data")) {
       const formData = await req.formData();
       const file = formData.get("file");
       if (file instanceof File) {
@@ -96,9 +83,6 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       fileName = typeof bodyObj.fileName === "string" ? bodyObj.fileName : undefined;
     }
 
-    const auth = await authorizeApiAction(bodyObj, req, {});
-    if (!auth.ok) return auth.response;
-    const actor = auth.actor;
     const actor = authResult.actor;
 
     const lang: "ar" | "en" = bodyObj.lang === "en" ? "en" : "ar";
@@ -110,8 +94,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         : undefined;
 
     const tenantSlug = normalizeMemoryTenantSlug(
-      getActiveTenantId() || workspaceContext?.tenantSlug
-      getActiveTenantSlug() || getActiveTenantId() || "default"
+      getActiveTenantSlug() || getActiveTenantId() || workspaceContext?.tenantSlug || "default"
     );
     const [serverCtx, activeMemories] = await Promise.all([
       buildServerAgentContext(actor, lang),

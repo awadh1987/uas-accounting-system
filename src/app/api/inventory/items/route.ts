@@ -69,7 +69,6 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     }
 
     const items = await prisma.inventoryItem.findMany({
-      where: sectorFilter ? { sectorType: sectorFilter } : undefined,
       where: sectorWhere,
       orderBy: { createdAt: "desc" },
       include: {
@@ -146,7 +145,6 @@ async function upsertItem(req: NextRequest) {
       if (rawRows.length > 100) {
         return jsonError("الحد الأقصى للاستيراد الجماعي هو 100 صنف في الدفعة.", 400);
       }
-      const defaultSector = normalizeItemOrPortalSector(body.sectorType, "COMMERCIAL");
       const bulkSectorCfg = await getActiveTenantSectorConfig();
       const defaultSector = normalizeItemOrPortalSector(
         body.sectorType,
@@ -157,7 +155,6 @@ async function upsertItem(req: NextRequest) {
         const fallbackUnit = await tx.unitOfMeasure.findFirst({
           orderBy: { isBaseDefault: "desc" },
         });
-        const fallbackWh = await tx.warehouse.findFirst({
         const allWhs = await tx.warehouse.findMany({
           where: { isActive: true },
           orderBy: { isDefault: "desc" },
@@ -247,7 +244,6 @@ async function upsertItem(req: NextRequest) {
             productionDate: prodDate,
             expiryDate: expDate,
             baseUnitId: resolvedUnitId,
-            defaultWarehouseId: fallbackWh?.id || null,
             defaultWarehouseId: sectorWh?.id || null,
             purchasePrice: pPrice,
             dispatchCost: dCost,
@@ -264,39 +260,19 @@ async function upsertItem(req: NextRequest) {
           });
 
           const openQty = Number(row.openingQty ?? row.quantity ?? 0);
-          if (fallbackWh?.id && Number.isFinite(openQty) && openQty > 0) {
           if (sectorWh?.id) {
             const existingBal = await tx.stockBalance.findUnique({
-              where: { itemId_warehouseId: { itemId: upserted.id, warehouseId: fallbackWh.id } },
               where: { itemId_warehouseId: { itemId: upserted.id, warehouseId: sectorWh.id } },
             });
             const unitCostBase = pPrice + dCost;
             if (!existingBal) {
-              const unitCostBase = pPrice + dCost;
               const initialQty = Number.isFinite(openQty) && openQty > 0 ? openQty : 0;
               await tx.stockBalance.create({
                 data: {
                   itemId: upserted.id,
-                  warehouseId: fallbackWh.id,
-                  qtyOnHandBase: openQty,
                   warehouseId: sectorWh.id,
                   qtyOnHandBase: initialQty,
                   avgUnitCostBase: unitCostBase,
-                },
-              });
-              await tx.stockMovement.create({
-                data: {
-                  itemId: upserted.id,
-                  warehouseId: fallbackWh.id,
-                  movementType: "OPENING",
-                  enteredQty: openQty,
-                  enteredUnitId: resolvedUnitId,
-                  factorToBase: 1,
-                  baseQtyDelta: openQty,
-                  unitCostBase,
-                  referenceType: "BULK_IMPORT",
-                  referenceId: upserted.id,
-                  notes: "استيراد جماعي — رصيد افتتاحي",
                 },
               });
               if (initialQty > 0) {
@@ -341,13 +317,6 @@ async function upsertItem(req: NextRequest) {
       );
     }
 
-    const nameAr = String(body.nameAr || "").trim();
-    const nameEn = String(body.nameEn || nameAr).trim();
-    const sku =
-      String(body.sku || "").trim().toUpperCase() ||
-      `SKU-${Date.now().toString(36).toUpperCase()}`;
-
-    if (!nameAr) {
     const targetItemId = body.id ? String(body.id).trim() : "";
     const providedNameAr = body.nameAr !== undefined ? String(body.nameAr || "").trim() : undefined;
     if (!targetItemId && !providedNameAr) {
@@ -376,7 +345,6 @@ async function upsertItem(req: NextRequest) {
           : existingItem?.sku || `SKU-${Date.now().toString(36).toUpperCase()}`;
 
       // 1. Resolve or auto-create Base Unit (supports "OTHER" inline custom unit creation)
-      let baseUnitId = String(body.baseUnitId || "").trim();
       let baseUnitId =
         body.baseUnitId !== undefined
           ? String(body.baseUnitId || "").trim()
@@ -407,7 +375,6 @@ async function upsertItem(req: NextRequest) {
       }
 
       // 2. Resolve or auto-create Category (supports "OTHER" inline custom category)
-      let categoryId: string | null = body.categoryId ? String(body.categoryId).trim() : null;
       let categoryId: string | null =
         body.categoryId !== undefined
           ? (body.categoryId ? String(body.categoryId).trim() : null)
@@ -433,9 +400,6 @@ async function upsertItem(req: NextRequest) {
       }
 
       // 3. Resolve or auto-create Default Warehouse (supports "OTHER" inline custom warehouse)
-      let defaultWarehouseId: string | null = body.defaultWarehouseId
-        ? String(body.defaultWarehouseId).trim()
-        : null;
       let defaultWarehouseId: string | null =
         body.defaultWarehouseId !== undefined
           ? (body.defaultWarehouseId ? String(body.defaultWarehouseId).trim() : null)
@@ -464,7 +428,6 @@ async function upsertItem(req: NextRequest) {
       }
 
       // 4. Open Item Type, Grade, and Origin (supporting "OTHER" custom strings)
-      const rawType = String(body.itemType || "STOCKABLE").trim();
       const rawType =
         body.itemType !== undefined
           ? String(body.itemType || "STOCKABLE").trim()
@@ -473,7 +436,6 @@ async function upsertItem(req: NextRequest) {
         rawType === "OTHER" && body.customItemType
           ? String(body.customItemType).trim()
           : rawType || "STOCKABLE";
-      const rawGrade = body.grade ? String(body.grade).trim() : "";
       const rawGrade =
         body.grade !== undefined
           ? (body.grade ? String(body.grade).trim() : "")
@@ -482,7 +444,6 @@ async function upsertItem(req: NextRequest) {
         rawGrade === "OTHER" && body.customGrade
           ? String(body.customGrade).trim()
           : rawGrade || null;
-      const rawOrigin = body.origin ? String(body.origin).trim() : "";
       const rawOrigin =
         body.origin !== undefined
           ? (body.origin ? String(body.origin).trim() : "")
@@ -493,7 +454,6 @@ async function upsertItem(req: NextRequest) {
           : rawOrigin || null;
 
       const sectorCfg = await getActiveTenantSectorConfig(tx);
-      const sectorType = normalizeItemOrPortalSector(body.sectorType, "HARVEST");
       const sectorType =
         body.sectorType !== undefined
           ? normalizeItemOrPortalSector(body.sectorType, existingItem?.sectorType || sectorCfg.primarySector || "HARVEST")
@@ -524,10 +484,6 @@ async function upsertItem(req: NextRequest) {
           }
         }
       }
-      const producerCompany = body.producerCompany ? String(body.producerCompany).trim() || null : null;
-      const countryOfOrigin = body.countryOfOrigin ? String(body.countryOfOrigin).trim() || null : null;
-      const productionDate = body.productionDate ? String(body.productionDate).trim().slice(0, 10) || null : null;
-      const expiryDate = body.expiryDate ? String(body.expiryDate).trim().slice(0, 10) || null : null;
       const producerCompany =
         body.producerCompany !== undefined
           ? (body.producerCompany ? String(body.producerCompany).trim() || null : null)
@@ -547,7 +503,6 @@ async function upsertItem(req: NextRequest) {
 
       const itemData = {
         sku,
-        barcode: body.barcode ? String(body.barcode).trim() : null,
         barcode:
           body.barcode !== undefined
             ? (body.barcode ? String(body.barcode).trim() : null)
@@ -568,18 +523,6 @@ async function upsertItem(req: NextRequest) {
         expiryDate,
         baseUnitId,
         defaultWarehouseId,
-        purchasePrice: Number(body.purchasePrice || 0),
-        dispatchCost: Number(body.dispatchCost || 0),
-        taxRate: Number(body.taxRate || 0),
-        wholesalePrice: Number(body.wholesalePrice || 0),
-        retailPrice: Number(body.retailPrice || 0),
-        minSellPrice: Number(body.minSellPrice || 0),
-        minStockAlert: Number(body.minStockAlert || 0),
-        maxStockLevel: Number(body.maxStockLevel || 0),
-        inventoryAccountId: body.inventoryAccountId ? String(body.inventoryAccountId) : null,
-        cogsAccountId: body.cogsAccountId ? String(body.cogsAccountId) : null,
-        revenueAccountId: body.revenueAccountId ? String(body.revenueAccountId) : null,
-        isActive: body.isActive !== undefined ? Boolean(body.isActive) : true,
         purchasePrice:
           body.purchasePrice !== undefined ? Number(body.purchasePrice || 0) : Number(existingItem?.purchasePrice ?? 0),
         dispatchCost:
@@ -611,10 +554,8 @@ async function upsertItem(req: NextRequest) {
         isActive: body.isActive !== undefined ? Boolean(body.isActive) : (existingItem?.isActive ?? true),
       };
 
-      const item = body.id
       const item = existingItem
         ? await tx.inventoryItem.update({
-          where: { id: String(body.id) },
           where: { id: existingItem.id },
           data: itemData,
         })
@@ -624,12 +565,10 @@ async function upsertItem(req: NextRequest) {
           create: itemData,
         });
 
-      if (body.imageUrl !== undefined && item.imageUrl) {
       if (body.imageUrl !== undefined) {
         await tx.portalCatalogBoardItem
           .updateMany({
             where: { inventoryItemId: item.id },
-            data: { imageUrl: item.imageUrl },
             data: { imageUrl: item.imageUrl ?? null },
           })
           .catch(() => null);
@@ -687,10 +626,8 @@ async function upsertItem(req: NextRequest) {
         }
       }
 
-      // 5b. Record opening stock balance & movement if openingQty > 0 on creation
       // 5b. Record opening stock balance & movement on creation (ensure baseline StockBalance even if 0)
       const openingQty = Number(body.openingQty || 0);
-      if (!body.id && Number.isFinite(openingQty) && openingQty > 0) {
       if (!existingItem) {
         const whId =
           defaultWarehouseId ||
@@ -708,24 +645,8 @@ async function upsertItem(req: NextRequest) {
               data: {
                 itemId: item.id,
                 warehouseId: whId,
-                qtyOnHandBase: openingQty,
                 qtyOnHandBase: initQty,
                 avgUnitCostBase: unitCostBase,
-              },
-            });
-            await tx.stockMovement.create({
-              data: {
-                itemId: item.id,
-                warehouseId: whId,
-                movementType: "OPENING",
-                enteredQty: openingQty,
-                enteredUnitId: baseUnitId,
-                factorToBase: 1,
-                baseQtyDelta: openingQty,
-                unitCostBase,
-                referenceType: "ITEM_OPENING",
-                referenceId: item.id,
-                notes: "رصيد افتتاحي عند إنشاء الصنف",
               },
             });
             if (initQty > 0) {

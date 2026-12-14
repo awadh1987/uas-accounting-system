@@ -139,6 +139,49 @@ export async function evaluateAndEnforceTrialStatus(rawTenantOrSlug?: string | n
   return row;
 }
 
+export async function registerPaidPermanentTenant(params: {
+  tenantId: string;
+  slug: string;
+  companyName: string;
+  nameAr?: string | null;
+  nameEn?: string | null;
+  plan?: string | null;
+}): Promise<void> {
+  const db = getTrialDb();
+  const normTenantId = normalizeTenantId(params.tenantId);
+  const normSlug = String(params.slug || normTenantId).trim().toLowerCase();
+  await db.tenantRegistry.upsert({
+    where: { tenantId: normTenantId },
+    create: {
+      tenantId: normTenantId,
+      slug: normSlug,
+      companyName: params.companyName,
+      nameAr: params.nameAr ?? params.companyName,
+      nameEn: params.nameEn ?? params.companyName,
+      plan: params.plan ?? null,
+      selectedPlan: params.plan ?? null,
+      schemaOrDb: normSlug,
+      status: "ACTIVE",
+      subscriptionStatus: "ACTIVE",
+      trialStartedAt: null,
+      trialEndsAt: null,
+      suspendedAt: null,
+      suspensionReason: null,
+    },
+    update: {
+      slug: normSlug,
+      plan: params.plan ?? undefined,
+      selectedPlan: params.plan ?? undefined,
+      status: "ACTIVE",
+      subscriptionStatus: "ACTIVE",
+      trialStartedAt: null,
+      trialEndsAt: null,
+      suspendedAt: null,
+      suspensionReason: null,
+    },
+  });
+}
+
 export async function activateTenantAfterPayment(params: {
   tenantIdOrSlug: string;
   planId: string;
