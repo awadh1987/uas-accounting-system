@@ -34,6 +34,7 @@ import { openExternalOrWhatsApp } from "@/lib/nativeBridge";
 import { extractSubdomainSlugFromHost } from "@/lib/tenant/tenantSlug";
 import type { LanguageCode, TabId, ThemeName, UasBootstrapState, UasUser } from "@/types/uas";
 import { SubscriptionSignup } from "@/components/SubscriptionSignup";
+import { MotionModeToggle, SlideIn, Tilt3DCard, type SlideDirection } from "@/components/SlideMotion";
 
 export type ClientPortalEntrySection =
   | "catalog"
@@ -250,7 +251,7 @@ export function LandingPage({
 
   return (
     <div
-      className="min-h-screen flex flex-col bg-[var(--bg-primary)] text-[var(--text-primary)]"
+      className="min-h-screen flex flex-col overflow-x-clip bg-[var(--bg-primary)] text-[var(--text-primary)]"
       style={
         profile?.brandColor
           ? (buildTenantAccentVars(profile.brandColor, theme === "dark" ? "dark" : "light") as React.CSSProperties)
@@ -384,6 +385,8 @@ export function LandingPage({
               </>
             )}
 
+            <MotionModeToggle lang={lang} />
+
             <button
               type="button"
               onClick={onToggleLang}
@@ -410,41 +413,50 @@ export function LandingPage({
         {/* Focused Hero Section */}
         <section className="max-w-7xl mx-auto px-4 sm:px-8 py-10 sm:py-14 grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
           <div className={`${profile?.showPublicVerify !== false ? "lg:col-span-7" : "lg:col-span-12 max-w-4xl"} space-y-6`}>
-            <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full accent-badge text-xs font-black">
-              <ShieldCheck className="w-4 h-4" />
-              <span>
+            <SlideIn direction="drop-bounce" immediate delayMs={40} durationMs={580}>
+              <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full accent-badge text-xs font-black">
+                <ShieldCheck className="w-4 h-4" />
+                <span>
+                  {isAr
+                    ? profile?.heroBadgeAr || "منصة تسويق منتجات القطاعات الزراعية الموحدة (UAS)"
+                    : profile?.heroBadgeEn || "UAS Agri Marketing — Unified Agricultural Products Marketing Platform"}
+                </span>
+              </div>
+            </SlideIn>
+
+            <SlideIn direction="curtain-up" immediate delayMs={120} durationMs={680}>
+              <h2 className="text-3xl sm:text-4xl lg:text-5xl font-black leading-tight tracking-tight">
                 {isAr
-                  ? profile?.heroBadgeAr || "منصة تسويق منتجات القطاعات الزراعية الموحدة (UAS)"
-                  : profile?.heroBadgeEn || "UAS Agri Marketing — Unified Agricultural Products Marketing Platform"}
-              </span>
-            </div>
+                  ? profile?.heroTitleAr || "إدارة محاسبية ومالية شاملة للمشاريع وسلاسل الإمداد"
+                  : profile?.heroTitleEn || "Comprehensive Enterprise Accounting & Supply Chain Platform"}
+              </h2>
+            </SlideIn>
 
-            <h2 className="text-3xl sm:text-4xl lg:text-5xl font-black leading-tight tracking-tight">
-              {isAr
-                ? profile?.heroTitleAr || "إدارة محاسبية ومالية شاملة للمشاريع وسلاسل الإمداد"
-                : profile?.heroTitleEn || "Comprehensive Enterprise Accounting & Supply Chain Platform"}
-            </h2>
-
-            <p className="text-sm sm:text-base text-slate-600 dark:text-slate-300 leading-relaxed max-w-2xl">
-              {isAr
-                ? profile?.heroSubtitleAr ||
-                "نظام مؤسسي متكامل يربط شجرة الحسابات خماسية المستويات بالعمليات والعملاء والموردين بدفتر أستاذ محكم وتقارير فورية وتوثيق إلكتروني."
-                : profile?.heroSubtitleEn ||
-                "Integrated double-entry general ledger connecting projects, supply chains, treasury, and partners with immutable audit trails and real-time financial statements."}
-            </p>
+            <SlideIn direction="blur-rise" immediate delayMs={200} durationMs={660}>
+              <p className="text-sm sm:text-base text-slate-600 dark:text-slate-300 leading-relaxed max-w-2xl">
+                {isAr
+                  ? profile?.heroSubtitleAr ||
+                  "نظام مؤسسي متكامل يربط شجرة الحسابات خماسية المستويات بالعمليات والعملاء والموردين بدفتر أستاذ محكم وتقارير فورية وتوثيق إلكتروني."
+                  : profile?.heroSubtitleEn ||
+                  "Integrated double-entry general ledger connecting projects, supply chains, treasury, and partners with immutable audit trails and real-time financial statements."}
+              </p>
+            </SlideIn>
 
             {welcomeNotice && (
-              <div className="p-3.5 rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-100/80 dark:bg-slate-800/70 text-xs font-bold text-slate-800 dark:text-slate-100 max-w-2xl">
-                {welcomeNotice}
-              </div>
+              <SlideIn direction="curtain-side" immediate delayMs={260} durationMs={620}>
+                <div className="p-3.5 rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-100/80 dark:bg-slate-800/70 text-xs font-bold text-slate-800 dark:text-slate-100 max-w-2xl">
+                  {welcomeNotice}
+                </div>
+              </SlideIn>
             )}
 
           </div>
 
           {/* Clean Public Voucher QR Verification Box */}
           {profile?.showPublicVerify !== false && (
-            <div className="lg:col-span-5">
-              <div className="card-surface rounded-3xl p-6 sm:p-7 shadow-xl border border-slate-200 dark:border-slate-800 space-y-4">
+            <SlideIn direction="perspective-rise" immediate delayMs={180} durationMs={720} className="lg:col-span-5">
+              <Tilt3DCard maxTiltDeg={5}>
+                <div className="card-surface rounded-3xl p-6 sm:p-7 shadow-xl border border-slate-200 dark:border-slate-800 space-y-4">
                 <div className="flex items-center gap-3">
                   <div className="w-11 h-11 rounded-2xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
                     <QrCode className="w-6 h-6" />
@@ -529,7 +541,8 @@ export function LandingPage({
                   </div>
                 )}
               </div>
-            </div>
+              </Tilt3DCard>
+            </SlideIn>
           )}
         </section>
 
@@ -552,6 +565,7 @@ export function LandingPage({
               const directoryBtnClass =
                 "min-h-[44px] px-4 py-2.5 rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-800/70 text-slate-800 dark:text-slate-100 text-xs font-extrabold inline-flex items-center justify-center gap-2 hover:border-emerald-500/60 hover:bg-slate-100 dark:hover:bg-slate-800 transition shadow-xs";
               return (
+                <SlideIn direction="curtain-up" durationMs={680}>
                 <div className="card-surface rounded-3xl p-6 sm:p-8 border border-slate-200 dark:border-slate-700/80 shadow-md space-y-6">
                   <div className="flex flex-wrap items-start justify-between gap-4">
                     <div className="space-y-2 max-w-2xl">
@@ -798,6 +812,7 @@ export function LandingPage({
                   </div>
 
                 </div>
+                </SlideIn>
               );
             })()}
           </section>
@@ -809,6 +824,7 @@ export function LandingPage({
             data-testid="root-active-tenants-section"
             className="max-w-7xl mx-auto px-4 sm:px-8 pb-10 space-y-5"
           >
+            <SlideIn direction="curtain-side" durationMs={600}>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h3 className="text-xl font-black">
@@ -824,6 +840,7 @@ export function LandingPage({
                 {activeTenants.length} {isAr ? "منشأة نشطة" : "Active Workspaces"}
               </span>
             </div>
+            </SlideIn>
 
             <div className="flex items-center justify-between gap-3">
               <input
@@ -851,39 +868,57 @@ export function LandingPage({
                     t.tenantUrl.toLowerCase().includes(q)
                   );
                 })
-                .map((tenant) => (
-                  <a
+                .map((tenant, idx) => {
+                  const tenantDirs: SlideDirection[] = [
+                    "from-bottom-left",
+                    "zoom-in",
+                    "from-bottom-right",
+                    "flip-3d-y",
+                    "swivel-3d",
+                    "flip-3d-x",
+                  ];
+                  return (
+                  <SlideIn
                     key={tenant.slug}
-                    href={tenant.tenantUrl}
-                    data-testid={`root-tenant-card-${tenant.slug}`}
-                    className="card-surface rounded-2xl p-5 border border-slate-200 dark:border-slate-800 hover:border-emerald-500/70 hover:shadow-lg transition flex flex-col justify-between gap-4 group uas-light-card"
+                    direction={tenantDirs[idx % tenantDirs.length]}
+                    delayMs={Math.min(320, (idx % 6) * 55)}
+                    className="h-full"
                   >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <div className="w-10 h-10 rounded-xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
-                          <Building2 className="w-5 h-5" />
-                        </div>
-                        <div className="min-w-0">
-                          <h4 className="font-black text-sm truncate group-hover:text-emerald-600 dark:group-hover:text-emerald-400 transition">
-                            {isAr ? tenant.nameAr : tenant.nameEn}
-                          </h4>
-                          <div className="text-[11px] font-mono text-slate-500 truncate">
-                            <bdi dir="ltr">{tenant.tenantUrl}</bdi>
+                    <Tilt3DCard maxTiltDeg={4.5} className="h-full">
+                      <a
+                        href={tenant.tenantUrl}
+                        data-testid={`root-tenant-card-${tenant.slug}`}
+                        className="card-surface rounded-2xl p-5 border border-slate-200 dark:border-slate-800 hover:border-emerald-500/70 hover:shadow-lg transition flex flex-col justify-between gap-4 group uas-light-card h-full"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <div className="w-10 h-10 rounded-xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                              <Building2 className="w-5 h-5" />
+                            </div>
+                            <div className="min-w-0">
+                              <h4 className="font-black text-sm truncate group-hover:text-emerald-600 dark:group-hover:text-emerald-400 transition">
+                                {isAr ? tenant.nameAr : tenant.nameEn}
+                              </h4>
+                              <div className="text-[11px] font-mono text-slate-500 truncate">
+                                <bdi dir="ltr">{tenant.tenantUrl}</bdi>
+                              </div>
+                            </div>
                           </div>
                         </div>
-                      </div>
-                    </div>
-                    <div className="flex items-center justify-between pt-3 border-t border-slate-100 dark:border-slate-800 text-xs">
-                      <span className="font-mono font-bold text-slate-400">
-                        <bdi dir="ltr">{tenant.slug}.qat.world</bdi>
-                      </span>
-                      <span className="px-3 py-1.5 rounded-xl accent-bg font-black inline-flex items-center gap-1.5">
-                        <Lock className="w-3 h-3" />
-                        <span>{isAr ? "دخول" : "Sign In"}</span>
-                      </span>
-                    </div>
-                  </a>
-                ))}
+                        <div className="flex items-center justify-between pt-3 border-t border-slate-100 dark:border-slate-800 text-xs">
+                          <span className="font-mono font-bold text-slate-400">
+                            <bdi dir="ltr">{tenant.slug}.qat.world</bdi>
+                          </span>
+                          <span className="px-3 py-1.5 rounded-xl accent-bg font-black inline-flex items-center gap-1.5">
+                            <Lock className="w-3 h-3" />
+                            <span>{isAr ? "دخول" : "Sign In"}</span>
+                          </span>
+                        </div>
+                      </a>
+                    </Tilt3DCard>
+                  </SlideIn>
+                  );
+                })}
             </div>
           </section>
         )}
@@ -892,81 +927,98 @@ export function LandingPage({
         {profile?.showPublicMetrics !== false && (
           <section className="max-w-7xl mx-auto px-4 sm:px-8 py-8">
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-              <div className="card-surface rounded-2xl p-5 space-y-1 border border-slate-200 dark:border-slate-800">
-                <div className="text-xs font-bold text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
-                  <Building2 className="w-4 h-4 text-emerald-600" />
-                  {isAr ? "المشاريع النشطة" : "Active Projects"}
-                </div>
-                <div className="text-2xl font-black text-emerald-600">
-                  {publicMetrics?.projects ?? state.projects.length}
-                </div>
-                <div className="text-[11px] text-slate-400 truncate">
-                  {isAr ? "مشاريع استثمارية وإنتاجية" : "Operational portfolios"}
-                </div>
-              </div>
+              <SlideIn direction="from-top-left" delayMs={0} className="h-full">
+                <Tilt3DCard maxTiltDeg={4} className="h-full">
+                  <div className="card-surface rounded-2xl p-5 space-y-1 border border-slate-200 dark:border-slate-800 h-full">
+                    <div className="text-xs font-bold text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+                      <Building2 className="w-4 h-4 text-emerald-600" />
+                      {isAr ? "المشاريع النشطة" : "Active Projects"}
+                    </div>
+                    <div className="text-2xl font-black text-emerald-600">
+                      {publicMetrics?.projects ?? state.projects.length}
+                    </div>
+                    <div className="text-[11px] text-slate-400 truncate">
+                      {isAr ? "مشاريع استثمارية وإنتاجية" : "Operational portfolios"}
+                    </div>
+                  </div>
+                </Tilt3DCard>
+              </SlideIn>
 
-              <div className="card-surface rounded-2xl p-5 space-y-1 border border-slate-200 dark:border-slate-800">
-                <div className="text-xs font-bold text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
-                  <TrendingUp className="w-4 h-4 text-indigo-600" />
-                  {isAr ? "إجمالي الأصول المسجلة" : "Ledger Assets"}
-                </div>
-                <div className="text-2xl font-black text-indigo-600">
-                  {fmtNum(publicMetrics?.totalAssets ?? 0)} YER
-                </div>
-                <div className="text-[11px] text-slate-400">
-                  {isAr ? "مطابقة لميزانية متزنة" : "100% Balanced Ledger"}
-                </div>
-              </div>
+              <SlideIn direction="zoom-in" delayMs={80} className="h-full">
+                <Tilt3DCard maxTiltDeg={4} className="h-full">
+                  <div className="card-surface rounded-2xl p-5 space-y-1 border border-slate-200 dark:border-slate-800 h-full">
+                    <div className="text-xs font-bold text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+                      <TrendingUp className="w-4 h-4 text-indigo-600" />
+                      {isAr ? "إجمالي الأصول المسجلة" : "Ledger Assets"}
+                    </div>
+                    <div className="text-2xl font-black text-indigo-600">
+                      {fmtNum(publicMetrics?.totalAssets ?? 0)} YER
+                    </div>
+                    <div className="text-[11px] text-slate-400">
+                      {isAr ? "مطابقة لميزانية متزنة" : "100% Balanced Ledger"}
+                    </div>
+                  </div>
+                </Tilt3DCard>
+              </SlideIn>
 
-              <div className="card-surface rounded-2xl p-5 space-y-1 border border-slate-200 dark:border-slate-800">
-                <div className="text-xs font-bold text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
-                  <Users className="w-4 h-4 text-amber-600" />
-                  {isAr ? "الموردون والعملاء" : "Partners & Clients"}
-                </div>
-                <div className="text-2xl font-black text-amber-600">
-                  {(publicMetrics?.vendors ?? 0) + (publicMetrics?.customers ?? 0)}
-                </div>
-                <div className="text-[11px] text-slate-400">
-                  {isAr ? "حسابات تفصيلية معتمدة" : "Subledger Accounts"}
-                </div>
-              </div>
+              <SlideIn direction="zoom-out-settle" delayMs={160} className="h-full">
+                <Tilt3DCard maxTiltDeg={4} className="h-full">
+                  <div className="card-surface rounded-2xl p-5 space-y-1 border border-slate-200 dark:border-slate-800 h-full">
+                    <div className="text-xs font-bold text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+                      <Users className="w-4 h-4 text-amber-600" />
+                      {isAr ? "الموردون والعملاء" : "Partners & Clients"}
+                    </div>
+                    <div className="text-2xl font-black text-amber-600">
+                      {(publicMetrics?.vendors ?? 0) + (publicMetrics?.customers ?? 0)}
+                    </div>
+                    <div className="text-[11px] text-slate-400">
+                      {isAr ? "حسابات تفصيلية معتمدة" : "Subledger Accounts"}
+                    </div>
+                  </div>
+                </Tilt3DCard>
+              </SlideIn>
 
-              <div className="card-surface rounded-2xl p-5 space-y-1 border border-slate-200 dark:border-slate-800">
-                <div className="text-xs font-bold text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
-                  <ShieldCheck className="w-4 h-4 text-emerald-600" />
-                  {isAr ? "توازن دفتر الأستاذ" : "GL Balance Integrity"}
-                </div>
-                <div className="text-2xl font-black text-emerald-600">
-                  {publicMetrics?.isLedgerBalanced === false ? "CHECK" : "Σ DR = Σ CR"}
-                </div>
-                <div className="text-[11px] text-slate-400">
-                  {fmtNum(publicMetrics?.totalRevenue ?? totalSalesFallback)} YER {isAr ? "إيرادات" : "Revenue"}
-                </div>
-              </div>
+              <SlideIn direction="from-top-right" delayMs={240} className="h-full">
+                <Tilt3DCard maxTiltDeg={4} className="h-full">
+                  <div className="card-surface rounded-2xl p-5 space-y-1 border border-slate-200 dark:border-slate-800 h-full">
+                    <div className="text-xs font-bold text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+                      <ShieldCheck className="w-4 h-4 text-emerald-600" />
+                      {isAr ? "توازن دفتر الأستاذ" : "GL Balance Integrity"}
+                    </div>
+                    <div className="text-2xl font-black text-emerald-600">
+                      {publicMetrics?.isLedgerBalanced === false ? "CHECK" : "Σ DR = Σ CR"}
+                    </div>
+                    <div className="text-[11px] text-slate-400">
+                      {fmtNum(publicMetrics?.totalRevenue ?? totalSalesFallback)} YER {isAr ? "إيرادات" : "Revenue"}
+                    </div>
+                  </div>
+                </Tilt3DCard>
+              </SlideIn>
             </div>
           </section>
         )}
 
         {/* Corporate Information Section */}
         <section className="max-w-7xl mx-auto px-4 sm:px-8 py-10 border-t border-slate-200/80 dark:border-slate-800">
-          <div className="card-surface rounded-3xl p-6 sm:p-8 grid grid-cols-1 lg:grid-cols-12 gap-6 items-center border border-slate-200 dark:border-slate-800">
-            <div className="lg:col-span-7 space-y-2.5">
-              <div className="text-xs font-black text-emerald-600 uppercase tracking-wider">
-                {isAr ? "عن المؤسسة والمنهج المالي" : "Governance & Enterprise Standards"}
-              </div>
-              <h3 className="text-xl font-black">
-                {legalName}
-              </h3>
-              <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-                {isAr
-                  ? profile?.aboutMissionAr ||
-                  "منظومة محاسبية وتخطيط موارد مؤسسية متقدمة تلتزم بأعلى معايير الرقابة والشفافية وتكامل العمليات المالية."
-                  : profile?.aboutMissionEn ||
-                  "Enterprise Resource Planning platform dedicated to rigorous financial governance, transparency, and operational excellence."}
-              </p>
-            </div>
+          <SlideIn direction="perspective-rise" durationMs={680}>
+            <div className="card-surface rounded-3xl p-6 sm:p-8 grid grid-cols-1 lg:grid-cols-12 gap-6 items-center border border-slate-200 dark:border-slate-800">
+              <SlideIn direction="from-left" delayMs={60} className="lg:col-span-7 space-y-2.5">
+                <div className="text-xs font-black text-emerald-600 uppercase tracking-wider">
+                  {isAr ? "عن المؤسسة والمنهج المالي" : "Governance & Enterprise Standards"}
+                </div>
+                <h3 className="text-xl font-black">
+                  {legalName}
+                </h3>
+                <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                  {isAr
+                    ? profile?.aboutMissionAr ||
+                    "منظومة محاسبية وتخطيط موارد مؤسسية متقدمة تلتزم بأعلى معايير الرقابة والشفافية وتكامل العمليات المالية."
+                    : profile?.aboutMissionEn ||
+                    "Enterprise Resource Planning platform dedicated to rigorous financial governance, transparency, and operational excellence."}
+                </p>
+              </SlideIn>
 
-            <div className="lg:col-span-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-2.5 text-xs">
+              <SlideIn direction="from-right" delayMs={140} className="lg:col-span-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-2.5 text-xs">
               {(profile?.contactPhone || profile?.phone) && (
                 <div className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-2xl bg-slate-100/70 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
                   <Phone className="w-4 h-4 text-emerald-600 shrink-0" />
@@ -993,8 +1045,9 @@ export function LandingPage({
                   </span>
                 </div>
               )}
+              </SlideIn>
             </div>
-          </div>
+          </SlideIn>
         </section>
 
         {!isTenantBranded && <SubscriptionSignup isAr={isAr} />}
