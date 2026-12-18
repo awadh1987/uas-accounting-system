@@ -411,8 +411,8 @@ export function TenantDevicesPanel({
             <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
             <span className="break-words">
               {isAr
-                ? "لوحة التحكم بأجهزة المنشأة وحوكمة المزامنة (Tenant Devices & Approval Queue)"
-                : "Tenant Devices Control Plane & 2nd+ Device Approval Queue"}
+                ? "لوحة التحكم بأجهزة المنشأة وحوكمة المزامنة (Workspace Devices & Approval Queue)"
+                : "Workspace Devices Control Plane & 2nd+ Device Approval Queue"}
             </span>
           </h3>
           <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
@@ -770,7 +770,7 @@ export function TenantDevicesPanel({
               : "Loading devices..."
             : isAr
               ? "لا توجد أجهزة مسجلة لهذه المنشأة بعد — سيتم تسجيل الأجهزة تلقائياً عند الاتصال أو المزامنة."
-              : "No devices registered for this tenant yet."}
+              : "No devices registered for this workspace yet."}
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-3">
@@ -845,7 +845,7 @@ export function TenantDevicesPanel({
                               {dev.tenantMismatch
                                 ? isAr
                                   ? "عدم تطابق المنشأة"
-                                  : "Tenant Mismatch"
+                                  : "Workspace Mismatch"
                                 : isAr
                                   ? "مفتاح ترخيص غير مطابق"
                                   : "License Key Mismatch"}
