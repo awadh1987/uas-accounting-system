@@ -1,10 +1,25 @@
 import { NextRequest, NextResponse } from "next/server";
+import { withTenantRoute } from "@/lib/prisma";
+import {
+  normalizeAccentId,
+  resolveServerContextEnvelope,
+  type ArabicAccentId,
+  type QatSubagentId,
+  type UnifiedActionChip,
+  type UnifiedExecutionTrace,
+  type UnifiedFollowUpChip,
+} from "@/lib/ai/contextEnvelope";
+import {
+  buildContextGroundedChips,
+  buildTeacherWalkthrough,
+  classifyQatSubagent,
+  isTeacherWalkthroughPrompt,
+  QAT_SUBAGENTS,
+} from "@/lib/ai/teacherSubagent";
 
 export const dynamic = "force-dynamic";
 
-type AccentId = "msa" | "ye-sanaani" | "ye-adeni" | "ye-hadhrami" | "ye-taizzi";
-
-const ACCENT_HINTS: Record<AccentId, string> = {
+const ACCENT_HINTS: Record<ArabicAccentId, string> = {
   msa: "Use warm, clear, modern Arabic (فصحى معاصرة ودودة) when replying in Arabic.",
   "ye-sanaani":
     "When replying in Arabic, naturally weave in light, warm, business-appropriate Sana'ani Yemeni phrasing (e.g., حياك الله، أبشر، تمام، مافيش مشكلة) while keeping agricultural ERP and accounting details crystal clear.",
@@ -16,13 +31,6 @@ const ACCENT_HINTS: Record<AccentId, string> = {
     "When replying in Arabic, naturally weave in light, approachable, business-appropriate Ta'izzi Yemeni phrasing (e.g., أهلاً وسهلاً، تمام، من عيوني، خطوة بخطوة) while keeping all details clear.",
 };
 
-interface FollowUpChip {
-  labelEn: string;
-  labelAr: string;
-  promptEn: string;
-  promptAr: string;
-}
-
 const stripMarkdown = (text: string): string =>
   text
     .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
@@ -31,119 +39,144 @@ const stripMarkdown = (text: string): string =>
     .trim()
     .slice(0, 950);
 
-const defaultFollowUps = (accent: AccentId): FollowUpChip[] => [
-  {
-    labelEn: "Harvests & batch tracking",
-    labelAr: "تتبع المحاصيل والدفعات",
-    promptEn: "How does UAS Agri (qat.world) manage harvest batches, grading, and daily settlements?",
-    promptAr: "كيف يدير نظام UAS Agri (qat.world) دفعات المحاصيل والفرز والتسويات اليومية؟",
-  },
-  {
-    labelEn: "Ledger & branch accounting",
-    labelAr: "دفتر الأستاذ والفروع",
-    promptEn: "Explain multi-branch general ledger accounting, treasury, and claims/returns workflows.",
-    promptAr: "اشرح لي نظام دفتر الأستاذ متعدد الفروع والخزينة وإدارة المطالبات والمرتجعات.",
-  },
-  accent === "msa"
-    ? {
-        labelEn: "Ask in Yemeni Arabic",
-        labelAr: "تحدث باللهجة اليمنية",
-        promptEn: "كلّمني باللهجة اليمنية واشرح لي كيف يسهل نظام UAS إدارة المحاصيل والمحاسبة.",
-        promptAr: "كلّمني باللهجة اليمنية واشرح لي كيف يسهل نظام UAS إدارة المحاصيل والمحاسبة.",
-      }
-    : {
-        labelEn: "Claims & returns flow",
-        labelAr: "المطالبات والمرتجعات",
-        promptEn: "Walk me through recording agricultural claims, returns, and supplier settlements.",
-        promptAr: "اشرح لي خطوات تسجيل المطالبات والمرتجعات وتسوية حسابات الموردين والمزارعين.",
-      },
-];
-
-function buildFallbackReply(
-  userText: string,
-  isAr: boolean,
-  accent: AccentId,
-  turnCount: number
-) {
-  const lower = userText.toLowerCase();
-  if (/harvest|batch|agri|farm|claim|return|محصول|حصاد|مزرع|دفعة|مطالب|مرتجع/.test(lower)) {
-    const reply = isAr
-      ? "يوفر نظام **UAS Agri (qat.world)** أدوات متخصصة لإدارة العمليات الزراعية والتسويق:\n\n- **دفعات الحصاد والاستحواذ:** تسجيل المزارع والدفعات والكميات وتوزيعها على الفروع ونقاط البيع.\n- **إدارة المطالبات والمرتجعات:** توثيق التالف أو الفروق والخصومات بشفافية مع أثر محاسبي منظم.\n- **تسوية المزارعين والموردين:** كشوف حسابات يومية واضحة بعملات متعددة.\n\nهل تحتاج مساعدة في إعداد دورة الحصاد أم تسجيل المطالبات والمرتجعات؟"
-      : "**UAS Agri (qat.world)** provides dedicated tools for agricultural marketing & enterprise operations:\n\n- **Harvest & Acquisition Batches:** Track farm lots, grades, quantities, and branch distribution.\n- **Claims & Returns Management:** Log adjustments and returns transparently with structured ledger impact.\n- **Grower & Supplier Settlements:** Clear daily statements across branches and currencies.\n\nWould you like guidance on harvest batches or claims/returns workflows?";
-    return {
-      reply,
-      speechFriendlyReply: stripMarkdown(reply),
-      followUpChips: defaultFollowUps(accent),
-    };
-  }
-  if (/ledger|account|tax|treasury|invoice|branch|محاسب|دفتر|خزين|ضريب|فاتور|فرع/.test(lower)) {
-    const reply = isAr
-      ? "يضم **UAS Enterprise ERP** منظومة محاسبية وخزينة متكاملة:\n\n- **دفتر الأستاذ العام وميزان المراجعة:** قيود مزدوجة تلقائية من المبيعات والمشتريات والمرتجعات.\n- **الخزينة والبنوك:** متابعة الصناديق والتحويلات وتسوية الشيكات الآجلة.\n- **تعدد الفروع والعملات:** تقارير أداء موحدة أو لكل فرع على حدة.\n\n*تنبيه: هذه معلومات إرشادية تشغيلية فقط — يُرجى مراجعة محاسب قانوني معتمد للإقرارات الضريبية أو الالتزامات القانونية.*"
-      : "**UAS Enterprise ERP** includes full multi-branch accounting and treasury:\n\n- **General Ledger & Trial Balance:** Automated double-entry postings from sales, purchases, and returns.\n- **Treasury & Cash Control:** Manage cash boxes, bank reconciliations, and transfers.\n- **Multi-Branch Reporting:** Consolidated and branch-level financial views.\n\n*Note: Guidance is informational ERP support only — please verify statutory tax, accounting, and legal filings with a certified accountant.*";
-    return {
-      reply,
-      speechFriendlyReply: stripMarkdown(reply),
-      followUpChips: defaultFollowUps(accent),
-    };
-  }
-  if (turnCount > 0) {
-    const reply = isAr
-      ? `فهمت استفسارك بخصوص **${userText.slice(0, 60)}**.\n\nيمكنني إرشادك داخل **UAS (qat.world)** حول **دفعات المحاصيل والفرز**، أو **المطالبات والمرتجعات**، أو **دفتر الأستاذ والخزينة متعدد الفروع**. ما الجزء الذي تود البدء به؟`
-      : `Got it — regarding **${userText.slice(0, 60)}**, I can walk you through **harvest batches**, **claims & returns**, or **multi-branch ledger & treasury** in **UAS (qat.world)**. Which workflow should we focus on?`;
-    return {
-      reply,
-      speechFriendlyReply: stripMarkdown(reply),
-      followUpChips: defaultFollowUps(accent),
-    };
-  }
-  const greetAr =
-    accent !== "msa"
-      ? "حياك الله يا غالي! أهلاً بك في المساعد الذكي لمنصة **UAS Agri (qat.world)**."
-      : "أهلاً بك! أنا المساعد الذكي لمنصة **UAS Agri (qat.world)** للمحاسبة المؤسسية وإدارة العمليات الزراعية.";
-  const reply = isAr
-    ? `${greetAr}\n\nأقدر أساعدك في:\n- **دفعات المحاصيل والحصاد** وتوزيع الفروع\n- **دفتر الأستاذ العام والخزينة** والفوترة متعددة العملات\n- **المطالبات والمرتجعات** وتسويات الموردين\n\nكيف أقدر أخدمك اليوم؟`
-    : "Hi there! I'm the **UAS Agri (qat.world)** AI Concierge for agricultural operations & enterprise accounting.\n\nI can help with:\n- **Harvest & Batch Operations** across branches\n- **General Ledger, Treasury & Multi-Currency Invoicing**\n- **Claims, Returns & Supplier Settlements**\n\nHow can I assist you today?";
-  return {
-    reply,
-    speechFriendlyReply: stripMarkdown(reply),
-    followUpChips: defaultFollowUps(accent),
-  };
-}
-
-export async function POST(req: NextRequest) {
+export const POST = withTenantRoute(async function POST(req: NextRequest) {
   try {
     const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
     const rawHistory = Array.isArray(body.history) ? body.history : [];
     const message = String(body.message ?? "").trim().slice(0, 2500);
-    const uiLang = body.uiLang === "en" ? "en" : "ar";
-    const accentRaw = String(body.voiceAccent ?? "msa") as AccentId;
-    const accent: AccentId = accentRaw in ACCENT_HINTS ? accentRaw : "msa";
+    const uiLang: "ar" | "en" = body.uiLang === "en" ? "en" : "ar";
+    const accent = normalizeAccentId(body.voiceAccent ?? body.dialect ?? "ye-sanaani");
     const slangHint = String(body.slangHint ?? "").trim().slice(0, 400);
+    const teacherMode = body.teacherMode === true || body.subagent === "teacher_ai";
+    const requestedSubagent =
+      typeof body.subagent === "string" && body.subagent in QAT_SUBAGENTS
+        ? (body.subagent as QatSubagentId)
+        : undefined;
 
     const hasAr = /[\u0600-\u06FF]/.test(message);
     const hasEn = /[A-Za-z]/.test(message);
     const isAr = hasAr ? true : hasEn ? false : uiLang === "ar";
 
-    const apiKey = (process.env.GEMINI_API_KEY || "").trim();
-    if (!apiKey) {
-      return NextResponse.json(
-        buildFallbackReply(message || "hello", isAr, accent, rawHistory.length)
+    const envelope = await resolveServerContextEnvelope(req, {
+      route: typeof body.activeRoute === "string" ? body.activeRoute : "/",
+      screen: typeof body.activeScreen === "string" ? body.activeScreen : undefined,
+      locale: isAr ? "ar" : "en",
+      dialect: accent,
+      currency: typeof body.currency === "string" ? body.currency : "YER",
+    });
+
+    const classification = classifyQatSubagent(
+      message,
+      envelope,
+      teacherMode ? "teacher_ai" : requestedSubagent
+    );
+    const activeSubagent = classification.subagent;
+    const subMeta = QAT_SUBAGENTS[activeSubagent];
+    const baseChips = buildContextGroundedChips(envelope, accent);
+
+    const looksLikeInternalMutation =
+      /(?:رحّل|ترحيل|احذف|تعديل\s+قيد|سند\s+صرف|إقفال\s+فترة|post\s+journal|delete\s+batch|lock\s+period)/i.test(
+        message
       );
+    if (looksLikeInternalMutation && !envelope.canDraftFinancials) {
+      const replyAr =
+        envelope.actorType === "visitor"
+          ? `هذا الإجراء يتطلب تسجيل الدخول كمشغّل داخل مساحة العمل (**${envelope.workspaceLabel}**). كـ **زائر** أستطيع إرشادك خطوة بخطوة عبر **المعلم الذكي** حول دفعات المحاصيل، مطالبات الجودة، وبوابة تأكيد القيود.`
+          : `صلاحيتك الحالية (**${envelope.displayRoleAr}**) مخصصة للعرض وطلباتك الخاصة فقط، ولا تسمح بترحيل قيود محاسبية داخلية.`;
+      const replyEn =
+        envelope.actorType === "visitor"
+          ? `That action requires signing in as a workspace operator in **${envelope.workspaceLabel}**. As a **Visitor**, I can guide you step by step with **Teacher AI** on harvest batches, quality claims, and the confirmation gate.`
+          : `Your current role (**${envelope.displayRoleEn}**) is scoped to your own records and read-only guidance, so internal ledger mutations are disabled.`;
+
+      const executionTrace: UnifiedExecutionTrace = {
+        intent: "rbac_scope_guard",
+        subagent: "teacher_ai",
+        subagentLabelAr: QAT_SUBAGENTS.teacher_ai.labelAr,
+        subagentLabelEn: QAT_SUBAGENTS.teacher_ai.labelEn,
+        targetRouteOrModal: envelope.activeRoute,
+        parameters: { requestedAction: "financial_mutation", allowed: false },
+        safetyTier: "restricted_denied",
+        identityScope: `${envelope.displayRoleEn} (${envelope.actorType})`,
+        workspaceScope: `${envelope.workspaceLabel} · ${envelope.activeScreen}`,
+      };
+      const reply = isAr ? replyAr : replyEn;
+      return NextResponse.json({
+        reply,
+        speechFriendlyReply: stripMarkdown(reply),
+        subagent: "teacher_ai",
+        subagentLabelAr: QAT_SUBAGENTS.teacher_ai.labelAr,
+        subagentLabelEn: QAT_SUBAGENTS.teacher_ai.labelEn,
+        followUpChips: baseChips.followUpChips,
+        actionChips: baseChips.actionChips,
+        executionTrace,
+        contextEnvelope: envelope,
+      });
+    }
+
+    const apiKey = (process.env.GEMINI_API_KEY || "").trim();
+    const teacherPlan = buildTeacherWalkthrough(message, envelope);
+    if ((teacherMode || isTeacherWalkthroughPrompt(message)) && (!apiKey || message.length < 180)) {
+      const reply = isAr ? teacherPlan.replyAr : teacherPlan.replyEn;
+      return NextResponse.json({
+        reply,
+        speechFriendlyReply: stripMarkdown(reply),
+        subagent: teacherPlan.subagent,
+        subagentLabelAr: QAT_SUBAGENTS[teacherPlan.subagent].labelAr,
+        subagentLabelEn: QAT_SUBAGENTS[teacherPlan.subagent].labelEn,
+        followUpChips: teacherPlan.followUpChips.slice(0, 3),
+        actionChips: teacherPlan.actionChips.slice(0, 3),
+        executionTrace: teacherPlan.executionTrace,
+        contextEnvelope: envelope,
+      });
+    }
+
+    if (!apiKey) {
+      const reply = isAr ? teacherPlan.replyAr : teacherPlan.replyEn;
+      return NextResponse.json({
+        reply,
+        speechFriendlyReply: stripMarkdown(reply),
+        subagent: activeSubagent,
+        subagentLabelAr: subMeta.labelAr,
+        subagentLabelEn: subMeta.labelEn,
+        followUpChips: baseChips.followUpChips.slice(0, 3),
+        actionChips: baseChips.actionChips.slice(0, 3),
+        executionTrace: {
+          ...teacherPlan.executionTrace,
+          subagent: activeSubagent,
+          subagentLabelAr: subMeta.labelAr,
+          subagentLabelEn: subMeta.labelEn,
+        },
+        contextEnvelope: envelope,
+      });
     }
 
     const accentGuide = `${ACCENT_HINTS[accent]} ${slangHint}`.trim();
-    const systemPrompt = `You are the warm, intelligent, human-like AI Concierge for **UAS Agri Marketing & Enterprise ERP (qat.world)** — a unified platform for Agricultural Products Marketing, Harvest & Batch Tracking, Claims/Returns Management, Multi-Branch General Ledger Accounting, Treasury, and Client Portals.
+    const systemPrompt = `You are the unified, warm, collaborator-style AI Assistant & **Teacher AI (المعلم الذكي)** for **UAS Agri (qat.world)** — Agricultural Harvest Batches, Freshness & Expiry Grounding, Quality Claims & Returns, Multi-Branch General Ledger & Treasury, and Seasonal/Regional Reports.
+
+=== VERIFIED SERVER CONTEXT ENVELOPE ===
+- Actor Type: ${envelope.actorType} (${envelope.displayRoleEn} / ${envelope.displayRoleAr})
+- Workspace: ${envelope.workspaceLabel} (NEVER expose the word "tenant"; use "Workspace" / "مساحة العمل")
+- Active Route / Screen: ${envelope.activeRoute} (${envelope.activeScreenLabelEn} / ${envelope.activeScreenLabelAr})
+- Active Subagent: ${activeSubagent} (${subMeta.labelEn} / ${subMeta.labelAr})
+- Allowed Subagents: ${envelope.allowedSubagents.join(", ")}
+- Privacy Scope: ${envelope.privacyScope}
+- Currency & Units: ${envelope.currency} | Units: ${envelope.units.join(", ")}
+- Posting Gate: MANDATORY ("بوابة تأكيد القيود"). Never auto-commit financial/DB writes.
+
+=== DOMAIN BEST PRACTICES ===
+- Harvest/batch freshness & expiry grounding, grading, and shrinkage checks.
+- Quality-claim evidence checklists (photos + 5 MB / 15s HD-first video proofs).
+- Seasonal and regional reporting shortcuts.
+- Teacher AI style: warm, grounded collaborator check-ins with clear numbered steps.
 
 === RULES ===
-1. Be genuinely helpful, concise, and conversational (Gemini-style).
-2. NEVER repeat a canned welcome greeting mid-conversation. Use full conversation history to answer follow-ups naturally.
-3. Format replies cleanly with short paragraphs, **bold** highlights, and 2–4 concise bullets (\`- ...\`).
-4. Language & Dialect: Reply in the user's language (Arabic or English). ${accentGuide}
-5. Domain Safety Guardrail: Provide informational ERP & operational software guidance only. Never give certified financial, tax, statutory accounting, or legal guarantees; remind users to verify statutory tax, accounting, or legal filings with a certified accountant or advisor.
-6. Return ONLY valid JSON matching:
+1. Reply in the user's language (Arabic or English). ${accentGuide}
+2. NEVER repeat a canned welcome greeting mid-conversation.
+3. Return ONLY valid JSON:
 {
-  "reply": "Markdown-formatted natural response",
+  "reply": "Markdown-formatted response",
   "speechFriendlyReply": "Plain-text spoken version without markdown symbols",
+  "intent": "short_snake_case_intent",
   "followUpChips": [
     {"labelEn": "2-5 word chip", "labelAr": "نص مختصر", "promptEn": "Follow-up in English", "promptAr": "سؤال متابعة بالعربية"}
   ]
@@ -162,20 +195,17 @@ export async function POST(req: NextRequest) {
         contents.push({ role, parts: [{ text: txt }] });
       }
     }
-    if (contents.length > 0 && contents[0].role === "model") {
-      contents.shift();
-    }
+    if (contents.length > 0 && contents[0].role === "model") contents.shift();
 
     const currentParts: Array<Record<string, unknown>> = [
       {
         text:
           message ||
           (isAr
-            ? "يرجى تحليل الملف أو المستند المرفق وتلخيص النقاط الأساسية."
-            : "Please analyze the attached file or document and summarize key details."),
+            ? "يرجى تحليل الملف المرفق وتقديم ملخص عملي."
+            : "Please analyze the attached file and provide a concise summary."),
       },
     ];
-
     const attachments = Array.isArray(body.attachments) ? body.attachments.slice(0, 2) : [];
     for (const att of attachments) {
       if (!att || typeof att !== "object") continue;
@@ -185,14 +215,19 @@ export async function POST(req: NextRequest) {
         currentParts.push({ inlineData: { mimeType: m[1], data: m[2] } });
       }
     }
-
     if (contents.length > 0 && contents[contents.length - 1].role === "user") {
       contents[contents.length - 1].parts.push(...currentParts);
     } else {
       contents.push({ role: "user", parts: currentParts });
     }
 
-    for (const model of ["gemini-3.8-flash", "gemini-3.5-flash-lite"]) {
+    const modelChain = [
+      process.env.UAS_GEMINI_FAST_MODEL?.trim() || "gemini-2.5-flash",
+      "gemini-2.5-flash",
+      "gemini-2.0-flash",
+    ].filter((v, idx, arr) => Boolean(v) && arr.indexOf(v) === idx);
+
+    for (const model of modelChain) {
       try {
         const resp = await fetch(
           `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
@@ -204,8 +239,8 @@ export async function POST(req: NextRequest) {
               contents,
               generationConfig: {
                 responseMimeType: "application/json",
-                temperature: 0.65,
-                maxOutputTokens: 850,
+                temperature: 0.6,
+                maxOutputTokens: 900,
               },
             }),
             signal: AbortSignal.timeout(15000),
@@ -226,17 +261,41 @@ export async function POST(req: NextRequest) {
         const parsed = JSON.parse(rawText) as {
           reply?: string;
           speechFriendlyReply?: string;
-          followUpChips?: FollowUpChip[];
+          intent?: string;
+          followUpChips?: UnifiedFollowUpChip[];
         };
         if (parsed.reply && parsed.reply.trim()) {
           const chips = Array.isArray(parsed.followUpChips)
             ? parsed.followUpChips.filter((c) => c && (c.labelEn || c.labelAr)).slice(0, 3)
             : [];
+          const actionChips: UnifiedActionChip[] =
+            activeSubagent === "teacher_ai" ? teacherPlan.actionChips : baseChips.actionChips;
+          const executionTrace: UnifiedExecutionTrace = {
+            intent: String(parsed.intent || activeSubagent).slice(0, 64),
+            subagent: activeSubagent,
+            subagentLabelAr: subMeta.labelAr,
+            subagentLabelEn: subMeta.labelEn,
+            targetRouteOrModal: envelope.activeRoute,
+            parameters: { model, accent, screen: envelope.activeScreen, currency: envelope.currency },
+            safetyTier:
+              activeSubagent === "teacher_ai"
+                ? "guided_walkthrough"
+                : envelope.canDraftFinancials
+                ? "draft_with_confirmation_gate"
+                : "read_only",
+            identityScope: `${envelope.displayRoleEn} (${envelope.actorType})`,
+            workspaceScope: `${envelope.workspaceLabel} · ${envelope.activeScreen}`,
+          };
           return NextResponse.json({
             reply: parsed.reply.trim(),
-            speechFriendlyReply:
-              parsed.speechFriendlyReply?.trim() || stripMarkdown(parsed.reply),
-            followUpChips: chips.length >= 2 ? chips : defaultFollowUps(accent),
+            speechFriendlyReply: parsed.speechFriendlyReply?.trim() || stripMarkdown(parsed.reply),
+            subagent: activeSubagent,
+            subagentLabelAr: subMeta.labelAr,
+            subagentLabelEn: subMeta.labelEn,
+            followUpChips: chips.length >= 2 ? chips : baseChips.followUpChips.slice(0, 3),
+            actionChips: actionChips.slice(0, 3),
+            executionTrace,
+            contextEnvelope: envelope,
           });
         }
       } catch {
@@ -244,10 +303,24 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    return NextResponse.json(
-      buildFallbackReply(message || "hello", isAr, accent, rawHistory.length)
-    );
-  } catch {
-    return NextResponse.json(buildFallbackReply("hello", true, "msa", 0));
+    const fallbackReply = isAr ? teacherPlan.replyAr : teacherPlan.replyEn;
+    return NextResponse.json({
+      reply: fallbackReply,
+      speechFriendlyReply: stripMarkdown(fallbackReply),
+      subagent: activeSubagent,
+      subagentLabelAr: subMeta.labelAr,
+      subagentLabelEn: subMeta.labelEn,
+      followUpChips: baseChips.followUpChips.slice(0, 3),
+      actionChips: baseChips.actionChips.slice(0, 3),
+      executionTrace: teacherPlan.executionTrace,
+      contextEnvelope: envelope,
+    });
+  } catch (err) {
+    console.error("POST /api/ai/concierge-chat error:", err);
+    return NextResponse.json({
+      reply: "أهلاً بك في المساعد الذكي لمنصة **UAS Agri (qat.world)**. حدث تعثر مؤقت — أعد المحاولة الآن وسأكون معك خطوة بخطوة.",
+      followUpChips: [],
+      actionChips: [],
+    });
   }
-}
+});

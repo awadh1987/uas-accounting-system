@@ -15,11 +15,13 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Compass,
   Cpu,
   CreditCard,
   Edit3,
   ExternalLink,
   FileText,
+  GraduationCap,
   Headphones,
   HelpCircle,
   Image as ImageIcon,
@@ -118,6 +120,19 @@ import {
   saveActiveThreadMessages,
 } from "@/lib/ai/conversationArchiveEngine";
 import {
+  ACCENT_ORDER,
+  ACCENT_STORAGE_KEY,
+  ACCENT_UI_PROFILES,
+  SCREEN_LABEL_MAP,
+  normalizeAccentId,
+  type ArabicAccentId,
+  type QatSubagentId,
+  type UnifiedActionChip,
+  type UnifiedContextEnvelope,
+  type UnifiedExecutionTrace,
+  type UnifiedFollowUpChip,
+} from "@/lib/ai/unifiedTypes";
+import {
   buildCopilotGreetingFallback,
   splitTextForSequentialSpeech,
   type CopilotDialectMode,
@@ -213,6 +228,85 @@ interface CopilotAgentResponse extends Partial<UasAgentToolResult> {
   forgottenEntries?: CopilotMemoryEntry[];
   appliedMemoriesCount?: number;
   visionExtraction?: VisionExtractionMetadata;
+  subagent?: QatSubagentId;
+  subagentLabelAr?: string;
+  subagentLabelEn?: string;
+  followUpChips?: UnifiedFollowUpChip[];
+  actionChips?: UnifiedActionChip[];
+  executionTrace?: UnifiedExecutionTrace;
+  contextEnvelope?: UnifiedContextEnvelope;
+}
+
+function renderCopilotInline(text: string): React.ReactNode[] {
+  return text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g).map((part, i) => {
+    if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
+      return (
+        <strong key={i} className="font-bold">
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
+      return (
+        <code key={i} className="px-1 py-0.5 rounded bg-black/10 dark:bg-white/15 font-mono text-[0.88em]">
+          {part.slice(1, -1)}
+        </code>
+      );
+    }
+    return <span key={i}>{part}</span>;
+  });
+}
+
+function renderCopilotMarkdown(text: string): React.ReactNode {
+  const lines = String(text || "").replace(/\r\n/g, "\n").split("\n");
+  const blocks: React.ReactNode[] = [];
+  let paras: string[] = [];
+  let bullets: string[] = [];
+  const flushP = (k: string) => {
+    if (!paras.length) return;
+    const c = paras.join("\n").trim();
+    paras = [];
+    if (c) {
+      blocks.push(
+        <p key={k} dir="auto" style={{ unicodeBidi: "plaintext" }} className="whitespace-pre-wrap break-words leading-relaxed">
+          {renderCopilotInline(c)}
+        </p>
+      );
+    }
+  };
+  const flushB = (k: string) => {
+    if (!bullets.length) return;
+    const items = [...bullets];
+    bullets = [];
+    blocks.push(
+      <ul key={k} className="list-disc ps-4 space-y-1 marker:text-emerald-600 dark:marker:text-emerald-400">
+        {items.map((it, idx) => (
+          <li key={idx} dir="auto" style={{ unicodeBidi: "plaintext" }} className="break-words leading-relaxed">
+            {renderCopilotInline(it)}
+          </li>
+        ))}
+      </ul>
+    );
+  };
+  lines.forEach((line, idx) => {
+    const t = line.trim();
+    if (!t) {
+      flushP(`p_${idx}`);
+      flushB(`b_${idx}`);
+      return;
+    }
+    const m = t.match(/^(?:[-*•]|\d+[.)])\s+(.+)$/);
+    if (m) {
+      flushP(`p_${idx}`);
+      bullets.push(m[1]);
+    } else {
+      flushB(`b_${idx}`);
+      paras.push(line);
+    }
+  });
+  flushP("p_end");
+  flushB("b_end");
+  return <div className="space-y-1.5">{blocks}</div>;
 }
 
 
@@ -427,6 +521,11 @@ export function UasAiCopilot({
   };
 
   useEffect(() => {
+    if (typeof window !== "undefined") {
+      (window as Window & { __UAS_COPILOT_MOUNTED__?: boolean }).__UAS_COPILOT_MOUNTED__ = true;
+      document.documentElement.dataset.uasPrimaryCopilot = "1";
+      window.dispatchEvent(new CustomEvent("uas:copilot-presence", { detail: { mounted: true } }));
+    }
     const handleToggle = () => {
       setIsMinimized(false);
       setOpen((v) => !v);
@@ -438,6 +537,11 @@ export function UasAiCopilot({
     window.addEventListener("uas:toggle-copilot", handleToggle);
     window.addEventListener("uas:open-copilot", handleOpen);
     return () => {
+      if (typeof window !== "undefined") {
+        (window as Window & { __UAS_COPILOT_MOUNTED__?: boolean }).__UAS_COPILOT_MOUNTED__ = false;
+        delete document.documentElement.dataset.uasPrimaryCopilot;
+        window.dispatchEvent(new CustomEvent("uas:copilot-presence", { detail: { mounted: false } }));
+      }
       window.removeEventListener("uas:toggle-copilot", handleToggle);
       window.removeEventListener("uas:open-copilot", handleOpen);
     };
@@ -459,6 +563,39 @@ export function UasAiCopilot({
       return typeof next === "function" ? (next as (p: CopilotDialectMode) => CopilotDialectMode)(base) : next;
     });
   }, []);
+  const [selectedAccent, setSelectedAccent] = useState<ArabicAccentId>(() => {
+    if (typeof window === "undefined") return "ye-sanaani";
+    try {
+      return normalizeAccentId(
+        window.localStorage.getItem(ACCENT_STORAGE_KEY) ||
+          window.localStorage.getItem("uas_copilot_dialect") ||
+          "ye-sanaani"
+      );
+    } catch {
+      return "ye-sanaani";
+    }
+  });
+  const [teacherMode, setTeacherMode] = useState(false);
+  const [contextEnvelope, setContextEnvelope] = useState<UnifiedContextEnvelope | null>(null);
+  const [contextFollowUpChips, setContextFollowUpChips] = useState<UnifiedFollowUpChip[]>([]);
+  const [contextActionChips, setContextActionChips] = useState<UnifiedActionChip[]>([]);
+
+  const handleSelectAccent = useCallback(
+    (nextAccent: ArabicAccentId) => {
+      setSelectedAccent(nextAccent);
+      const nextDialect: CopilotDialectMode = nextAccent === "msa" ? "msa" : "yemeni";
+      setDialect(nextDialect);
+      if (typeof window !== "undefined") {
+        try {
+          window.localStorage.setItem(ACCENT_STORAGE_KEY, nextAccent);
+          window.localStorage.setItem("uas_copilot_dialect", nextDialect);
+        } catch {
+          // ignore
+        }
+      }
+    },
+    [setDialect]
+  );
   const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
   const [speakingProgress, setSpeakingProgress] = useState<{ current: number; total: number } | null>(null);
   const [audioLoadingMsgId, setAudioLoadingMsgId] = useState<string | null>(null);
@@ -640,6 +777,43 @@ export function UasAiCopilot({
     () => diagnoseLiveSystemState(clientDiagnostics),
     [clientDiagnostics]
   );
+
+  useEffect(() => {
+    let cancelled = false;
+    const activeScreen = String(mergedWorkspaceContext.activeTab || "dashboard");
+    const params = new URLSearchParams({
+      route: `/${activeScreen}`,
+      screen: activeScreen,
+      lang: isAr ? "ar" : "en",
+      accent: selectedAccent,
+      currency: String(mergedWorkspaceContext.currency || "YER"),
+    });
+    fetch(`/api/ai/context?${params.toString()}`, {
+      cache: "no-store",
+      credentials: "include",
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then(
+        (
+          data: {
+            contextEnvelope?: UnifiedContextEnvelope;
+            followUpChips?: UnifiedFollowUpChip[];
+            actionChips?: UnifiedActionChip[];
+          } | null
+        ) => {
+          if (cancelled || !data) return;
+          if (data.contextEnvelope) setContextEnvelope(data.contextEnvelope);
+          if (Array.isArray(data.followUpChips)) setContextFollowUpChips(data.followUpChips.slice(0, 3));
+          if (Array.isArray(data.actionChips)) setContextActionChips(data.actionChips.slice(0, 3));
+        }
+      )
+      .catch(() => {
+        // Offline fallback handled locally
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [mergedWorkspaceContext.activeTab, mergedWorkspaceContext.currency, activeTenantSlug, isAr, selectedAccent]);
 
   const historyStorageKey = `uas_copilot_history_${currentUser?.id || "guest"}`;
 
@@ -902,6 +1076,28 @@ export function UasAiCopilot({
   }
 
   async function fetchGeminiSpeechChunk(chunkText: string): Promise<Blob | null> {
+    try {
+      const accentProfile = ACCENT_UI_PROFILES[selectedAccent];
+      const ttsRes = await fetch("/api/ai/concierge-tts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          text: chunkText.slice(0, 950),
+          voice: "Kore",
+          accent: selectedAccent,
+          ...(accentProfile.isYemeni ? { locale: "ar-YE" } : {}),
+        }),
+      });
+      if (ttsRes.ok) {
+        const ttsData = (await ttsRes.json().catch(() => ({}))) as { audioDataUrl?: string };
+        if (ttsData.audioDataUrl && ttsData.audioDataUrl.startsWith("data:")) {
+          const blobRes = await fetch(ttsData.audioDataUrl);
+          if (blobRes.ok) return await blobRes.blob();
+        }
+      }
+    } catch {
+      // Fall through to /api/ai/speak
+    }
     try {
       const res = await fetch("/api/ai/speak", {
         method: "POST",
@@ -1952,7 +2148,8 @@ export function UasAiCopilot({
   async function handleSendPrompt(
     overrideText?: string,
     baseMessages?: CopilotChatMessage[],
-    editedDraftContext?: string
+    editedDraftContext?: string,
+    subagentOverride?: QatSubagentId
   ) {
     const attachedImage = overrideText ? null : pendingVisionImage;
     const rawTypedPrompt = (overrideText ?? inputPrompt).trim();
@@ -2029,7 +2226,7 @@ export function UasAiCopilot({
           "📵 **Offline Notice:** Multimodal Vision OCR requires an online connection to `qat.world`. Your image reference was saved locally for linking upon sync, and you can type the receipt or harvest details directly in chat to stage a local draft.";
         if (rawTypedPrompt) {
           agentRes = await runUasAiAgent(rawTypedPrompt, {
-            user: currentUser ?? "SUPER_ADMIN",
+            user: currentUser ?? "EXTERNAL_AUDITOR",
             lang,
             state,
             workspaceContext: mergedWorkspaceContext,
@@ -2057,6 +2254,9 @@ export function UasAiCopilot({
               prompt,
               lang,
               dialect,
+              voiceAccent: selectedAccent,
+              teacherMode: teacherMode || subagentOverride === "teacher_ai",
+              subagent: subagentOverride,
               dialectLearningEnabled,
               workspaceContext: mergedWorkspaceContext,
               conversationHistory: historySnapshot,
@@ -2118,7 +2318,7 @@ export function UasAiCopilot({
 
       if (!agentRes) {
         agentRes = await runUasAiAgent(prompt, {
-          user: currentUser ?? "SUPER_ADMIN",
+          user: currentUser ?? "EXTERNAL_AUDITOR",
           lang,
           state,
           workspaceContext: mergedWorkspaceContext,
@@ -2151,7 +2351,16 @@ export function UasAiCopilot({
         escalationCard: agentRes.escalationCard,
         learnedEvents: agentRes.learnedEvents,
         visionExtraction: agentRes.visionExtraction,
+        subagent: agentRes.subagent,
+        subagentLabelAr: agentRes.subagentLabelAr,
+        subagentLabelEn: agentRes.subagentLabelEn,
+        followUpChips: agentRes.followUpChips ?? contextFollowUpChips,
+        actionChips: agentRes.actionChips ?? contextActionChips,
+        executionTrace: agentRes.executionTrace,
       };
+      if (agentRes.contextEnvelope) {
+        setContextEnvelope(agentRes.contextEnvelope);
+      }
 
       if (agentRes.learnedEvents && agentRes.learnedEvents.length > 0) {
         void refreshTenantMemories();
@@ -2514,8 +2723,22 @@ export function UasAiCopilot({
   const effectiveIsMinimized = copilotHydrated ? isMinimized : false;
   const effectiveBriefingAlertsCount = copilotHydrated ? totalBriefingAlertsCount : 0;
 
+  const screenInfo = SCREEN_LABEL_MAP[String(activeTab || "dashboard").toLowerCase()] || {
+    ar: String(activeTab || "dashboard"),
+    en: String(activeTab || "dashboard"),
+  };
+  const workspaceDisplayName =
+    activeTenantSlug && activeTenantSlug !== "default" ? activeTenantSlug : "UAS Agri";
+  const liveContextBadge = contextEnvelope
+    ? isAr
+      ? contextEnvelope.badgeAr
+      : contextEnvelope.badgeEn
+    : isAr
+    ? `${currentUser?.role || "زائر"} · ${workspaceDisplayName} · ${screenInfo.ar}`
+    : `${currentUser?.role || "Visitor"} · ${workspaceDisplayName} · ${screenInfo.en}`;
+
   return (
-    <>
+    <div data-uas-primary-copilot="1">
       {/* Floating Copilot Trigger Pill or Minimized Handle */}
       {effectiveIsMinimized ? (
         <div
@@ -2645,10 +2868,12 @@ export function UasAiCopilot({
                       : "Online • Gemini"}
                   </span>
                 </div>
-                <div className="text-[10px] text-slate-300 truncate">
-                  {isAr
-                    ? `الدور: ${currentUser?.role || "زائر"} • الشاشة: ${activeTab} • المقاعد: ${clientDiagnostics.used_users}/${clientDiagnostics.max_users}`
-                    : `Role: ${currentUser?.role || "Guest"} • Tab: ${activeTab} • Seats: ${clientDiagnostics.used_users}/${clientDiagnostics.max_users}`}
+                <div
+                  data-testid="uas-ai-context-badge"
+                  className="text-[10px] text-emerald-200 font-semibold truncate"
+                  title={liveContextBadge}
+                >
+                  {liveContextBadge}
                 </div>
               </div>
             </div>
@@ -2667,6 +2892,46 @@ export function UasAiCopilot({
                   <span>{isAr ? "إيقاف" : "Stop"}</span>
                 </button>
               )}
+              <button
+                type="button"
+                data-testid="uas-ai-teacher-pill"
+                onClick={() => {
+                  const next = !teacherMode;
+                  setTeacherMode(next);
+                  if (next) {
+                    void handleSendPrompt(
+                      isAr
+                        ? `علّمني خطوة بخطوة كيفية العمل في شاشة ${screenInfo.ar} وإدارة الدفعات والمطالبات.`
+                        : `Teach me step by step how to work on the ${screenInfo.en} screen, harvest batches, and claims.`,
+                      undefined,
+                      undefined,
+                      "teacher_ai"
+                    );
+                  }
+                }}
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded-xl border text-[10px] font-black transition min-h-[32px] ${
+                  teacherMode
+                    ? "bg-amber-400 text-slate-950 border-amber-300"
+                    : "bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 border-amber-400/40"
+                }`}
+                title={isAr ? "تفعيل وضع المعلم الذكي خطوة بخطوة" : "Toggle Teacher AI Guided Co-Pilot"}
+              >
+                <GraduationCap className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">{isAr ? "المعلم الذكي" : "Teacher AI"}</span>
+              </button>
+              <select
+                data-testid="uas-ai-accent-select"
+                value={selectedAccent}
+                onChange={(e) => handleSelectAccent(e.target.value as ArabicAccentId)}
+                aria-label={isAr ? "اللهجة الصوتية" : "Voice dialect"}
+                className="max-w-[96px] truncate px-1.5 py-1 rounded-xl border border-white/15 bg-white/10 text-[10px] font-bold text-slate-100 min-h-[32px]"
+              >
+                {ACCENT_ORDER.map((id) => (
+                  <option key={id} value={id} className="text-slate-900">
+                    {isAr ? ACCENT_UI_PROFILES[id].shortAr : ACCENT_UI_PROFILES[id].shortEn}
+                  </option>
+                ))}
+              </select>
               <div className="relative" ref={headerActionsRef}>
                 <button
                   type="button"
@@ -3215,7 +3480,9 @@ export function UasAiCopilot({
                               )}
                             </div>
                           )}
-                          <div className="whitespace-pre-line leading-relaxed">{msg.text}</div>
+                          <div dir="auto" style={{ unicodeBidi: "plaintext" }}>
+                            {renderCopilotMarkdown(msg.text)}
+                          </div>
                         </div>
                       )}
 
@@ -3247,8 +3514,8 @@ export function UasAiCopilot({
                         </div>
                       )}
 
-                      {/* Collapsible Reasoning Trace */}
-                      {msg.reasoningTrace && msg.reasoningTrace.length > 0 && (
+                      {/* Collapsible Reasoning / Execution Trace */}
+                      {(msg.executionTrace || (msg.reasoningTrace && msg.reasoningTrace.length > 0)) && (
                         <div className="pt-1 border-t border-slate-200/70 dark:border-slate-700/70">
                           <button
                             type="button"
@@ -3268,8 +3535,8 @@ export function UasAiCopilot({
                             )}
                             <span>
                               {isAr
-                                ? `سلسلة التفكير والاستدلال المحاسبي (${msg.tierUsed || "tier3"})`
-                                : `Accounting Reasoning Trace (${msg.tierUsed || "tier3"})`}
+                                ? `تتبع الاستدلال والتنفيذ (${msg.executionTrace?.subagentLabelAr || msg.tierUsed || "tier3"})`
+                                : `Reasoning / Execution Trace (${msg.executionTrace?.subagentLabelEn || msg.tierUsed || "tier3"})`}
                             </span>
                           </button>
 
@@ -3278,7 +3545,17 @@ export function UasAiCopilot({
                               data-testid={`reasoning-trace-content-${msg.id}`}
                               className="mt-1.5 space-y-1.5 p-2.5 rounded-xl bg-white/90 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-700 text-[10px]"
                             >
-                              {msg.reasoningTrace.map((st) => (
+                              {msg.executionTrace && (
+                                <div className="space-y-0.5 font-mono text-slate-600 dark:text-slate-300 border-b border-slate-100 dark:border-slate-800 pb-1.5">
+                                  <div>Intent: {msg.executionTrace.intent}</div>
+                                  <div>Subagent: {isAr ? msg.executionTrace.subagentLabelAr : msg.executionTrace.subagentLabelEn}</div>
+                                  <div>Target: {msg.executionTrace.targetRouteOrModal}</div>
+                                  <div>Safety: {msg.executionTrace.safetyTier}</div>
+                                  <div>Identity: {msg.executionTrace.identityScope}</div>
+                                  <div>Workspace: {msg.executionTrace.workspaceScope}</div>
+                                </div>
+                              )}
+                              {msg.reasoningTrace?.map((st) => (
                                 <div key={st.step} className="space-y-0.5 border-b border-slate-100 dark:border-slate-800 last:border-0 pb-1">
                                   <div className="font-black text-emerald-700 dark:text-emerald-300 flex items-center gap-1">
                                     <Cpu className="w-3 h-3 shrink-0" />
@@ -3886,9 +4163,103 @@ export function UasAiCopilot({
                           </select>
                         </div>
                       )}
+                      {msg.role === "assistant" &&
+                        !busy &&
+                        msg.id === displayedMessages[displayedMessages.length - 1]?.id && (
+                          <div className="pt-2 space-y-1.5">
+                            {((msg.actionChips && msg.actionChips.length > 0)
+                              ? msg.actionChips
+                              : contextActionChips
+                            ).length > 0 && (
+                              <div className="flex flex-wrap gap-1.5">
+                                {((msg.actionChips && msg.actionChips.length > 0)
+                                  ? msg.actionChips
+                                  : contextActionChips
+                                )
+                                  .slice(0, 3)
+                                  .map((ac) => (
+                                    <button
+                                      key={ac.id}
+                                      type="button"
+                                      onClick={() => {
+                                        if (ac.kind === "open_screen" && ac.targetTab) {
+                                          onNavigateTab(ac.targetTab);
+                                          onToast(
+                                            isAr
+                                              ? `تم فتح شاشة: ${ac.labelAr}`
+                                              : `Opened screen: ${ac.labelEn}`
+                                          );
+                                          return;
+                                        }
+                                        const promptText = isAr
+                                          ? ac.promptAr || ac.labelAr
+                                          : ac.promptEn || ac.labelEn;
+                                        void handleSendPrompt(
+                                          promptText,
+                                          undefined,
+                                          undefined,
+                                          ac.kind === "next_step" ? "teacher_ai" : undefined
+                                        );
+                                      }}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-black bg-slate-900 dark:bg-emerald-600 text-white hover:bg-emerald-700 transition"
+                                    >
+                                      <Compass className="w-3 h-3" />
+                                      <span>{isAr ? ac.labelAr : ac.labelEn}</span>
+                                    </button>
+                                  ))}
+                              </div>
+                            )}
+
+                            {((msg.followUpChips && msg.followUpChips.length > 0)
+                              ? msg.followUpChips
+                              : contextFollowUpChips
+                            ).length > 0 && (
+                              <div className="flex flex-wrap gap-1.5">
+                                {((msg.followUpChips && msg.followUpChips.length > 0)
+                                  ? msg.followUpChips
+                                  : contextFollowUpChips
+                                )
+                                  .slice(0, 3)
+                                  .map((chip, chipIdx) => (
+                                    <button
+                                      key={chipIdx}
+                                      type="button"
+                                      onClick={() => {
+                                        if (chip.accentSwitch) handleSelectAccent(chip.accentSwitch);
+                                        void handleSendPrompt(
+                                          isAr ? chip.promptAr : chip.promptEn,
+                                          undefined,
+                                          undefined,
+                                          chip.subagent
+                                        );
+                                      }}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-200 border border-emerald-200 dark:border-emerald-800 hover:bg-emerald-100 transition"
+                                    >
+                                      <Sparkles className="w-2.5 h-2.5 opacity-80" />
+                                      <span>{isAr ? chip.labelAr : chip.labelEn}</span>
+                                    </button>
+                                  ))}
+                              </div>
+                            )}
+                          </div>
+                        )}
                     </div>
                   </div>
                 ))}
+                {busy && (
+                  <div
+                    data-testid="uas-ai-thinking-indicator"
+                    className="inline-flex items-center gap-2 px-3 py-2 rounded-2xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-600 dark:text-slate-300"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 text-emerald-600 animate-pulse" />
+                    <span className="inline-flex gap-1" aria-hidden="true">
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-bounce" style={{ animationDelay: "0ms" }} />
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-bounce" style={{ animationDelay: "150ms" }} />
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-bounce" style={{ animationDelay: "300ms" }} />
+                    </span>
+                    <span>{isAr ? "يفكّر ويكتب الرد..." : "Thinking..."}</span>
+                  </div>
+                )}
                 <div ref={chatEndRef} />
               </div>
 
@@ -5003,7 +5374,7 @@ export function UasAiCopilot({
           )}
         </div>
       )}
-    </>
+    </div>
   );
 }
 

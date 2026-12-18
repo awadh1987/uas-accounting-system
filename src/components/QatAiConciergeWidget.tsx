@@ -1,40 +1,39 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
+import { usePathname, useRouter } from "next/navigation";
 import {
+  ChevronDown,
+  ChevronUp,
+  Compass,
+  Cpu,
   FileText,
+  GraduationCap,
+  Headphones,
   Loader2,
   MessageSquare,
   Paperclip,
   Send,
+  ShieldCheck,
   Sparkles,
   Square,
   Volume2,
   VolumeX,
   X,
 } from "lucide-react";
+import {
+  ACCENT_ORDER,
+  ACCENT_STORAGE_KEY,
+  ACCENT_UI_PROFILES,
+  type ArabicAccentId,
+  type QatSubagentId,
+  type UnifiedActionChip,
+  type UnifiedContextEnvelope,
+  type UnifiedExecutionTrace,
+  type UnifiedFollowUpChip,
+} from "@/lib/ai/unifiedTypes";
 
-type ArabicAccentId = "msa" | "ye-sanaani" | "ye-adeni" | "ye-hadhrami" | "ye-taizzi";
 type SpeechLang = "ar" | "en";
-
-interface AccentProfile {
-  id: ArabicAccentId;
-  shortAr: string;
-  shortEn: string;
-  isYemeni: boolean;
-  locale: string;
-  rate: number;
-  pitch: number;
-  slangHint?: string;
-}
-
-interface FollowUpChip {
-  labelEn: string;
-  labelAr: string;
-  promptEn: string;
-  promptAr: string;
-  accentSwitch?: ArabicAccentId;
-}
 
 interface ChatAttachment {
   id: string;
@@ -48,100 +47,47 @@ interface ChatMessage {
   role: "user" | "assistant";
   text: string;
   attachments?: Array<{ name: string; mimeType: string; dataUrl: string }>;
-  followUpChips?: FollowUpChip[];
+  subagent?: QatSubagentId;
+  subagentLabelAr?: string;
+  subagentLabelEn?: string;
+  followUpChips?: UnifiedFollowUpChip[];
+  actionChips?: UnifiedActionChip[];
+  executionTrace?: UnifiedExecutionTrace;
   voiceAudioDataUrl?: string;
   voiceAudioAccent?: ArabicAccentId;
 }
 
+declare global {
+  interface Window {
+    __UAS_COPILOT_MOUNTED__?: boolean;
+  }
+}
+
 let clientIdSeq = 0;
 const nextClientId = (prefix: string) => `${prefix}_${++clientIdSeq}`;
-
-const ACCENT_STORAGE_KEY = "uas_qat_ai_concierge_accent";
 const ALLOWED_MIMES = new Set(["image/jpeg", "image/png", "image/webp", "application/pdf"]);
 const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024;
 
-const ACCENT_ORDER: ArabicAccentId[] = [
-  "msa",
-  "ye-sanaani",
-  "ye-adeni",
-  "ye-hadhrami",
-  "ye-taizzi",
-];
-
-const ACCENT_PROFILES: Record<ArabicAccentId, AccentProfile> = {
-  msa: {
-    id: "msa",
-    shortAr: "فصحى (معتدل)",
-    shortEn: "MSA",
-    isYemeni: false,
-    locale: "ar-SA",
-    rate: 1.0,
-    pitch: 1.0,
-  },
-  "ye-sanaani": {
-    id: "ye-sanaani",
-    shortAr: "يمني · صنعاني",
-    shortEn: "Yemeni · Sana'ani",
-    isYemeni: true,
-    locale: "ar-YE",
-    rate: 0.95,
-    pitch: 0.97,
-    slangHint:
-      "Use light, warm, business-appropriate Sana'ani Yemeni Arabic phrasing while keeping ERP details clear.",
-  },
-  "ye-adeni": {
-    id: "ye-adeni",
-    shortAr: "يمني · عدني",
-    shortEn: "Yemeni · Adeni",
-    isYemeni: true,
-    locale: "ar-YE",
-    rate: 1.02,
-    pitch: 1.04,
-    slangHint:
-      "Use light, friendly, business-appropriate Adeni Yemeni Arabic phrasing while keeping ERP details clear.",
-  },
-  "ye-hadhrami": {
-    id: "ye-hadhrami",
-    shortAr: "يمني · حضرمي",
-    shortEn: "Yemeni · Hadhrami",
-    isYemeni: true,
-    locale: "ar-YE",
-    rate: 0.96,
-    pitch: 0.98,
-    slangHint:
-      "Use light, warm, courteous Hadhrami Yemeni Arabic phrasing while keeping ERP details clear.",
-  },
-  "ye-taizzi": {
-    id: "ye-taizzi",
-    shortAr: "يمني · تعزي",
-    shortEn: "Yemeni · Ta'izzi",
-    isYemeni: true,
-    locale: "ar-YE",
-    rate: 0.99,
-    pitch: 1.02,
-    slangHint:
-      "Use light, approachable, business-appropriate Ta'izzi Yemeni Arabic phrasing while keeping ERP details clear.",
-  },
-};
-
-const STARTER_CHIPS: FollowUpChip[] = [
+const STARTER_CHIPS: UnifiedFollowUpChip[] = [
   {
-    labelEn: "Harvests & batches",
-    labelAr: "دفعات المحاصيل",
-    promptEn: "How does UAS Agri (qat.world) manage harvest batches and branch distribution?",
-    promptAr: "كيف يدير نظام UAS Agri دفعات المحاصيل والتوزيع على الفروع؟",
+    labelEn: "Teacher AI walkthrough",
+    labelAr: "جولة المعلم الذكي خطوة بخطوة",
+    promptEn: "Walk me step by step through harvest batches, freshness tracking, and claims on UAS Agri.",
+    promptAr: "علّمني خطوة بخطوة تشغيل دفعات المحاصيل وتتبع الطزاجة والمطالبات في UAS Agri.",
+    subagent: "teacher_ai",
   },
   {
-    labelEn: "Ledger & treasury",
-    labelAr: "دفتر الأستاذ والخزينة",
-    promptEn: "Explain multi-branch general ledger accounting, treasury, and claims/returns.",
-    promptAr: "اشرح لي دفتر الأستاذ متعدد الفروع والخزينة وإدارة المطالبات والمرتجعات.",
+    labelEn: "Quality-claim checklist",
+    labelAr: "قائمة إثبات مطالبات الجودة",
+    promptEn: "Walk me through the quality-claim evidence checklist and 5 MB / 15s video proof.",
+    promptAr: "اشرح لي قائمة أدلة مطالبات الجودة وصور وفيديو 15 ثانية قبل التسوية.",
+    subagent: "claims_returns",
   },
   {
     labelEn: "Ask in Yemeni Arabic",
-    labelAr: "تحدث باللهجة اليمنية",
-    promptEn: "كلّمني باللهجة اليمنية واشرح لي أبرز مزايا نظام UAS لإدارة المحاصيل والمحاسبة.",
-    promptAr: "كلّمني باللهجة اليمنية واشرح لي أبرز مزايا نظام UAS لإدارة المحاصيل والمحاسبة.",
+    labelAr: "تحدث باللهجة الصنعانية",
+    promptEn: "كلّمني باللهجة الصنعانية واشرح لي كيف يسهل النظام متابعة الدفعات والتقارير الموسمية.",
+    promptAr: "كلّمني باللهجة الصنعانية واشرح لي كيف يسهل النظام متابعة الدفعات والتقارير الموسمية.",
     accentSwitch: "ye-sanaani",
   },
 ];
@@ -152,14 +98,14 @@ const isSpeechSupported = () =>
   typeof SpeechSynthesisUtterance !== "undefined";
 
 const readStoredAccent = (): ArabicAccentId => {
-  if (typeof window === "undefined") return "msa";
+  if (typeof window === "undefined") return "ye-sanaani";
   try {
     const raw = window.localStorage.getItem(ACCENT_STORAGE_KEY);
-    if (raw && raw in ACCENT_PROFILES) return raw as ArabicAccentId;
+    if (raw && raw in ACCENT_UI_PROFILES) return raw as ArabicAccentId;
   } catch {
     // ignore
   }
-  return "msa";
+  return "ye-sanaani";
 };
 
 const sanitizeForSpeech = (raw: string) =>
@@ -276,7 +222,7 @@ const renderFormatted = (text: string): React.ReactNode => {
     const items = [...bullets];
     bullets = [];
     blocks.push(
-      <ul key={k} className="list-disc ps-4 space-y-1 marker:text-sky-600 dark:marker:text-sky-400">
+      <ul key={k} className="list-disc ps-4 space-y-1 marker:text-emerald-600 dark:marker:text-emerald-400">
         {items.map((it, idx) => (
           <li key={idx} dir="auto" style={{ unicodeBidi: "plaintext" }} className="break-words leading-relaxed">
             {renderInline(it)}
@@ -307,7 +253,13 @@ const renderFormatted = (text: string): React.ReactNode => {
 };
 
 export function QatAiConciergeWidget() {
+  const pathname = usePathname() || "/";
+  const router = useRouter();
+  const [primaryCopilotActive, setPrimaryCopilotActive] = useState(false);
   const [open, setOpen] = useState(false);
+  const [teacherMode, setTeacherMode] = useState(false);
+  const [expandedTraces, setExpandedTraces] = useState<Record<string, boolean>>({});
+  const [contextEnvelope, setContextEnvelope] = useState<UnifiedContextEnvelope | null>(null);
   const [uiLang, setUiLang] = useState<"ar" | "en">(() =>
     typeof document !== "undefined" && document.documentElement.lang?.toLowerCase().startsWith("en")
       ? "en"
@@ -319,7 +271,10 @@ export function QatAiConciergeWidget() {
     {
       id: "welcome_qat",
       role: "assistant",
-      text: "أهلاً بك في **المساعد الذكي لمنصة UAS Agri (qat.world)** للمحاسبة المؤسسية وإدارة المحاصيل والمرتجعات. كيف يمكنني مساعدتك اليوم؟",
+      text: "أهلاً بك في **المساعد الذكي والمعلم التفاعلي لمنصة UAS Agri (qat.world)** لإدارة الدفعات الزراعية والطزاجة والمطالبات والمحاسبة. كيف أقدر أخدمك اليوم؟",
+      subagent: "teacher_ai",
+      subagentLabelAr: "المعلم الذكي",
+      subagentLabelEn: "Teacher AI",
       followUpChips: STARTER_CHIPS,
     },
   ]);
@@ -337,6 +292,82 @@ export function QatAiConciergeWidget() {
   const backendTtsUnavailableRef = useRef(false);
   const sessionRef = useRef(0);
 
+  // Deduplication guarantee: yield completely whenever UasAiCopilot is mounted
+  useEffect(() => {
+    const syncPresence = () => {
+      const mounted =
+        Boolean(window.__UAS_COPILOT_MOUNTED__) ||
+        document.documentElement.dataset.uasPrimaryCopilot === "1" ||
+        Boolean(document.querySelector('[data-uas-primary-copilot="1"]'));
+      setPrimaryCopilotActive(mounted);
+      if (mounted) setOpen(false);
+    };
+    syncPresence();
+    const onPresence = () => syncPresence();
+    window.addEventListener("uas:copilot-presence", onPresence);
+    const observer = new MutationObserver(syncPresence);
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-uas-primary-copilot"],
+      childList: true,
+      subtree: true,
+    });
+    return () => {
+      window.removeEventListener("uas:copilot-presence", onPresence);
+      observer.disconnect();
+    };
+  }, [pathname]);
+
+  useEffect(() => {
+    if (primaryCopilotActive) return;
+    let cancelled = false;
+    const controller = new AbortController();
+    async function syncContextEnvelope() {
+      try {
+        const params = new URLSearchParams({
+          route: pathname,
+          lang: uiLang,
+          accent: selectedAccent,
+        });
+        const res = await fetch(`/api/ai/context?${params.toString()}`, {
+          cache: "no-store",
+          credentials: "include",
+          signal: controller.signal,
+        });
+        if (cancelled || !res.ok) return;
+        const data = (await res.json()) as {
+          contextEnvelope?: UnifiedContextEnvelope;
+          followUpChips?: UnifiedFollowUpChip[];
+          actionChips?: UnifiedActionChip[];
+        };
+        if (cancelled || !data.contextEnvelope) return;
+        setContextEnvelope(data.contextEnvelope);
+        if (Array.isArray(data.followUpChips) && data.followUpChips.length > 0) {
+          setMessages((prev) => {
+            if (!prev.length) return prev;
+            const last = prev[prev.length - 1];
+            if (last.role !== "assistant") return prev;
+            return [
+              ...prev.slice(0, -1),
+              {
+                ...last,
+                followUpChips: data.followUpChips!.slice(0, 3),
+                actionChips: data.actionChips?.slice(0, 3) ?? last.actionChips,
+              },
+            ];
+          });
+        }
+      } catch {
+        // ignore (or aborted on unmount/re-run)
+      }
+    }
+    void syncContextEnvelope();
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [pathname, uiLang, selectedAccent, primaryCopilotActive]);
+
   useEffect(() => {
     try {
       window.localStorage.setItem(ACCENT_STORAGE_KEY, selectedAccent);
@@ -344,17 +375,6 @@ export function QatAiConciergeWidget() {
       // ignore
     }
   }, [selectedAccent]);
-
-  useEffect(() => {
-    if (!isSpeechSupported()) return;
-    const synth = window.speechSynthesis;
-    synth.getVoices();
-    const warmup = () => synth.getVoices();
-    synth.addEventListener?.("voiceschanged", warmup);
-    return () => {
-      synth.removeEventListener?.("voiceschanged", warmup);
-    };
-  }, []);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -367,6 +387,8 @@ export function QatAiConciergeWidget() {
       if (isSpeechSupported()) window.speechSynthesis.cancel();
     };
   }, []);
+
+  if (primaryCopilotActive) return null;
 
   const stopSpeech = () => {
     sessionRef.current += 1;
@@ -394,7 +416,7 @@ export function QatAiConciergeWidget() {
     setSpeakingId(msgId);
     setNotice(null);
 
-    const profile = ACCENT_PROFILES[selectedAccent];
+    const profile = ACCENT_UI_PROFILES[selectedAccent];
     const run = (idx: number) => {
       if (sessionRef.current !== sid) return;
       if (idx >= segs.length) {
@@ -419,19 +441,9 @@ export function QatAiConciergeWidget() {
         if (idx + 1 < segs.length) run(idx + 1);
         else setSpeakingId(null);
       };
-      u.onerror = (ev) => {
+      u.onerror = () => {
         if (sessionRef.current !== sid) return;
         setSpeakingId(null);
-        if (ev.error === "canceled" || ev.error === "interrupted") return;
-        setNotice(
-          ev.error === "not-allowed"
-            ? isAr
-              ? "منع المتصفح التشغيل التلقائي. اضغط «استماع» مجدداً."
-              : "Autoplay blocked. Click Listen again to play."
-            : isAr
-            ? "تعذر تشغيل الصوت حالياً. يمكنك المتابعة نصياً."
-            : "Voice playback could not start right now."
-        );
       };
       synth.speak(u);
     };
@@ -462,7 +474,7 @@ export function QatAiConciergeWidget() {
     }
 
     if (!backendTtsUnavailableRef.current) {
-      const profile = ACCENT_PROFILES[selectedAccent];
+      const profile = ACCENT_UI_PROFILES[selectedAccent];
       setLoadingTtsId(msg.id);
       try {
         const res = await fetch("/api/ai/concierge-tts", {
@@ -491,7 +503,7 @@ export function QatAiConciergeWidget() {
           return;
         }
       } catch {
-        // fallback to browser speechSynthesis
+        // fallback to speechSynthesis
       } finally {
         setLoadingTtsId(null);
       }
@@ -508,19 +520,11 @@ export function QatAiConciergeWidget() {
       .slice(0, Math.max(0, 2 - attachments.length))
       .forEach((file) => {
         if (!ALLOWED_MIMES.has(file.type)) {
-          setNotice(
-            isAr
-              ? "يُسمح فقط بملفات الصور (JPG/PNG/WebP) أو PDF."
-              : "Only JPG, PNG, WebP images or PDF files are supported."
-          );
+          setNotice(isAr ? "يُسمح فقط بملفات الصور أو PDF." : "Only images or PDF files are supported.");
           return;
         }
         if (file.size > MAX_ATTACHMENT_BYTES) {
-          setNotice(
-            isAr
-              ? `الملف "${file.name}" يتجاوز الحد المسموح (5 ميجابايت).`
-              : `File "${file.name}" exceeds the 5MB limit.`
-          );
+          setNotice(isAr ? `الملف "${file.name}" يتجاوز 5 ميجابايت.` : `File "${file.name}" exceeds 5MB.`);
           return;
         }
         const reader = new FileReader();
@@ -535,7 +539,21 @@ export function QatAiConciergeWidget() {
       });
   };
 
-  const handleSend = async (overrideText?: string, accentOverride?: ArabicAccentId) => {
+  const handleActionChip = (chip: UnifiedActionChip) => {
+    if (chip.kind === "open_screen" && chip.targetRoute) {
+      router.push(chip.targetRoute);
+      setNotice(isAr ? `تم الانتقال إلى: ${chip.labelAr}` : `Navigated to: ${chip.labelEn}`);
+      return;
+    }
+    const prompt = isAr ? chip.promptAr || chip.labelAr : chip.promptEn || chip.labelEn;
+    void handleSend(prompt, undefined, chip.kind === "next_step" ? "teacher_ai" : undefined);
+  };
+
+  const handleSend = async (
+    overrideText?: string,
+    accentOverride?: ArabicAccentId,
+    subagentOverride?: QatSubagentId
+  ) => {
     const query = (overrideText ?? input).trim();
     const pendingAtts = [...attachments];
     if (!query && pendingAtts.length === 0) return;
@@ -551,119 +569,191 @@ export function QatAiConciergeWidget() {
     const userMsg: ChatMessage = {
       id: nextClientId("u"),
       role: "user",
-      text: query || (isAr ? "تحليل المستند المرفق." : "Analyze attached file."),
+      text: query || (isAr ? "تحليل المرفق المرسل." : "Analyze attached file."),
       attachments: pendingAtts.map((a) => ({ name: a.name, mimeType: a.mimeType, dataUrl: a.dataUrl })),
     };
-
     const historyPayload = messages.slice(-12).map((m) => ({ role: m.role, text: m.text }));
     setMessages((prev) => [...prev, userMsg]);
     setIsSending(true);
 
     try {
-      const profile = ACCENT_PROFILES[effectiveAccent];
+      const profile = ACCENT_UI_PROFILES[effectiveAccent];
       const res = await fetch("/api/ai/concierge-chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        credentials: "include",
         body: JSON.stringify({
           message: query,
           uiLang,
           voiceAccent: effectiveAccent,
-          ...(profile.isYemeni ? { accentLocale: profile.locale, slangHint: profile.slangHint } : {}),
+          activeRoute: pathname,
+          teacherMode: teacherMode || subagentOverride === "teacher_ai",
+          subagent: subagentOverride,
+          ...(profile.isYemeni ? { accentLocale: profile.locale } : {}),
           history: historyPayload,
           attachments: pendingAtts.map((a) => ({ name: a.name, mimeType: a.mimeType, dataUrl: a.dataUrl })),
         }),
       });
       const data = (await res.json().catch(() => ({}))) as {
         reply?: string;
-        followUpChips?: FollowUpChip[];
+        subagent?: QatSubagentId;
+        subagentLabelAr?: string;
+        subagentLabelEn?: string;
+        followUpChips?: UnifiedFollowUpChip[];
+        actionChips?: UnifiedActionChip[];
+        executionTrace?: UnifiedExecutionTrace;
+        contextEnvelope?: UnifiedContextEnvelope;
       };
-      const assistantMsg: ChatMessage = {
-        id: nextClientId("a"),
-        role: "assistant",
-        text:
-          data.reply ||
-          (isAr
-            ? "عذراً، لم أتمكن من صياغة الرد الآن. حاول مجدداً."
-            : "Sorry, I couldn't generate a reply right now. Please try again."),
-        followUpChips:
-          Array.isArray(data.followUpChips) && data.followUpChips.length > 0
-            ? data.followUpChips.slice(0, 3)
-            : STARTER_CHIPS,
-      };
-      setMessages((prev) => [...prev, assistantMsg]);
+      if (data.contextEnvelope) setContextEnvelope(data.contextEnvelope);
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: nextClientId("a"),
+          role: "assistant",
+          text:
+            data.reply ||
+            (isAr ? "عذراً، لم أتمكن من صياغة الرد الآن." : "Sorry, I couldn't generate a reply right now."),
+          subagent: data.subagent,
+          subagentLabelAr: data.subagentLabelAr,
+          subagentLabelEn: data.subagentLabelEn,
+          followUpChips:
+            Array.isArray(data.followUpChips) && data.followUpChips.length > 0
+              ? data.followUpChips.slice(0, 3)
+              : STARTER_CHIPS,
+          actionChips: Array.isArray(data.actionChips) ? data.actionChips.slice(0, 3) : undefined,
+          executionTrace: data.executionTrace,
+        },
+      ]);
     } catch {
-      setNotice(
-        isAr
-          ? "تعذر الاتصال بالمساعد حالياً. تحقق من الشبكة وحاول مجدداً."
-          : "Unable to reach the assistant right now. Please try again."
-      );
+      setNotice(isAr ? "تعذر الاتصال بالمساعد حالياً." : "Unable to reach the assistant right now.");
     } finally {
       setIsSending(false);
     }
   };
 
+  const liveBadgeText = contextEnvelope
+    ? isAr
+      ? contextEnvelope.badgeAr
+      : contextEnvelope.badgeEn
+    : isAr
+    ? "زائر · UAS Agri · الرئيسية"
+    : "Visitor · UAS Agri · Home";
+
   return (
-    <div className="print:hidden fixed bottom-5 start-5 z-[60]" dir={isAr ? "rtl" : "ltr"}>
+    <div
+      data-testid="qat-unified-ai-widget"
+      className="print:hidden fixed bottom-5 start-5 z-[60]"
+      dir={isAr ? "rtl" : "ltr"}
+    >
       {!open ? (
         <button
           type="button"
+          data-testid="qat-unified-ai-launcher"
           onClick={() => setOpen(true)}
-          aria-label={isAr ? "فتح المساعد الذكي لـ UAS" : "Open UAS Agri AI Concierge"}
-          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold shadow-xl border border-sky-500/50 transition-all"
+          aria-label={isAr ? "فتح المساعد الذكي والمعلم لـ UAS Agri" : "Open UAS Agri Unified AI & Teacher"}
+          className="group flex items-center gap-2.5 rounded-2xl px-3.5 py-2.5 sm:px-4 sm:py-3 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border border-emerald-500/40 shadow-xl hover:border-emerald-400/80 hover:scale-[1.02] active:scale-[0.98] transition-all duration-200 cursor-pointer text-slate-900 dark:text-slate-100"
         >
-          <Sparkles className="w-4 h-4 text-sky-400" />
-          <span>{isAr ? "المساعد الذكي · UAS" : "UAS Agri AI Concierge"}</span>
+          <span className="relative flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-500 to-teal-600 text-white shadow-md shrink-0">
+            <Sparkles className="w-4 h-4" />
+            <span className="absolute -top-1 -end-1 flex h-3 w-3">
+              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+              <span className="relative inline-flex rounded-full h-3 w-3 bg-emerald-500 border border-white dark:border-slate-950" />
+            </span>
+          </span>
+          <div className="hidden sm:flex flex-col items-start text-start leading-tight">
+            <span className="text-xs font-extrabold tracking-tight">
+              {isAr ? "المساعد الذكي والصوتي" : "AI & Voice Concierge"}
+            </span>
+            <span className="text-[11px] text-slate-500 dark:text-slate-400">
+              {isAr ? "المعلم الذكي · دعم 24/7" : "Teacher AI · 24/7 Care"}
+            </span>
+          </div>
+          <Headphones className="w-4 h-4 text-emerald-600 dark:text-emerald-400 hidden sm:block opacity-80 group-hover:opacity-100 transition-opacity" />
         </button>
       ) : (
-        <div className="w-[min(92vw,390px)] h-[min(78vh,580px)] rounded-2xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col overflow-hidden text-slate-900 dark:text-slate-100">
-          {/* Header */}
-          <div className="px-3.5 py-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 flex items-center justify-between gap-2 shrink-0">
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
-                <MessageSquare className="w-4 h-4 text-sky-600 shrink-0" />
+        <div
+          data-testid="qat-unified-ai-drawer"
+          className="w-[min(92vw,410px)] h-[min(80vh,610px)] rounded-2xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col overflow-hidden text-slate-900 dark:text-slate-100"
+        >
+          <div className="px-3.5 py-2.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 space-y-2 shrink-0">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <MessageSquare className="w-4 h-4 text-emerald-600 shrink-0" />
                 <h2 className="text-xs font-bold truncate">
-                  {isAr ? "المساعد الذكي · UAS Agri" : "UAS Agri AI Concierge"}
+                  {isAr ? "المساعد الذكي · UAS Agri" : "UAS Agri Unified AI"}
                 </h2>
               </div>
-              <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
-                {isAr ? "محاسبة · محاصيل · صوت يمني" : "ERP · Harvests · Yemeni Voice"}
-              </p>
+              <div className="flex items-center gap-1 shrink-0">
+                <select
+                  value={selectedAccent}
+                  onChange={(e) => setSelectedAccent(e.target.value as ArabicAccentId)}
+                  aria-label={isAr ? "اللهجة الصوتية" : "Voice accent"}
+                  className="max-w-[106px] truncate px-1.5 py-1 text-[10px] font-medium bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md"
+                >
+                  {ACCENT_ORDER.map((id) => (
+                    <option key={id} value={id}>
+                      {isAr ? ACCENT_UI_PROFILES[id].shortAr : ACCENT_UI_PROFILES[id].shortEn}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => setUiLang((l) => (l === "ar" ? "en" : "ar"))}
+                  className="px-2 py-1 text-[10px] font-semibold rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100"
+                >
+                  {isAr ? "EN" : "عربي"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    stopSpeech();
+                    setOpen(false);
+                  }}
+                  aria-label={isAr ? "إغلاق" : "Close"}
+                  className="p-1 rounded-md text-slate-500 hover:text-slate-900 dark:hover:text-white"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             </div>
-            <div className="flex items-center gap-1 shrink-0">
-              <select
-                value={selectedAccent}
-                onChange={(e) => setSelectedAccent(e.target.value as ArabicAccentId)}
-                aria-label={isAr ? "اللهجة الصوتية" : "Voice accent"}
-                className="max-w-[106px] truncate px-1.5 py-1 text-[10px] font-medium bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md"
+
+            <div className="flex items-center justify-between gap-2">
+              <span
+                data-testid="qat-ai-context-badge"
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-[10px] font-semibold text-emerald-800 dark:text-emerald-200 truncate"
+                title={liveBadgeText}
               >
-                {ACCENT_ORDER.map((id) => (
-                  <option key={id} value={id}>
-                    {isAr ? ACCENT_PROFILES[id].shortAr : ACCENT_PROFILES[id].shortEn}
-                  </option>
-                ))}
-              </select>
+                <ShieldCheck className="w-3 h-3 shrink-0" />
+                <span className="truncate">{liveBadgeText}</span>
+              </span>
               <button
                 type="button"
-                onClick={() => setUiLang((l) => (l === "ar" ? "en" : "ar"))}
-                className="px-2 py-1 text-[10px] font-semibold rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
-              >
-                {isAr ? "EN" : "عربي"}
-              </button>
-              <button
-                type="button"
+                data-testid="qat-ai-teacher-toggle"
                 onClick={() => {
-                  stopSpeech();
-                  setOpen(false);
+                  const next = !teacherMode;
+                  setTeacherMode(next);
+                  if (next) {
+                    void handleSend(
+                      isAr
+                        ? "علّمني خطوة بخطوة تشغيل الدفعات الزراعية والمطالبات في UAS Agri."
+                        : "Teach me step by step how to manage harvest batches and claims in UAS Agri.",
+                      undefined,
+                      "teacher_ai"
+                    );
+                  }
                 }}
-                aria-label={isAr ? "إغلاق" : "Close"}
-                className="p-1 rounded-md text-slate-500 hover:text-slate-900 dark:hover:text-white"
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border shrink-0 transition-colors ${
+                  teacherMode
+                    ? "bg-amber-500 text-slate-950 border-amber-500"
+                    : "bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-200 border-amber-300 dark:border-amber-700 hover:bg-amber-100"
+                }`}
               >
-                <X className="w-4 h-4" />
+                <GraduationCap className="w-3 h-3" />
+                <span>{isAr ? "المعلم الذكي" : "Teacher AI"}</span>
               </button>
             </div>
           </div>
 
-          {/* Messages */}
           <div className="flex-1 overflow-y-auto p-3.5 space-y-3 text-xs">
             {messages.map((msg) => {
               const isUser = msg.role === "user";
@@ -671,20 +761,25 @@ export function QatAiConciergeWidget() {
               return (
                 <div key={msg.id} className={`flex flex-col ${isUser ? "items-end" : "items-start"}`}>
                   <div
-                    className={`max-w-[90%] rounded-xl px-3.5 py-2.5 ${
+                    className={`max-w-[92%] rounded-xl px-3.5 py-2.5 ${
                       isUser
-                        ? "bg-slate-900 dark:bg-sky-700 text-white"
+                        ? "bg-emerald-700 text-white"
                         : "bg-slate-100 dark:bg-slate-800/80 text-slate-900 dark:text-slate-100 border border-slate-200/80 dark:border-slate-700/80"
                     }`}
                   >
                     {!isUser && (
                       <div className="flex items-center justify-between gap-2 pb-1.5 mb-1.5 border-b border-slate-200/70 dark:border-slate-700/70 text-[10px] text-slate-500 dark:text-slate-400">
-                        <span className="font-semibold text-sky-700 dark:text-sky-400">UAS Agri AI</span>
+                        <span className="font-semibold text-emerald-700 dark:text-emerald-400 inline-flex items-center gap-1">
+                          {msg.subagent === "teacher_ai" && <GraduationCap className="w-3 h-3 text-amber-600" />}
+                          <span>
+                            {isAr ? msg.subagentLabelAr || "المساعد الذكي" : msg.subagentLabelEn || "UAS Agri AI"}
+                          </span>
+                        </span>
                         <button
                           type="button"
                           onClick={() => void handleSpeak(msg)}
                           disabled={loadingTtsId === msg.id || voiceUnavailable}
-                          className="inline-flex items-center gap-1 hover:text-sky-600 disabled:opacity-50 disabled:cursor-not-allowed"
+                          className="inline-flex items-center gap-1 hover:text-emerald-700 disabled:opacity-50"
                         >
                           {loadingTtsId === msg.id ? (
                             <Loader2 className="w-3 h-3 animate-spin" />
@@ -697,44 +792,75 @@ export function QatAiConciergeWidget() {
                           )}
                           <span>
                             {voiceUnavailable
-                              ? isAr
-                                ? "الصوت غير متاح"
-                                : "Voice unavailable"
+                              ? isAr ? "الصوت غير متاح" : "Voice unavailable"
                               : speakingId === msg.id
-                              ? isAr
-                                ? "إيقاف"
-                                : "Stop"
-                              : isAr
-                              ? "استماع"
-                              : "Listen"}
+                              ? isAr ? "إيقاف" : "Stop"
+                              : isAr ? "استماع" : "Listen"}
                           </span>
                         </button>
-                      </div>
-                    )}
-                    {msg.attachments && msg.attachments.length > 0 && (
-                      <div className="flex flex-wrap gap-1.5 mb-2">
-                        {msg.attachments.map((a, i) => (
-                          <span key={i} className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-black/15 text-[10px]">
-                            <FileText className="w-3 h-3" />
-                            <span className="truncate max-w-[120px]">{a.name}</span>
-                          </span>
-                        ))}
                       </div>
                     )}
                     <div dir="auto" style={{ unicodeBidi: "plaintext" }}>
                       {renderFormatted(msg.text)}
                     </div>
+
+                    {!isUser && msg.executionTrace && (
+                      <div className="mt-2 pt-1.5 border-t border-slate-200/70 dark:border-slate-700/70">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedTraces((prev) => ({ ...prev, [msg.id]: !prev[msg.id] }))
+                          }
+                          className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700 dark:text-emerald-400 hover:underline"
+                        >
+                          {expandedTraces[msg.id] ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                          <Cpu className="w-3 h-3" />
+                          <span>{isAr ? "تتبع الاستدلال والتنفيذ" : "Reasoning / Execution Trace"}</span>
+                        </button>
+                        {expandedTraces[msg.id] && (
+                          <div className="mt-1.5 p-2 rounded-lg bg-white/90 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-700 text-[10px] font-mono space-y-0.5 text-slate-600 dark:text-slate-300">
+                            <div>Intent: {msg.executionTrace.intent}</div>
+                            <div>Subagent: {isAr ? msg.executionTrace.subagentLabelAr : msg.executionTrace.subagentLabelEn}</div>
+                            <div>Target: {msg.executionTrace.targetRouteOrModal}</div>
+                            <div>Safety: {msg.executionTrace.safetyTier}</div>
+                            <div>Identity: {msg.executionTrace.identityScope}</div>
+                            <div>Workspace: {msg.executionTrace.workspaceScope}</div>
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
+
+                  {!isUser && !isSending && isLatest && msg.actionChips && msg.actionChips.length > 0 && (
+                    <div className="mt-1.5 flex flex-wrap gap-1.5 max-w-[94%]">
+                      {msg.actionChips.slice(0, 3).map((ac) => (
+                        <button
+                          key={ac.id}
+                          type="button"
+                          onClick={() => handleActionChip(ac)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-bold bg-slate-900 dark:bg-emerald-600 text-white hover:bg-emerald-800 transition-colors"
+                        >
+                          <Compass className="w-3 h-3" />
+                          <span>{isAr ? ac.labelAr : ac.labelEn}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
                   {!isUser && !isSending && isLatest && msg.followUpChips && msg.followUpChips.length > 0 && (
-                    <div className="mt-1.5 flex flex-wrap gap-1.5 max-w-[92%]">
+                    <div className="mt-1.5 flex flex-wrap gap-1.5 max-w-[94%]">
                       {msg.followUpChips.slice(0, 3).map((ch, idx) => (
                         <button
                           key={idx}
                           type="button"
                           onClick={() =>
-                            void handleSend(isAr ? ch.promptAr : ch.promptEn, ch.accentSwitch)
+                            void handleSend(
+                              isAr ? ch.promptAr : ch.promptEn,
+                              ch.accentSwitch,
+                              ch.subagent
+                            )
                           }
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-medium bg-sky-50 dark:bg-sky-950/50 text-sky-800 dark:text-sky-200 border border-sky-200 dark:border-sky-800 hover:bg-sky-100 transition-colors"
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-medium bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-200 border border-emerald-200 dark:border-emerald-800 hover:bg-emerald-100 transition-colors"
                         >
                           <Sparkles className="w-2.5 h-2.5 opacity-75" />
                           <span>{isAr ? ch.labelAr : ch.labelEn}</span>
@@ -747,11 +873,11 @@ export function QatAiConciergeWidget() {
             })}
             {isSending && (
               <div className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] text-slate-600 dark:text-slate-300">
-                <Sparkles className="w-3 h-3 text-sky-600 animate-pulse" />
+                <Sparkles className="w-3 h-3 text-emerald-600 animate-pulse" />
                 <span className="inline-flex gap-1" aria-hidden="true">
-                  <span className="w-1.5 h-1.5 rounded-full bg-sky-600 animate-bounce" style={{ animationDelay: "0ms" }} />
-                  <span className="w-1.5 h-1.5 rounded-full bg-sky-600 animate-bounce" style={{ animationDelay: "150ms" }} />
-                  <span className="w-1.5 h-1.5 rounded-full bg-sky-600 animate-bounce" style={{ animationDelay: "300ms" }} />
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-bounce" style={{ animationDelay: "0ms" }} />
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-bounce" style={{ animationDelay: "150ms" }} />
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-bounce" style={{ animationDelay: "300ms" }} />
                 </span>
                 <span>{isAr ? "يفكّر ويكتب الرد..." : "Thinking..."}</span>
               </div>
@@ -771,8 +897,11 @@ export function QatAiConciergeWidget() {
           {attachments.length > 0 && (
             <div className="px-3 py-1.5 border-t border-slate-200 dark:border-slate-800 flex flex-wrap gap-1.5 bg-slate-50 dark:bg-slate-900">
               {attachments.map((att) => (
-                <span key={att.id} className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[10px]">
-                  <FileText className="w-3 h-3 text-sky-600" />
+                <span
+                  key={att.id}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[10px]"
+                >
+                  <FileText className="w-3 h-3 text-emerald-600" />
                   <span className="truncate max-w-[110px]">{att.name}</span>
                   <button type="button" onClick={() => setAttachments((p) => p.filter((x) => x.id !== att.id))}>
                     <X className="w-3 h-3" />
@@ -782,35 +911,29 @@ export function QatAiConciergeWidget() {
             </div>
           )}
 
-          {/* Composer + Disclaimer */}
           <div className="p-2.5 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-1.5 shrink-0">
             <input
               ref={fileInputRef}
               type="file"
               accept="image/jpeg,image/png,image/webp,application/pdf"
+              multiple
               className="hidden"
               onChange={(e) => {
                 handleAttach(e.target.files);
                 e.target.value = "";
               }}
             />
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                void handleSend();
-              }}
-              className="flex items-end gap-1.5"
-            >
+            <div className="flex items-center gap-1.5">
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                title={isAr ? "إرفاق صورة أو PDF (حتى 5 ميجا)" : "Attach image or PDF (max 5MB)"}
-                className="p-2 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-600 dark:text-slate-300 shrink-0"
+                aria-label={isAr ? "إرفاق ملف" : "Attach file"}
+                className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300"
               >
                 <Paperclip className="w-4 h-4" />
               </button>
-              <textarea
-                rows={1}
+              <input
+                type="text"
                 dir="auto"
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
@@ -820,21 +943,23 @@ export function QatAiConciergeWidget() {
                     void handleSend();
                   }
                 }}
-                placeholder={isAr ? "اسأل عن المحاصيل، المحاسبة، الخزينة..." : "Ask about harvests, ledger, treasury..."}
-                className="flex-1 resize-none px-3 py-2 text-xs rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 focus:outline-none focus:ring-2 focus:ring-sky-600/40"
+                placeholder={isAr ? "اسأل المساعد الذكي أو المعلم التفاعلي..." : "Ask UAS Agri AI or Teacher..."}
+                className="flex-1 min-w-0 px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500"
               />
               <button
-                type="submit"
+                type="button"
                 disabled={isSending || (!input.trim() && attachments.length === 0)}
-                className="p-2 rounded-lg bg-slate-900 dark:bg-sky-700 hover:bg-slate-800 disabled:opacity-50 text-white shrink-0"
+                onClick={() => void handleSend()}
+                aria-label={isAr ? "إرسال" : "Send"}
+                className="p-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white"
               >
                 <Send className="w-4 h-4" />
               </button>
-            </form>
-            <p className="text-[10px] text-slate-400 dark:text-slate-500 text-center leading-tight">
+            </div>
+            <p className="text-[9.5px] text-center text-slate-400">
               {isAr
-                ? "إرشاد تشغيلي فقط — راجع محاسباً قانونياً معتمداً للإقرارات الضريبية أو القانونية."
-                : "Informational ERP guidance only — verify statutory tax, accounting & legal filings with a certified accountant."}
+                ? "إرشاد تشغيلي وتعليمي · الترحيل المالي محمي ببوابة تأكيد القيود"
+                : "Operational & Teacher guidance · Financial commits require confirmation gate"}
             </p>
           </div>
         </div>

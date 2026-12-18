@@ -20,6 +20,7 @@ import {
   resolveEffectiveBrandInfo,
 } from "@/lib/branding";
 import { PhoneContactInput } from "@/components/PhoneContactInput";
+import { WorkspaceWebhooksDomainsPanel } from "@/components/WorkspaceWebhooksDomainsPanel";
 import {
   AGRICULTURE_SECTOR_CODES,
   AGRICULTURE_SECTOR_PROFILES,
@@ -246,7 +247,8 @@ export function TenantAdminConfigPanel({
   }
 
   return (
-    <form onSubmit={handleSave} className="space-y-6 pb-20 md:pb-12 text-xs">
+    <div className="space-y-6 pb-20 md:pb-12">
+    <form onSubmit={handleSave} className="space-y-6 text-xs">
       {/* Subdomain Workspace Banner */}
       <div className="card-surface rounded-2xl p-5 border border-emerald-500/30 bg-emerald-50/40 dark:bg-emerald-950/20 flex flex-wrap items-center justify-between gap-4">
         <div className="space-y-1">
@@ -831,12 +833,14 @@ export function TenantAdminConfigPanel({
                   ? "جاري الحفظ..."
                   : "Saving..."
                 : isAr
-                ? "حفظ إعدادات مساحة المنشأة"
-                : "Save Tenant Config"}
+                ? "حفظ إعدادات مساحة العمل"
+                : "Save Workspace Config"}
             </span>
           </button>
         </div>
       )}
     </form>
+    <WorkspaceWebhooksDomainsPanel lang={lang} readOnly={readOnly} onToast={onToast} />
+    </div>
   );
 }

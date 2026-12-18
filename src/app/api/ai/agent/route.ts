@@ -30,6 +30,19 @@ import {
 } from "@/lib/ai/copilotMemoryStore";
 import { learnFromCopilotTurn } from "@/lib/ai/copilotLearner";
 import { getActiveTenantSectorConfig } from "@/lib/agriculture/sectorWorkspaceServer";
+import {
+  normalizeAccentId,
+  resolveServerContextEnvelope,
+  type QatSubagentId,
+  type UnifiedExecutionTrace,
+} from "@/lib/ai/contextEnvelope";
+import {
+  buildContextGroundedChips,
+  buildTeacherWalkthrough,
+  classifyQatSubagent,
+  isTeacherWalkthroughPrompt,
+  QAT_SUBAGENTS,
+} from "@/lib/ai/teacherSubagent";
 
 export const dynamic = "force-dynamic";
 
@@ -130,8 +143,52 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         : undefined;
 
     const tenantSlug = serverTenantSlug;
-    const dialect: "yemeni" | "msa" =
-      body.dialect === "msa" || workspaceContext?.dialect === "msa" ? "msa" : "yemeni";
+    const accent = normalizeAccentId(body.voiceAccent ?? body.dialect ?? workspaceContext?.dialect ?? "ye-sanaani");
+    const dialect: "yemeni" | "msa" = accent === "msa" ? "msa" : "yemeni";
+    const teacherMode = body.teacherMode === true || body.subagent === "teacher_ai";
+    const requestedSubagent =
+      typeof body.subagent === "string" && body.subagent in QAT_SUBAGENTS
+        ? (body.subagent as QatSubagentId)
+        : undefined;
+
+    const contextEnvelope = await resolveServerContextEnvelope(req, {
+      route: workspaceContext?.activeTab ? `/${workspaceContext.activeTab}` : "/",
+      screen: workspaceContext?.activeTab || "dashboard",
+      locale: lang || "ar",
+      dialect: accent,
+      currency: workspaceContext?.currency || "YER",
+    });
+
+    const classification = classifyQatSubagent(
+      prompt,
+      contextEnvelope,
+      teacherMode ? "teacher_ai" : requestedSubagent
+    );
+    const activeSubagent = classification.subagent;
+    const subMeta = QAT_SUBAGENTS[activeSubagent];
+    const baseChips = buildContextGroundedChips(contextEnvelope, accent);
+
+    if (!explicitTool && !imageAttachment && (teacherMode || isTeacherWalkthroughPrompt(prompt))) {
+      const teacherPlan = buildTeacherWalkthrough(prompt, contextEnvelope);
+      return NextResponse.json({
+        success: true,
+        ok: true,
+        tierUsed: "tier1_cloud_llm",
+        modelUsed: lang === "en" ? "Teacher AI · Guided Co-Pilot" : "المعلم الذكي · مرشد تفاعلي",
+        reply: lang === "en" ? teacherPlan.replyEn : teacherPlan.replyAr,
+        replyAr: teacherPlan.replyAr,
+        replyEn: teacherPlan.replyEn,
+        requiresConfirmation: false,
+        subagent: teacherPlan.subagent,
+        subagentLabelAr: QAT_SUBAGENTS[teacherPlan.subagent].labelAr,
+        subagentLabelEn: QAT_SUBAGENTS[teacherPlan.subagent].labelEn,
+        followUpChips: teacherPlan.followUpChips.slice(0, 3),
+        actionChips: teacherPlan.actionChips.slice(0, 3),
+        executionTrace: teacherPlan.executionTrace,
+        contextEnvelope,
+      });
+    }
+
     const dialectLearningEnabled =
       typeof body.dialectLearningEnabled === "boolean"
         ? body.dialectLearningEnabled
@@ -198,9 +255,41 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
           })
         : { learnedEvents: [], forgottenEntries: [] };
 
+    const executionTrace: UnifiedExecutionTrace = {
+      intent: String(agentResponse.toolName || activeSubagent),
+      subagent: activeSubagent,
+      subagentLabelAr: subMeta.labelAr,
+      subagentLabelEn: subMeta.labelEn,
+      targetRouteOrModal: agentResponse.navigationTab
+        ? `tab:${agentResponse.navigationTab}`
+        : agentResponse.confirmationCard
+        ? "modal:posting_confirmation_gate"
+        : `tab:${contextEnvelope.activeScreen}`,
+      parameters: {
+        model: agentResponse.modelUsed || "erp_agent",
+        accent,
+        currency: contextEnvelope.currency,
+        confirmationRequired: Boolean(agentResponse.confirmationCard),
+      },
+      safetyTier: agentResponse.confirmationCard
+        ? "draft_with_confirmation_gate"
+        : activeSubagent === "teacher_ai"
+        ? "guided_walkthrough"
+        : "read_only",
+      identityScope: `${contextEnvelope.displayRoleEn} (${contextEnvelope.actorType})`,
+      workspaceScope: `${contextEnvelope.workspaceLabel} · ${contextEnvelope.activeScreen}`,
+    };
+
     return NextResponse.json({
       success: true,
       ...agentResponse,
+      subagent: activeSubagent,
+      subagentLabelAr: subMeta.labelAr,
+      subagentLabelEn: subMeta.labelEn,
+      followUpChips: baseChips.followUpChips.slice(0, 3),
+      actionChips: baseChips.actionChips.slice(0, 3),
+      executionTrace,
+      contextEnvelope,
       ...(learnResult.learnedEvents.length > 0
         ? { learnedEvents: learnResult.learnedEvents }
         : {}),
