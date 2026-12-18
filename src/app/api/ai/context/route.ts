@@ -11,6 +11,8 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     const envelope = await resolveServerContextEnvelope(req, {
       route: sp.get("route") || "/",
       screen: sp.get("screen") || undefined,
+      sector: sp.get("sector") || undefined,
+      workspaceSlug: sp.get("workspaceSlug") || undefined,
       locale: sp.get("lang") || "ar",
       dialect: sp.get("accent") || undefined,
       currency: sp.get("currency") || undefined,

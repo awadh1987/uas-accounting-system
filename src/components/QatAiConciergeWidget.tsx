@@ -15,6 +15,7 @@ import {
   Headphones,
   Loader2,
   MessageSquare,
+  Palette,
   Paperclip,
   Send,
   ShieldCheck,
@@ -24,10 +25,12 @@ import {
   VolumeX,
   X,
 } from "lucide-react";
+import { ThemeGlassCustomizer, useUiAppearance } from "@/components/ThemeGlassCustomizer";
 import {
   ACCENT_ORDER,
   ACCENT_STORAGE_KEY,
   ACCENT_UI_PROFILES,
+  SCREEN_LABEL_MAP,
   type ArabicAccentId,
   type QatSubagentId,
   type UnifiedActionChip,
@@ -88,27 +91,45 @@ const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024;
 
 const STARTER_CHIPS: UnifiedFollowUpChip[] = [
   {
-    labelEn: "Teacher AI walkthrough",
-    labelAr: "جولة المعلم الذكي خطوة بخطوة",
-    promptEn: "Walk me step by step through harvest batches, freshness tracking, and claims on UAS Agri.",
-    promptAr: "علّمني خطوة بخطوة تشغيل دفعات المحاصيل وتتبع الطزاجة والمطالبات في UAS Agri.",
+    labelEn: "Multi-sector Teacher AI tour",
+    labelAr: "جولة المعلم الذكي للقطاعات الزراعية",
+    promptEn:
+      "Walk me step by step through UAS Agri Marketing for coffee, honey, fruits, vegetables, grains, and agricultural supplies.",
+    promptAr:
+      "علّمني خطوة بخطوة كيف أستخدم منصة تسويق منتجات القطاعات الزراعية الموحدة (البن، العسل، الفواكه، الخضروات، الحبوب، والمستلزمات).",
     subagent: "teacher_ai",
   },
   {
-    labelEn: "Quality-claim checklist",
-    labelAr: "قائمة إثبات مطالبات الجودة",
-    promptEn: "Walk me through the quality-claim evidence checklist and 5 MB / 15s video proof.",
-    promptAr: "اشرح لي قائمة أدلة مطالبات الجودة وصور وفيديو 15 ثانية قبل التسوية.",
-    subagent: "claims_returns",
+    labelEn: "Registration, catalog & shipments",
+    labelAr: "التسجيل، الكتالوج، والشحنات",
+    promptEn: "How do I register a workspace, publish agricultural catalog items with 15s videos, and track shipments & invoices?",
+    promptAr: "كيف أسجل مساحة عمل جديدة، أضيف منتجات زراعية بفيديو 15 ثانية، وأتابع الشحنات والفواتير؟",
+    subagent: "teacher_ai",
   },
   {
     labelEn: "Ask in Yemeni Arabic",
     labelAr: "تحدث باللهجة الصنعانية",
-    promptEn: "كلّمني باللهجة الصنعانية واشرح لي كيف يسهل النظام متابعة الدفعات والتقارير الموسمية.",
-    promptAr: "كلّمني باللهجة الصنعانية واشرح لي كيف يسهل النظام متابعة الدفعات والتقارير الموسمية.",
+    promptEn: "كلّمني باللهجة الصنعانية واشرح لي كيف تساعد المنصة في تسويق منتجات القطاعات الزراعية وإدارة المبيعات.",
+    promptAr: "كلّمني باللهجة الصنعانية واشرح لي كيف تساعد المنصة في تسويق منتجات القطاعات الزراعية وإدارة المبيعات.",
     accentSwitch: "ye-sanaani",
   },
 ];
+
+function inferPublicScreen(pathname: string): string {
+  const clean = (pathname || "/").toLowerCase().split("?")[0].replace(/\/+$/, "") || "/";
+  if (clean === "/" || clean === "/landing") return "landing";
+  if (clean.includes("/sales/ledgers")) return "sales-ledgers";
+  if (clean.includes("/sales/invoices")) return "sales-invoices";
+  if (clean.includes("/sales/portal")) return "sales-portal";
+  if (clean.includes("/portal")) return "client-portal";
+  if (clean.includes("/register") || clean.includes("/pricing")) return "register";
+  if (clean.includes("/catalog")) return "catalog";
+  if (clean.includes("/shipment")) return "shipments";
+  if (clean.includes("/invoice")) return "invoices";
+  if (clean.includes("/inventory")) return "inventory";
+  if (clean.includes("/report")) return "reports";
+  return clean.replace(/^\/+/, "").split("/")[0] || "landing";
+}
 
 const isSpeechSupported = () =>
   typeof window !== "undefined" &&
@@ -278,6 +299,8 @@ export function QatAiConciergeWidget() {
   const [teacherMode, setTeacherMode] = useState(false);
   const [expandedTraces, setExpandedTraces] = useState<Record<string, boolean>>({});
   const [contextEnvelope, setContextEnvelope] = useState<UnifiedContextEnvelope | null>(null);
+  const [showThemePanel, setShowThemePanel] = useState(false);
+  const { prefs: uiAppearance } = useUiAppearance();
   const [uiLang, setUiLang] = useState<"ar" | "en">(() =>
     typeof document !== "undefined" && document.documentElement.lang?.toLowerCase().startsWith("en")
       ? "en"
@@ -289,7 +312,7 @@ export function QatAiConciergeWidget() {
     {
       id: "welcome_qat",
       role: "assistant",
-      text: "أهلاً بك في **المساعد الذكي والمعلم التفاعلي لمنصة UAS Agri (qat.world)** لإدارة الدفعات الزراعية والطزاجة والمطالبات والمحاسبة. كيف أقدر أخدمك اليوم؟",
+      text: "أهلاً بك في **المساعد الذكي والمعلم التفاعلي لمنصة تسويق منتجات القطاعات الزراعية الموحدة (UAS Agri Marketing)** — شريكك لتسويق وإدارة **البن، العسل، الفواكه، الخضروات، الحبوب، والمستلزمات الزراعية** من الكتالوج والشحنات حتى الفواتير والتقارير. كيف أقدر أخدمك اليوم؟",
       subagent: "teacher_ai",
       subagentLabelAr: "المعلم الذكي",
       subagentLabelEn: "Teacher AI",
@@ -596,15 +619,22 @@ export function QatAiConciergeWidget() {
 
     try {
       const profile = ACCENT_UI_PROFILES[effectiveAccent];
+      const activeScreen = inferPublicScreen(pathname);
       const res = await fetch("/api/ai/concierge-chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
         body: JSON.stringify({
           message: query,
+          language: uiLang,
           uiLang,
+          accent: effectiveAccent,
           voiceAccent: effectiveAccent,
+          locale: isAr ? profile.locale : "en-US",
           activeRoute: pathname,
+          activeScreen,
+          activeSector: "multi_sector",
+          isAuthenticated: false,
           teacherMode: teacherMode || subagentOverride === "teacher_ai",
           subagent: subagentOverride,
           ...(profile.isYemeni ? { accentLocale: profile.locale } : {}),
@@ -654,18 +684,24 @@ export function QatAiConciergeWidget() {
     }
   };
 
+  const inferredScreenKey = inferPublicScreen(pathname);
+  const inferredScreenLabel = SCREEN_LABEL_MAP[inferredScreenKey] || SCREEN_LABEL_MAP.landing;
   const liveBadgeText = contextEnvelope
     ? isAr
       ? contextEnvelope.badgeAr
       : contextEnvelope.badgeEn
     : isAr
-    ? "زائر · UAS Agri · الرئيسية"
-    : "Visitor · UAS Agri · Home";
+    ? `زائر · UAS Agri Marketing · ${inferredScreenLabel.ar}`
+    : `Visitor · UAS Agri Marketing · ${inferredScreenLabel.en}`;
+
+  if (!open && !uiAppearance.showFloatingAiLauncher) {
+    return null;
+  }
 
   return (
     <div
       data-testid="qat-unified-ai-widget"
-      className="print:hidden fixed bottom-5 start-5 z-[60]"
+      className="print:hidden fixed bottom-[max(1.25rem,env(safe-area-inset-bottom))] start-4 sm:start-5 z-[60]"
       dir={isAr ? "rtl" : "ltr"}
     >
       {!open ? (
@@ -674,39 +710,53 @@ export function QatAiConciergeWidget() {
           data-testid="qat-unified-ai-launcher"
           onClick={() => setOpen(true)}
           aria-label={isAr ? "فتح المساعد الذكي والمعلم لـ UAS Agri" : "Open UAS Agri Unified AI & Teacher"}
-          className="group flex items-center gap-2.5 rounded-2xl px-3.5 py-2.5 sm:px-4 sm:py-3 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border border-emerald-500/40 shadow-xl hover:border-emerald-400/80 hover:scale-[1.02] active:scale-[0.98] transition-all duration-200 cursor-pointer text-slate-900 dark:text-slate-100"
+          className="group glass-ai-launcher flex items-center gap-2.5 rounded-2xl px-3 py-2.5 sm:px-4 sm:py-3 hover:scale-[1.02] active:scale-[0.98] transition-all duration-200 cursor-pointer text-white"
         >
-          <span className="relative flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-500 to-teal-600 text-white shadow-md shrink-0">
+          <span className="relative flex h-9 w-9 items-center justify-center rounded-xl glass-ai-tile text-white shadow-md ring-1 ring-white/25 shrink-0">
             <Sparkles className="w-4 h-4" />
             <span className="absolute -top-1 -end-1 flex h-3 w-3">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
-              <span className="relative inline-flex rounded-full h-3 w-3 bg-emerald-500 border border-white dark:border-slate-950" />
+              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-white/75 opacity-75" />
+              <span className="relative inline-flex rounded-full h-3 w-3 bg-white border border-slate-900/50" />
             </span>
           </span>
           <div className="hidden sm:flex flex-col items-start text-start leading-tight">
-            <span className="text-xs font-extrabold tracking-tight">
+            <span className="text-xs font-extrabold tracking-tight text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.45)]">
               {isAr ? "المساعد الذكي والصوتي" : "AI & Voice Concierge"}
             </span>
-            <span className="text-[11px] text-slate-500 dark:text-slate-400">
+            <span className="text-[11px] text-white/85 drop-shadow-[0_1px_1px_rgba(0,0,0,0.35)]">
               {isAr ? "المعلم الذكي · دعم 24/7" : "Teacher AI · 24/7 Care"}
             </span>
           </div>
-          <Headphones className="w-4 h-4 text-emerald-600 dark:text-emerald-400 hidden sm:block opacity-80 group-hover:opacity-100 transition-opacity" />
+          <Headphones className="w-4 h-4 text-white/80 hidden sm:block group-hover:text-white group-hover:opacity-100 transition-all" />
         </button>
       ) : (
         <div
           data-testid="qat-unified-ai-drawer"
-          className="w-[min(92vw,410px)] h-[min(80vh,610px)] rounded-2xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col overflow-hidden text-slate-900 dark:text-slate-100"
+          className="w-[min(92vw,410px)] h-[min(80vh,610px)] rounded-2xl glass-drawer flex flex-col overflow-hidden text-slate-900 dark:text-slate-100"
         >
-          <div className="px-3.5 py-2.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 space-y-2 shrink-0">
+          <div className="px-3.5 py-2.5 border-b border-slate-200/70 dark:border-slate-700/70 bg-white/60 dark:bg-slate-900/60 backdrop-blur-md space-y-2 shrink-0">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 min-w-0">
-                <MessageSquare className="w-4 h-4 text-emerald-600 shrink-0" />
+                <MessageSquare className="w-4 h-4 accent-text shrink-0" />
                 <h2 className="text-xs font-bold truncate">
                   {isAr ? "المساعد الذكي · UAS Agri" : "UAS Agri Unified AI"}
                 </h2>
               </div>
               <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  data-testid="qat-ai-theme-btn"
+                  onClick={() => setShowThemePanel((v) => !v)}
+                  aria-label={isAr ? "ألوان الواجهة والزجاج" : "Theme & glass settings"}
+                  title={isAr ? "ألوان الواجهة والزجاج الشفاف" : "Palette & Glass Theme"}
+                  className={`p-1 rounded-md border transition-colors ${
+                    showThemePanel
+                      ? "accent-bg border-transparent"
+                      : "bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100"
+                  }`}
+                >
+                  <Palette className="w-3.5 h-3.5" />
+                </button>
                 <select
                   value={selectedAccent}
                   onChange={(e) => setSelectedAccent(e.target.value as ArabicAccentId)}
@@ -775,6 +825,11 @@ export function QatAiConciergeWidget() {
                 <span>{isAr ? "المعلم الذكي" : "Teacher AI"}</span>
               </button>
             </div>
+            {showThemePanel && (
+              <div className="pt-2 border-t border-slate-200/70 dark:border-slate-700/70">
+                <ThemeGlassCustomizer lang={isAr ? "ar" : "en"} compact showLauncherToggle={false} />
+              </div>
+            )}
           </div>
 
           <div className="flex-1 overflow-y-auto p-3.5 space-y-3 text-xs">

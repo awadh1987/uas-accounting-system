@@ -35,14 +35,6 @@ function pcmToWavBuffer(pcm: Buffer, sampleRate = 24000, channels = 1, bitsPerSa
 }
 
 export async function POST(req: NextRequest) {
-  const apiKey = (process.env.GEMINI_API_KEY || "").trim();
-  if (!apiKey) {
-    return NextResponse.json(
-      { error: "Neural TTS is not configured on this server." },
-      { status: 503 }
-    );
-  }
-
   try {
     const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
     const text = String(body.text ?? "")
@@ -58,12 +50,30 @@ export async function POST(req: NextRequest) {
     const voice = ["Kore", "Zephyr", "Puck", "Charon", "Fenrir"].includes(voiceRaw)
       ? voiceRaw
       : "Kore";
-    const accentRaw = String(body.accent ?? "msa");
-    const accent = accentRaw in ACCENT_TTS_STYLES ? accentRaw : "msa";
+    const accentRaw = String(body.accent ?? "ye-sanaani");
+    const accent = accentRaw in ACCENT_TTS_STYLES ? accentRaw : "ye-sanaani";
     const hasAr = /[\u0600-\u06FF]/.test(text);
     const locale = String(
       body.locale ?? (hasAr && accent !== "msa" ? "ar-YE" : hasAr ? "ar-SA" : "en-US")
     );
+
+    const fallbackPayload = {
+      ok: true,
+      audioDataUrl: null,
+      mimeType: null,
+      voice,
+      accent,
+      locale,
+      speechText: text,
+      provider: "browser_speech_synthesis",
+      fallback: true,
+      model: "gemini-2.5-flash-preview-tts",
+    };
+
+    const apiKey = (process.env.GEMINI_API_KEY || "").trim();
+    if (!apiKey) {
+      return NextResponse.json(fallbackPayload, { status: 200 });
+    }
 
     const stylePrefix = hasAr
       ? ACCENT_TTS_STYLES[accent]
@@ -88,7 +98,7 @@ export async function POST(req: NextRequest) {
     );
 
     if (!resp.ok) {
-      return NextResponse.json({ error: "Neural TTS temporarily unavailable." }, { status: 502 });
+      return NextResponse.json(fallbackPayload, { status: 200 });
     }
 
     const raw = (await resp.json()) as {
@@ -98,7 +108,7 @@ export async function POST(req: NextRequest) {
     };
     const inline = raw.candidates?.[0]?.content?.parts?.find((p) => p.inlineData?.data)?.inlineData;
     if (!inline?.data) {
-      return NextResponse.json({ error: "Neural TTS returned empty audio." }, { status: 502 });
+      return NextResponse.json(fallbackPayload, { status: 200 });
     }
 
     const mime = inline.mimeType || "audio/L16;codec=pcm;rate=24000";

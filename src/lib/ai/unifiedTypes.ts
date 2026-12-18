@@ -74,6 +74,10 @@ export interface UnifiedContextEnvelope {
   activeScreen: string;
   activeScreenLabelAr: string;
   activeScreenLabelEn: string;
+  activeSector?: string;
+  activeSectorLabelAr?: string;
+  activeSectorLabelEn?: string;
+  isAuthenticated?: boolean;
   selectedEntityIds: Record<string, string>;
   currency: string;
   units: string[];
@@ -156,12 +160,20 @@ export const ACCENT_UI_PROFILES: Record<ArabicAccentId, AccentUiProfile> = {
 
 export const SCREEN_LABEL_MAP: Record<string, { ar: string; en: string }> = {
   dashboard: { ar: "لوحة التحكم", en: "Dashboard" },
-  projects: { ar: "المزارع والدفعات", en: "Farms & Harvest Batches" },
-  operations: { ar: "العمليات والحصاد", en: "Harvest Operations" },
-  commercial: { ar: "التسويق والمطالبات", en: "Commercial & Claims" },
+  projects: { ar: "المزارع والمحاصيل", en: "Farms & Produce Batches" },
+  operations: { ar: "العمليات والقطاعات الزراعية", en: "Agricultural Operations" },
+  commercial: { ar: "التسويق والمطالبات", en: "Marketing & Claims" },
   sales: { ar: "المبيعات والتوزيع", en: "Sales & Distribution" },
-  inventory: { ar: "الدفعات والمخزون", en: "Batches & Stock" },
-  procurement: { ar: "التوريد والاستحواذ", en: "Acquisitions & Growers" },
+  "sales-ledgers": { ar: "دفاتر المبيعات والتسجيل", en: "Sales Ledgers & Onboarding" },
+  "sales-invoices": { ar: "فواتير المبيعات", en: "Sales Invoices" },
+  "sales-portal": { ar: "بوابة المبيعات والعملاء", en: "Sales & Client Portal" },
+  register: { ar: "التسجيل والباقات", en: "Registration & Pricing" },
+  pricing: { ar: "الباقات والأسعار", en: "Plans & Pricing" },
+  catalog: { ar: "كتالوج المنتجات الزراعية", en: "Agricultural Product Catalog" },
+  shipments: { ar: "الشحنات والتوزيع", en: "Shipments & Dispatch" },
+  invoices: { ar: "الفواتير والتحصيل", en: "Invoices & Collections" },
+  inventory: { ar: "المخزون والدفعات", en: "Inventory & Batches" },
+  procurement: { ar: "التوريد والمنتجون", en: "Procurement & Growers" },
   customers: { ar: "العملاء والذمم", en: "Customers & AR" },
   accounting: { ar: "المحاسبة", en: "Accounting" },
   ledger: { ar: "دفتر الأستاذ", en: "General Ledger" },

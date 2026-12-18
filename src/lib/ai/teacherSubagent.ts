@@ -87,39 +87,69 @@ export function buildContextGroundedChips(
   const screen = (envelope.activeScreen || "dashboard").toLowerCase();
 
   if (envelope.actorType === "visitor") {
+    const isOnboardingRoute =
+      screen === "sales-ledgers" || screen === "register" || screen === "pricing";
     return {
-      followUpChips: [
-        {
-          labelAr: "جولة المعلم الذكي خطوة بخطوة",
-          labelEn: "Teacher AI walkthrough",
-          promptAr: "علّمني خطوة بخطوة كيف أبدأ تشغيل منصة UAS Agri وإدارة دفعات المحاصيل والمحاسبة.",
-          promptEn: "Walk me step by step through starting on UAS Agri for harvest batches and accounting.",
-          subagent: "teacher_ai",
-        },
-        {
-          labelAr: "صلاحية وطزاجة الدفعات الزراعية",
-          labelEn: "Batch freshness & expiry",
-          promptAr: "كيف تتابع المنصة طزاجة الدفعات وصلاحيتها ونسبة التالف والفرز اليومي؟",
-          promptEn: "How does the platform track harvest batch freshness, expiry windows, and shrinkage?",
-          subagent: "teacher_ai",
-        },
-        accent === "msa"
-          ? {
+      followUpChips: isOnboardingRoute
+        ? [
+          {
+            labelAr: "خطوات التسجيل واختيار القطاعات الزراعية",
+            labelEn: "Registration & agricultural sectors",
+            promptAr:
+              "علّمني خطوة بخطوة كيف أسجل منشأتي في منصة تسويق منتجات القطاعات الزراعية وأختار القطاعات المناسبة (بن، عسل، فواكه، خضروات، حبوب).",
+            promptEn:
+              "Walk me step by step through registering my workspace and selecting agricultural sectors (coffee, honey, fruits, vegetables, grains).",
+            subagent: "teacher_ai",
+          },
+          {
+            labelAr: "الباقات والأسعار وبوابة العملاء",
+            labelEn: "Plans, pricing & client portal",
+            promptAr: "اشرح لي الباقات المتاحة وكيف يعمل دفتر المبيعات وبوابة العملاء والشحنات.",
+            promptEn: "Explain the available plans and how sales ledgers, client portal, and shipments work.",
+            subagent: "teacher_ai",
+          },
+          {
+            labelAr: "كتالوج المنتجات وفيديو 5MB/15s",
+            labelEn: "Product catalog & 15s media",
+            promptAr: "كيف أضيف منتجات القطاعات الزراعية (صور + فيديو 5 ميجا / 15 ثانية HD) في الكتالوج؟",
+            promptEn: "How do I publish agricultural products with galleries and 5 MB / 15s HD videos?",
+            subagent: "teacher_ai",
+          },
+        ]
+        : [
+          {
+            labelAr: "جولة المعلم الذكي للقطاعات الزراعية",
+            labelEn: "Multi-sector Teacher AI tour",
+            promptAr:
+              "علّمني خطوة بخطوة كيف أستخدم منصة تسويق منتجات القطاعات الزراعية الموحدة (البن، العسل، الفواكه، الخضروات، الحبوب، والمستلزمات).",
+            promptEn:
+              "Walk me step by step through UAS Agri Marketing across coffee, honey, fruits, vegetables, grains, and supplies.",
+            subagent: "teacher_ai",
+          },
+          {
+            labelAr: "إدارة الكتالوج والمخزون والشحنات",
+            labelEn: "Catalog, inventory & shipments",
+            promptAr: "كيف تدير المنصة كتالوج المنتجات الزراعية، المخزون، الطزاجة، والشحنات والفواتير؟",
+            promptEn: "How does the platform manage agricultural product catalogs, inventory, freshness, shipments, and invoices?",
+            subagent: "teacher_ai",
+          },
+          accent === "msa"
+            ? {
               labelAr: "تحدث باللهجة الصنعانية",
               labelEn: "Switch to Yemeni Arabic",
-              promptAr: "كلّمني باللهجة اليمنية الصنعانية واشرح لي توثيق المطالبات والمرتجعات الزراعية.",
-              promptEn: "Explain agricultural claims & returns in Yemeni Sana'ani Arabic.",
+              promptAr: "كلّمني باللهجة اليمنية الصنعانية واشرح لي كيف أبدأ تسويق منتجاتي الزراعية على المنصة.",
+              promptEn: "Explain multi-sector agricultural marketing in Yemeni Sana'ani Arabic.",
               accentSwitch: "ye-sanaani",
               subagent: "teacher_ai",
             }
-          : {
-              labelAr: "قائمة إثبات مطالبات الجودة",
-              labelEn: "Quality-claim checklist",
-              promptAr: "اشرح لي قائمة أدلة مطالبات الجودة وصور وفيديو 15 ثانية قبل التسوية.",
-              promptEn: "Walk me through the quality-claim evidence checklist and 5 MB / 15s video proof.",
+            : {
+              labelAr: "التسجيل والباقات وتفعيل مساحة العمل",
+              labelEn: "Registration & workspace setup",
+              promptAr: "كيف أسجل مساحة عمل جديدة في المنصة وأبدأ إصدار الفواتير ودفاتر المبيعات؟",
+              promptEn: "How do I register a new workspace and start issuing sales ledgers and invoices?",
               subagent: "teacher_ai",
             },
-      ],
+        ],
       actionChips: [
         {
           id: "qat_vis_portal",
@@ -131,10 +161,12 @@ export function buildContextGroundedChips(
         {
           id: "qat_vis_next",
           kind: "next_step",
-          labelAr: "الخطوة التالية: إعداد مساحة العمل",
-          labelEn: "Next step: Workspace setup",
-          promptAr: "علّمني الخطوة التالية لإعداد مساحة العمل وتسجيل أول دفعة حصاد.",
-          promptEn: "Teach me the next step for setting up a workspace and logging the first harvest batch.",
+          labelAr: isOnboardingRoute ? "الخطوة التالية: تفعيل القطاعات" : "الخطوة التالية: إعداد مساحة العمل",
+          labelEn: isOnboardingRoute ? "Next step: Activate sectors" : "Next step: Workspace setup",
+          promptAr:
+            "علّمني الخطوة التالية لتفعيل مساحة العمل واختيار القطاعات الزراعية وإضافة أول منتج في الكتالوج.",
+          promptEn:
+            "Teach me the next step for activating a workspace, choosing agricultural sectors, and adding our first catalog item.",
         },
       ],
     };
@@ -221,16 +253,16 @@ export function buildContextGroundedChips(
         },
         ...(envelope.canDraftFinancials
           ? [
-              {
-                id: "qat_prefill_batch",
-                kind: "prefill_draft" as const,
-                labelAr: "تجهيز مسودة دفعة حصاد",
-                labelEn: "Prefill harvest batch",
-                promptAr: "جهّز مسودة دفعة حصاد جديدة للمعاينة عبر بوابة تأكيد القيود.",
-                promptEn: "Prefill a new harvest batch draft for confirmation gate preview.",
-                requiresConfirmation: true,
-              },
-            ]
+            {
+              id: "qat_prefill_batch",
+              kind: "prefill_draft" as const,
+              labelAr: "تجهيز مسودة دفعة حصاد",
+              labelEn: "Prefill harvest batch",
+              promptAr: "جهّز مسودة دفعة حصاد جديدة للمعاينة عبر بوابة تأكيد القيود.",
+              promptEn: "Prefill a new harvest batch draft for confirmation gate preview.",
+              requiresConfirmation: true,
+            },
+          ]
           : []),
         {
           id: "qat_next_claims",
@@ -307,7 +339,50 @@ export function buildTeacherWalkthrough(
   const isReports = /تقرير|موسم|إقليم|منطقة|ربح|report|seasonal|regional/.test(lower);
   const isBatch = /دفعة|قطف|حصاد|طازج|صلاحية|مزرع|batch|harvest|freshness|expiry/.test(lower);
 
-  const openerAr = envelope.dialect !== "msa" ? "حياك الله يا غالي، نمشي فيها خطوة بخطوة:" : "أهلاً بك، لنمشِ فيها معاً خطوة بخطوة:";
+  const openerByDialect: Record<ArabicAccentId, string> = {
+    msa: "أهلاً وسهلاً بك، لنمشِ معاً خطوة بخطوة:",
+    "ye-sanaani": "حياك الله يا غالي، أبشر — خلّينا نمشي فيها خطوة بخطوة:",
+    "ye-adeni": "أهلاً بك يا طيب ولا يهمك — نرتبها لك عال العال:",
+    "ye-hadhrami": "حياك الله وعلى راسي، أبشر بالخير — هذا التفصيل الواضح:",
+    "ye-taizzi": "أهلاً وسهلاً ومن عيوني — نمشي معك فيها خطوة بخطوة:",
+  };
+  const openerAr = openerByDialect[envelope.dialect] || openerByDialect["ye-sanaani"];
+  const isGreeting =
+    /^\s*(?:السلام\s+عليكم(?:\s+ورحمة\s+الله(?:\s+وبركاته)?)?|مرحبا|مرحباً|أهلا|أهلاً|اهلا|هلا|حياك|صباح\s+الخير|مساء\s+الخير|hi|hello|hey|salaam|salam|good\s+(?:morning|afternoon|evening))[!؟?.\s]*$/i.test(
+      (message || "").trim()
+    );
+
+  if (isGreeting) {
+    const screenLabelAr = envelope.activeScreenLabelAr || "الصفحة الرئيسية";
+    const screenLabelEn = envelope.activeScreenLabelEn || "Home";
+    const replyAr = `${openerAr}\n\nأنت الآن في **منصة تسويق منتجات القطاعات الزراعية الموحدة (UAS Agri Marketing)** — شاشة **${screenLabelAr}**.\n\nأقدر أساعدك مباشرة في كافة القطاعات الزراعية (**البن، العسل، الفواكه، الخضروات، الحبوب، والمستلزمات الزراعية**):\n1. **التسجيل وإعداد مساحة العمل:** تفعيل قطاعاتك الزراعية والباقة المناسبة وإدارة الفروع.\n2. **الكتالوج والمخزون والشحنات:** عرض المنتجات بصور وفيديو **5 MB / 15s HD**، تتبع الطزاجة والتوزيع.\n3. **الفواتير والمحاسبة وبوابة التأكيد:** إصدار فواتير المبيعات والسندات ومراقبة التقارير الموسمية بأمان.\n\nأخبرني: **ما القطاع الزراعي أو الخطوة التي تود أن نبدأ بها الآن؟**`;
+    const replyEn = `Welcome to **UAS Agri Marketing** — Unified Agricultural Sectors Platform (**${screenLabelEn}**).\n\nI can help you across all agricultural sectors (**coffee, honey, fruits, vegetables, grains, and agricultural supplies**):\n1. **Onboarding & Workspace Setup:** Choose your agricultural sectors, plan, and branches.\n2. **Catalog, Inventory & Shipments:** Publish products with **5 MB / 15s HD** media, freshness tracking, and dispatch.\n3. **Invoices, Accounting & Confirmation Gate:** Issue sales ledgers, vouchers, and seasonal reports safely.\n\nWhich **agricultural sector or workflow** would you like to start with?`;
+    const chips = buildContextGroundedChips(envelope, envelope.dialect);
+    return {
+      handled: true,
+      subagent: "teacher_ai",
+      replyAr,
+      replyEn,
+      followUpChips: chips.followUpChips,
+      actionChips: chips.actionChips,
+      executionTrace: {
+        intent: "multi_sector_greeting_intake",
+        subagent: "teacher_ai",
+        subagentLabelAr: QAT_SUBAGENTS.teacher_ai.labelAr,
+        subagentLabelEn: QAT_SUBAGENTS.teacher_ai.labelEn,
+        targetRouteOrModal: envelope.activeRoute,
+        parameters: {
+          role: envelope.actorType,
+          screen: envelope.activeScreen,
+          sector: envelope.activeSector || "multi_sector",
+          isAuthenticated: Boolean(envelope.isAuthenticated),
+        },
+        safetyTier: "guided_walkthrough",
+        identityScope: `${envelope.displayRoleEn} (${envelope.actorType})`,
+        workspaceScope: `${envelope.workspaceLabel} · ${envelope.activeScreen}`,
+      },
+    };
+  }
 
   if (isClaims) {
     const replyAr = `${openerAr}\n\n**قائمة فحص مطالبات الجودة والمرتجعات (UAS Agri — ${envelope.workspaceLabel}):**\n1. **تحديد الدفعة والوقت:** اربط المطالبة برقم الدفعة الزراعية وتوقيت الاستلام للتحقق من نافذة الطزاجة والصلاحية.\n2. **أدلة الجودة المرئية:** أرفق صوراً واضحة للفرز/التلف ومقطع فيديو **HD-first (حتى 5 ميجابايت / 15 ثانية)** يوضح حالة العبوة والوزن.\n3. **تحديد السبب والأثر المالي:** اختر سبب المطالبة (تلف نقل، نقص وزن، تفاوت درجة) ليُحسب صافي التسوية للمزارع أو العميل.\n4. **بوابة تأكيد القيود:** لا يُرحّل أي خصم أو قيد مرتجع إلا بعد مراجعته واعتماده صراحةً في **بوابة تأكيد القيود**.\n\nتحب نفتح شاشة **التسويق والمبيعات** أم نراجع **التقارير الموسمية**؟`;
@@ -321,24 +396,24 @@ export function buildTeacherWalkthrough(
       actionChips: [
         ...(envelope.canNavigateErp
           ? [
-              {
-                id: "qat_cl_sales",
-                kind: "open_screen" as const,
-                labelAr: "فتح المبيعات والمطالبات",
-                labelEn: "Open Sales & Claims",
-                targetTab: "sales" as TabId,
-                targetRoute: "/sales",
-              },
-            ]
+            {
+              id: "qat_cl_sales",
+              kind: "open_screen" as const,
+              labelAr: "فتح المبيعات والمطالبات",
+              labelEn: "Open Sales & Claims",
+              targetTab: "sales" as TabId,
+              targetRoute: "/sales",
+            },
+          ]
           : [
-              {
-                id: "qat_cl_portal",
-                kind: "open_screen" as const,
-                labelAr: "فتح بوابة العملاء",
-                labelEn: "Open Client Portal",
-                targetRoute: "/client/portal",
-              },
-            ]),
+            {
+              id: "qat_cl_portal",
+              kind: "open_screen" as const,
+              labelAr: "فتح بوابة العملاء",
+              labelEn: "Open Client Portal",
+              targetRoute: "/client/portal",
+            },
+          ]),
         {
           id: "qat_cl_next",
           kind: "next_step",
@@ -374,15 +449,15 @@ export function buildTeacherWalkthrough(
       actionChips: [
         ...(envelope.canNavigateErp
           ? [
-              {
-                id: "qat_rep_open",
-                kind: "open_screen" as const,
-                labelAr: "فتح شاشة التقارير",
-                labelEn: "Open Reports",
-                targetTab: "reports" as TabId,
-                targetRoute: "/reports",
-              },
-            ]
+            {
+              id: "qat_rep_open",
+              kind: "open_screen" as const,
+              labelAr: "فتح شاشة التقارير",
+              labelEn: "Open Reports",
+              targetTab: "reports" as TabId,
+              targetRoute: "/reports",
+            },
+          ]
           : []),
         {
           id: "qat_rep_next",
@@ -419,24 +494,24 @@ export function buildTeacherWalkthrough(
       actionChips: [
         ...(envelope.canNavigateErp
           ? [
-              {
-                id: "qat_b_open",
-                kind: "open_screen" as const,
-                labelAr: "فتح المزارع والدفعات",
-                labelEn: "Open Batches",
-                targetTab: "projects" as TabId,
-                targetRoute: "/projects",
-              },
-            ]
+            {
+              id: "qat_b_open",
+              kind: "open_screen" as const,
+              labelAr: "فتح المزارع والدفعات",
+              labelEn: "Open Batches",
+              targetTab: "projects" as TabId,
+              targetRoute: "/projects",
+            },
+          ]
           : [
-              {
-                id: "qat_b_portal",
-                kind: "open_screen" as const,
-                labelAr: "فتح بوابة العملاء",
-                labelEn: "Open Client Portal",
-                targetRoute: "/client/portal",
-              },
-            ]),
+            {
+              id: "qat_b_portal",
+              kind: "open_screen" as const,
+              labelAr: "فتح بوابة العملاء",
+              labelEn: "Open Client Portal",
+              targetRoute: "/client/portal",
+            },
+          ]),
         {
           id: "qat_b_next",
           kind: "next_step",
@@ -485,9 +560,9 @@ export function buildTeacherWalkthrough(
     };
   }
 
-  // General Teacher AI Roadmap for UAS Agri
-  const replyAr = `${openerAr}\n\n**خارطة المعلم الذكي في UAS Agri (${envelope.displayRoleAr} · ${envelope.workspaceLabel}):**\n1. **مساحة العمل (\`${envelope.workspaceLabel}\`):** أدر الفروع والمواسم والعملات (\`${envelope.currency}\`) وصلاحيات الفريق بمرونة.\n2. **الدفعات الزراعية والطزاجة:** سجّل الدفعات ودرجات الفرز ونافذة الصلاحية مع صور وفيديو **5 ميجا / 15 ثانية HD**.\n3. **المطالبات والمرتجعات:** استخدم قائمة فحص الأدلة لتوثيق أي فرق جودة قبل التسوية.\n4. **المحاسبة وبوابة تأكيد القيود:** كل فاتورة أو سند أو تسوية مزارع محمية بـ **بوابة تأكيد القيود** مع تقارير موسمية وإقليمية فورية.\n\nأي جزء تحب نبدأ فيه الآن؟`;
-  const replyEn = `Welcome! Here is your role-tailored **Teacher AI** roadmap for **UAS Agri** (${envelope.displayRoleEn} · ${envelope.workspaceLabel}):\n\n1. **Workspace Setup (\`${envelope.workspaceLabel}\`):** Manage branches, seasons, currencies (\`${envelope.currency}\`), and team roles.\n2. **Harvest Batches & Freshness:** Track lots, grading, freshness/expiry windows, and **5 MB / 15s HD-first** visual proofs.\n3. **Quality Claims & Returns:** Follow the structured evidence checklist before approving adjustments.\n4. **Ledger, Confirmation Gate & Seasonal Reports:** Every posting is protected by the **Posting Confirmation Gate**, with instant seasonal/regional reporting.\n\nWhich step shall we walk through first?`;
+  // General Teacher AI Roadmap for Multi-Sector UAS Agri Marketing
+  const replyAr = `${openerAr}\n\n**خارطة المعلم الذكي في منصة تسويق منتجات القطاعات الزراعية الموحدة — UAS Agri Marketing (${envelope.displayRoleAr} · ${envelope.activeScreenLabelAr}):**\n1. **القطاعات الزراعية المتعددة:** إدارة وتسويق **البن، العسل، الفواكه، الخضروات، الحبوب، والمستلزمات الزراعية** ضمن مساحة عمل واحدة (\`${envelope.workspaceLabel}\`) بعملة \`${envelope.currency}\`.\n2. **الكتالوج والمخزون والطزاجة:** نشر المنتجات بمعرض صور وفيديو **5 ميجا / 15 ثانية HD** مع تتبع الدفعات والفرز والفاقد.\n3. **الشحنات والمبيعات والمطالبات:** إدارة دفاتر المبيعات والتوزيع وقائمة أدلة مطالبات الجودة والمرتجعات.\n4. **الفواتير وبوابة تأكيد القيود:** كل فاتورة أو سند أو قيد محمي بـ **بوابة تأكيد القيود** مع تقارير موسمية وإقليمية فورية.\n\nأي قطاع زراعي أو خطوة تحب نبدأ فيها الآن؟`;
+  const replyEn = `Welcome! Here is your role-tailored **Teacher AI** roadmap for **UAS Agri Marketing** (${envelope.displayRoleEn} · ${envelope.activeScreenLabelEn}):\n\n1. **Multi-Sector Agricultural Coverage:** Market and manage **coffee, honey, fruits, vegetables, grains, and agricultural supplies** inside \`${envelope.workspaceLabel}\` in \`${envelope.currency}\`.\n2. **Catalog, Inventory & Freshness:** Publish products with **5 MB / 15s HD-first** galleries/videos, grading, and expiry/shrinkage tracking.\n3. **Shipments, Sales & Quality Claims:** Coordinate dispatch, sales ledgers, and evidence-backed claims/returns.\n4. **Invoices, Confirmation Gate & Reports:** Every financial posting pauses at the **Posting Confirmation Gate**, backed by seasonal/regional reports.\n\nWhich agricultural sector or step shall we walk through first?`;
   const chips = buildContextGroundedChips(envelope, envelope.dialect);
   return {
     handled: true,
@@ -497,12 +572,17 @@ export function buildTeacherWalkthrough(
     followUpChips: chips.followUpChips,
     actionChips: chips.actionChips,
     executionTrace: {
-      intent: "teacher_platform_overview",
+      intent: "teacher_multi_sector_overview",
       subagent: "teacher_ai",
       subagentLabelAr: QAT_SUBAGENTS.teacher_ai.labelAr,
       subagentLabelEn: QAT_SUBAGENTS.teacher_ai.labelEn,
       targetRouteOrModal: envelope.canNavigateErp ? `tab:${envelope.activeScreen}` : envelope.activeRoute,
-      parameters: { role: envelope.actorType, screen: envelope.activeScreen },
+      parameters: {
+        role: envelope.actorType,
+        screen: envelope.activeScreen,
+        sector: envelope.activeSector || "multi_sector",
+        isAuthenticated: Boolean(envelope.isAuthenticated),
+      },
       safetyTier: "guided_walkthrough",
       identityScope: `${envelope.displayRoleEn} (${envelope.actorType})`,
       workspaceScope: `${envelope.workspaceLabel} · ${envelope.activeScreen}`,

@@ -117,8 +117,9 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
     const rawHistory = Array.isArray(body.history) ? body.history : [];
     const message = String(body.message ?? "").trim().slice(0, 2500);
-    const uiLang: "ar" | "en" = body.uiLang === "en" ? "en" : "ar";
-    const accent = normalizeAccentId(body.voiceAccent ?? body.dialect ?? "ye-sanaani");
+    const rawLang = String(body.language ?? body.uiLang ?? body.locale ?? "ar").trim().toLowerCase();
+    const uiLang: "ar" | "en" = rawLang === "en" || rawLang.startsWith("en-") ? "en" : "ar";
+    const accent = normalizeAccentId(body.accent ?? body.voiceAccent ?? body.dialect ?? "ye-sanaani");
     const slangHint = String(body.slangHint ?? "").trim().slice(0, 400);
     const teacherMode = body.teacherMode === true || body.subagent === "teacher_ai";
     const requestedSubagent =
@@ -128,11 +129,17 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
 
     const hasAr = /[\u0600-\u06FF]/.test(message);
     const hasEn = /[A-Za-z]/.test(message);
-    const isAr = hasAr ? true : hasEn ? false : uiLang === "ar";
+    const isShortGreeting =
+      /^\s*(?:السلام\s+عليكم(?:\s+ورحمة\s+الله(?:\s+وبركاته)?)?|مرحبا|مرحباً|أهلا|أهلاً|اهلا|هلا|حياك|صباح\s+الخير|مساء\s+الخير|hi|hello|hey|salaam|salam|good\s+(?:morning|afternoon|evening))[!؟?.\s]*$/i.test(
+        message
+      );
+    const isAr = hasAr ? true : isShortGreeting && uiLang === "ar" ? true : hasEn ? false : uiLang === "ar";
 
     const envelope = await resolveServerContextEnvelope(req, {
       route: typeof body.activeRoute === "string" ? body.activeRoute : "/",
       screen: typeof body.activeScreen === "string" ? body.activeScreen : undefined,
+      sector: typeof body.activeSector === "string" ? body.activeSector : undefined,
+      workspaceSlug: typeof body.workspaceSlug === "string" ? body.workspaceSlug : undefined,
       locale: isAr ? "ar" : "en",
       dialect: accent,
       currency: typeof body.currency === "string" ? body.currency : "YER",
@@ -232,12 +239,18 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     }
 
     const accentGuide = `${ACCENT_HINTS[accent]} ${slangHint}`.trim();
-    const systemPrompt = `You are the unified, warm, collaborator-style AI Assistant & **Teacher AI (المعلم الذكي)** for **UAS Agri (qat.world)** — Agricultural Harvest Batches, Freshness & Expiry Grounding, Quality Claims & Returns, Multi-Branch General Ledger & Treasury, and Seasonal/Regional Reports.
+    const systemPrompt = `You are the unified, warm, collaborator-style AI Assistant & **Teacher AI (المعلم الذكي)** for **منصة تسويق منتجات القطاعات الزراعية الموحدة (UAS Agri Marketing — qat.world)** — a multi-sector agricultural marketing, catalog, supply-chain, shipments, invoicing, and ERP platform.
+
+=== MULTI-SECTOR AGRICULTURAL SCOPE ===
+- The platform serves ALL agricultural sectors: Yemeni Coffee (البن), Honey & Natural Products (العسل والمنتجات الطبيعية), Seasonal Fruits (الفواكه), Fresh Vegetables (الخضروات), Grains & Legumes (الحبوب والبقوليات), Agricultural Supplies & Inputs (المستلزمات الزراعية), and Livestock/Feed.
+- NEVER restrict general answers, greetings, or examples solely to "qat / علاقي / قطفة". Only reference the legacy qat sector if the active sector is explicitly "qat" or the user explicitly asks about it.
+- Tailor advice to the user's real active route/page (landing, /sales/ledgers onboarding & registration, pricing, catalog, inventory, shipments, invoices, reports, or authenticated workspace).
 
 === VERIFIED SERVER CONTEXT ENVELOPE ===
-- Actor Type: ${envelope.actorType} (${envelope.displayRoleEn} / ${envelope.displayRoleAr})
+- Actor Type: ${envelope.actorType} (${envelope.displayRoleEn} / ${envelope.displayRoleAr}) | Authenticated: ${Boolean(envelope.isAuthenticated)}
 - Workspace: ${envelope.workspaceLabel} (NEVER expose the word "tenant"; use "Workspace" / "مساحة العمل")
 - Active Route / Screen: ${envelope.activeRoute} (${envelope.activeScreenLabelEn} / ${envelope.activeScreenLabelAr})
+- Active Agricultural Sector: ${envelope.activeSector || "multi_sector"} (${envelope.activeSectorLabelEn || "Multi-Sector Agriculture"} / ${envelope.activeSectorLabelAr || "القطاعات الزراعية المتعددة"})
 - Active Subagent: ${activeSubagent} (${subMeta.labelEn} / ${subMeta.labelAr})
 - Allowed Subagents: ${envelope.allowedSubagents.join(", ")}
 - Privacy Scope: ${envelope.privacyScope}
@@ -245,9 +258,9 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
 - Posting Gate: MANDATORY ("بوابة تأكيد القيود"). Never auto-commit financial/DB writes.
 
 === DOMAIN BEST PRACTICES ===
-- Harvest/batch freshness & expiry grounding, grading, and shrinkage checks.
+- Multi-sector agricultural product catalog, grading, freshness & cold-chain/expiry tracking, shipments & dispatch, invoices & receivables.
 - Quality-claim evidence checklists (photos + 5 MB / 15s HD-first video proofs).
-- Seasonal and regional reporting shortcuts.
+- Seasonal and regional reporting shortcuts across all agricultural sectors.
 - Teacher AI style: warm, grounded collaborator check-ins with clear numbered steps.
 
 === RULES ===
@@ -361,6 +374,8 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
               model,
               accent,
               screen: envelope.activeScreen,
+              sector: envelope.activeSector || "multi_sector",
+              isAuthenticated: Boolean(envelope.isAuthenticated),
               currency: envelope.currency,
               confirmationRequired: Boolean(confirmationGate),
             },
@@ -374,13 +389,15 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
             identityScope: `${envelope.displayRoleEn} (${envelope.actorType})`,
             workspaceScope: `${envelope.workspaceLabel} · ${envelope.activeScreen}`,
           };
+          const finalChips = chips.length >= 2 ? chips : baseChips.followUpChips.slice(0, 3);
           return NextResponse.json({
             reply: parsed.reply.trim(),
             speechFriendlyReply: parsed.speechFriendlyReply?.trim() || stripMarkdown(parsed.reply),
             subagent: activeSubagent,
             subagentLabelAr: subMeta.labelAr,
             subagentLabelEn: subMeta.labelEn,
-            followUpChips: chips.length >= 2 ? chips : baseChips.followUpChips.slice(0, 3),
+            followUpChips: finalChips,
+            suggestedActions: finalChips,
             actionChips: actionChips.slice(0, 3),
             executionTrace,
             contextEnvelope: envelope,
@@ -400,6 +417,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       subagentLabelAr: subMeta.labelAr,
       subagentLabelEn: subMeta.labelEn,
       followUpChips: baseChips.followUpChips.slice(0, 3),
+      suggestedActions: baseChips.followUpChips.slice(0, 3),
       actionChips: baseChips.actionChips.slice(0, 3),
       executionTrace: {
         ...teacherPlan.executionTrace,

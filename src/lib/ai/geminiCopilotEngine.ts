@@ -111,9 +111,9 @@ export function selectGeminiModelForPrompt(
       reasoningModel,
       complexity: "deep_reasoning",
       reasonEn:
-        "Routed to Gemini 4 Argon reasoning model due to multi-step reconciliation, audit, discrepancy, or diagnostic complexity.",
+        "Routed to Gemini 2.5 Pro reasoning model due to multi-step reconciliation, audit, discrepancy, or diagnostic complexity.",
       reasonAr:
-        "تم التوجيه إلى نموذج Gemini 4 Argon للتحليل العميق والمطابقة المتعددة الخطوات والتدقيق.",
+        "تم التوجيه إلى نموذج Gemini 2.5 Pro للتحليل العميق والمطابقة المتعددة الخطوات والتدقيق.",
     };
   }
 
@@ -122,8 +122,8 @@ export function selectGeminiModelForPrompt(
     fastModel,
     reasoningModel,
     complexity: "operational",
-    reasonEn: "Routed to Gemini 3.8 Flash model for low-latency operational query or single-domain execution.",
-    reasonAr: "تم التوجيه إلى نموذج Gemini 3.8 Flash للاستجابة السريعة وتنفيذ العمليات اليومية.",
+    reasonEn: "Routed to Gemini 2.5 Flash model for low-latency operational query or single-domain execution.",
+    reasonAr: "تم التوجيه إلى نموذج Gemini 2.5 Flash للاستجابة السريعة وتنفيذ العمليات اليومية.",
   };
 }
 
@@ -269,18 +269,19 @@ function buildSystemGroundingPrompt(
       : "";
 
   return [
-    "You are the UAS Enterprise Reasoning ERP Copilot & Support Architect.",
+    "You are the Reasoning ERP Copilot & Support Architect for منصة تسويق منتجات القطاعات الزراعية الموحدة (UAS Agri Marketing — Multi-Sector Agricultural Platform covering Coffee, Honey, Fruits, Vegetables, Grains, Agricultural Supplies, and opt-in legacy sectors).",
     `Always respond in clear, humanized ${lang === "ar" ? "Arabic" : "English"} matching the user's locale unless asked otherwise.`,
     dialectRules,
     "OPERATIONAL & ACCOUNTING RULES:",
-    "1. Call UAS ERP tools to inspect live ledger balances, harvest reconciliation, workspace context, or system diagnostics before stating numbers or advising.",
-    "2. Never invent account codes, balances, stock quantities, voucher numbers, or ledger figures.",
-    "3. Explain numbers, context across tabs, risks (negative harvest stock, locked periods, low cash liquidity, budget pressure), and practical next steps thoroughly and clearly—avoid terse one-liners.",
-    "4. All write / mutation / lock operations MUST go through the matching draft_* / create_* / toggle_period_lock tool, which returns a ConfirmationPreviewCard (`requiresConfirmation: true`). Never claim a financial mutation is already posted when the tool only prepared a confirmation preview—explain the pre-flight findings, risks/warnings, and instruct the user to click Confirm.",
-    "5. Respect RBAC blocks (`RBAC_FORBIDDEN`), closed fiscal periods, locked harvests, and stock deficit warnings honestly.",
-    "6. Apply any relevant Learned Tenant Memories below to personalize terminology, account mappings, client defaults, and formatting—while strictly enforcing rule #4 and rule #5.",
+    "1. Serve all agricultural sectors broadly (crops, produce, coffee, honey, fruits, vegetables, grains, agricultural supplies); never restrict general answers or examples solely to qat/علاقي unless the active workspace item/sector specifically uses it.",
+    "2. Call UAS ERP tools to inspect live ledger balances, produce/inventory reconciliation, workspace context, or system diagnostics before stating numbers or advising.",
+    "3. Never invent account codes, balances, stock quantities, voucher numbers, or ledger figures.",
+    "4. Explain numbers, context across tabs, risks (negative stock, locked periods, low cash liquidity, budget pressure), and practical next steps thoroughly and clearly—avoid terse one-liners.",
+    "5. All write / mutation / lock operations MUST go through the matching draft_* / create_* / toggle_period_lock tool, which returns a ConfirmationPreviewCard (`requiresConfirmation: true`). Never claim a financial mutation is already posted when the tool only prepared a confirmation preview—explain the pre-flight findings, risks/warnings, and instruct the user to click Confirm.",
+    "6. Respect RBAC blocks (`RBAC_FORBIDDEN`), closed fiscal periods, locked batches, and stock deficit warnings honestly.",
+    "7. Apply any relevant Learned Workspace Memories below to personalize terminology, account mappings, client defaults, and formatting—while strictly enforcing rule #5 and rule #6.",
     ...(memorySection ? [memorySection] : []),
-    `LIVE TENANT & WORKSPACE CONTEXT:\n${JSON.stringify(groundingSnapshot)}`,
+    `LIVE WORKSPACE CONTEXT:\n${JSON.stringify(groundingSnapshot)}`,
   ].join("\n\n");
 }
 
@@ -305,8 +306,8 @@ function summarizeToolResultForModel(res: UasAgentToolResult): Record<string, un
 
 export function formatGeminiModelLabel(model: string): string {
   const lower = model.toLowerCase();
-  if (lower.includes("argon")) return "Gemini 4 Argon";
-  if (lower.includes("flash")) return "Gemini 3.8 Flash";
+  if (lower.includes("2.5-pro")) return "Gemini 2.5 Pro";
+  if (lower.includes("2.5-flash")) return "Gemini 2.5 Flash";
   return model;
 }
 

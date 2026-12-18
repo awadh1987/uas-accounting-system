@@ -31,11 +31,67 @@ export {
   type UnifiedFollowUpChip,
 };
 
+export const SECTOR_LABEL_MAP: Record<string, { ar: string; en: string }> = {
+  multi_sector: {
+    ar: "القطاعات الزراعية المتعددة (بن، عسل، فواكه، خضروات، حبوب، مستلزمات)",
+    en: "Multi-Sector Agriculture (Coffee, Honey, Fruits, Vegetables, Grains, Supplies)",
+  },
+  coffee: { ar: "قطاع البن اليمني", en: "Yemeni Coffee Sector" },
+  honey: { ar: "قطاع العسل والمنتجات الطبيعية", en: "Honey & Natural Products Sector" },
+  fruits: { ar: "قطاع الفواكه الموسمية", en: "Seasonal Fruits Sector" },
+  vegetables: { ar: "قطاع الخضروات الطازجة", en: "Fresh Vegetables Sector" },
+  grains: { ar: "قطاع الحبوب والبقوليات", en: "Grains & Legumes Sector" },
+  supplies: { ar: "قطاع المستلزمات الزراعية", en: "Agricultural Supplies Sector" },
+  livestock: { ar: "قطاع الثروة الحيوانية والأعلاف", en: "Livestock & Feed Sector" },
+  qat: { ar: "القطاع التراثي للقات (عند التفعيل)", en: "Legacy Qat Sector (Opt-In)" },
+};
+
+export function normalizeActiveSector(raw?: string | null): { id: string; ar: string; en: string } {
+  const clean = String(raw || "").trim().toLowerCase();
+  if (clean && clean in SECTOR_LABEL_MAP) {
+    return { id: clean, ...SECTOR_LABEL_MAP[clean] };
+  }
+  if (clean.includes("coffee") || clean.includes("بن")) return { id: "coffee", ...SECTOR_LABEL_MAP.coffee };
+  if (clean.includes("honey") || clean.includes("عسل")) return { id: "honey", ...SECTOR_LABEL_MAP.honey };
+  if (clean.includes("fruit") || clean.includes("فاكه") || clean.includes("فواكه")) return { id: "fruits", ...SECTOR_LABEL_MAP.fruits };
+  if (clean.includes("veg") || clean.includes("خضار") || clean.includes("خضروات")) return { id: "vegetables", ...SECTOR_LABEL_MAP.vegetables };
+  if (clean.includes("grain") || clean.includes("حبوب")) return { id: "grains", ...SECTOR_LABEL_MAP.grains };
+  if (clean.includes("suppl") || clean.includes("مستلزم")) return { id: "supplies", ...SECTOR_LABEL_MAP.supplies };
+  if (clean === "qat" || clean === "legacy_qat") return { id: "qat", ...SECTOR_LABEL_MAP.qat };
+  return { id: "multi_sector", ...SECTOR_LABEL_MAP.multi_sector };
+}
+
+export function inferScreenFromRoute(route: string): string {
+  const clean = (route || "/").trim().toLowerCase().split("?")[0].replace(/\/+$/, "") || "/";
+  if (clean === "/" || clean === "/landing") return "landing";
+  if (clean === "/sales/ledgers" || clean.includes("/sales/ledgers")) return "sales-ledgers";
+  if (clean === "/sales/invoices" || clean.includes("/sales/invoices")) return "sales-invoices";
+  if (clean === "/sales/portal" || clean.includes("/sales/portal")) return "sales-portal";
+  if (clean.includes("/portal")) return "client-portal";
+  if (clean.includes("/control-panel") || clean.includes("/superadmin")) return "control-panel";
+  if (clean.includes("/register") || clean.includes("/onboard")) return "register";
+  if (clean.includes("/pricing")) return "pricing";
+  if (clean.includes("/catalog")) return "catalog";
+  if (clean.includes("/shipment") || clean.includes("/dispatch")) return "shipments";
+  if (clean.includes("/invoice")) return "invoices";
+  if (clean.includes("/inventory")) return "inventory";
+  if (clean.includes("/report")) return "reports";
+  if (clean.includes("/sales")) return "sales";
+  if (clean.includes("/project")) return "projects";
+  return clean.replace(/^\/+/, "").split("/")[0] || "landing";
+}
+
 export function getScreenLabel(screen: string): { ar: string; en: string } {
   const clean = (screen || "landing").toLowerCase().replace(/^\/+|\/+$/g, "");
   if (SCREEN_LABEL_MAP[clean]) return SCREEN_LABEL_MAP[clean];
+  if (clean.includes("sales-ledgers") || clean.includes("ledgers")) return SCREEN_LABEL_MAP["sales-ledgers"];
+  if (clean.includes("sales-invoices") || clean.includes("invoice")) return SCREEN_LABEL_MAP.invoices;
   if (clean.includes("portal")) return SCREEN_LABEL_MAP["client-portal"];
   if (clean.includes("control-panel") || clean.includes("superadmin")) return SCREEN_LABEL_MAP["control-panel"];
+  if (clean.includes("register") || clean.includes("pricing")) return SCREEN_LABEL_MAP.register;
+  if (clean.includes("catalog")) return SCREEN_LABEL_MAP.catalog;
+  if (clean.includes("shipment") || clean.includes("dispatch")) return SCREEN_LABEL_MAP.shipments;
+  if (clean.includes("inventory")) return SCREEN_LABEL_MAP.inventory;
   if (clean.includes("report")) return SCREEN_LABEL_MAP.reports;
   if (clean.includes("sales")) return SCREEN_LABEL_MAP.sales;
   if (clean.includes("project") || clean.includes("harvest")) return SCREEN_LABEL_MAP.projects;
@@ -133,6 +189,8 @@ export async function resolveServerContextEnvelope(
   hints?: {
     route?: string;
     screen?: string;
+    sector?: string;
+    workspaceSlug?: string;
     locale?: string;
     dialect?: string;
     currency?: string;
@@ -143,22 +201,26 @@ export async function resolveServerContextEnvelope(
   const dialect = normalizeAccentId(hints?.dialect);
   const host = req.headers.get("x-forwarded-host") || req.headers.get("host") || "";
   const hostSlug = extractSubdomainSlugFromHost(host);
-  const workspaceSlug = (hostSlug || getActiveTenantSlug() || getActiveTenantId() || "default")
+  const workspaceSlug = (
+    hints?.workspaceSlug ||
+    hostSlug ||
+    getActiveTenantSlug() ||
+    getActiveTenantId() ||
+    "default"
+  )
     .trim()
     .toLowerCase();
-  const workspaceLabel = workspaceSlug === "default" ? "UAS Agri" : workspaceSlug;
+  const workspaceLabel = workspaceSlug === "default" ? "UAS Agri Marketing" : workspaceSlug;
 
   const activeRoute = String(hints?.route || "/").trim().slice(0, 120) || "/";
   const inferredScreen =
-    hints?.screen?.trim() ||
-    (activeRoute.includes("/portal")
-      ? "client-portal"
-      : activeRoute.includes("/control-panel") || activeRoute.includes("/superadmin")
-      ? "control-panel"
-      : activeRoute === "/"
-      ? "landing"
-      : activeRoute.replace(/^\/+/, "").split("/")[0] || "dashboard");
+    (hints?.screen?.trim() && hints.screen.trim().toLowerCase() !== "dashboard")
+      ? hints.screen.trim().toLowerCase()
+      : activeRoute !== "/" && (!hints?.screen || hints.screen.trim().toLowerCase() === "dashboard")
+        ? inferScreenFromRoute(activeRoute)
+        : hints?.screen?.trim().toLowerCase() || inferScreenFromRoute(activeRoute);
   const screenMeta = getScreenLabel(inferredScreen);
+  const sectorMeta = normalizeActiveSector(hints?.sector);
 
   const selectedEntityIds: Record<string, string> = {};
   if (hints?.selectedEntityIds && typeof hints.selectedEntityIds === "object") {
@@ -170,7 +232,10 @@ export async function resolveServerContextEnvelope(
   }
 
   const currency = String(hints?.currency || "YER").trim().toUpperCase().slice(0, 8) || "YER";
-  const units = ["علاقي", "ربطة", "قطفة", "كيلو"];
+  const units =
+    sectorMeta.id === "qat"
+      ? ["كيلو", "صندوق", "ربطة", "علاقي"]
+      : ["كيلو", "صندوق", "كرتون", "طرد", "شوال", "طن"];
 
   // 1. Verified ERP Session (never trust client-spoofed role)
   const erpSession = extractSessionTokenFromRequest(req);
@@ -193,6 +258,10 @@ export async function resolveServerContextEnvelope(
       activeScreen: inferredScreen,
       activeScreenLabelAr: screenMeta.ar,
       activeScreenLabelEn: screenMeta.en,
+      activeSector: sectorMeta.id,
+      activeSectorLabelAr: sectorMeta.ar,
+      activeSectorLabelEn: sectorMeta.en,
+      isAuthenticated: true,
       selectedEntityIds,
       currency,
       units,
@@ -211,7 +280,7 @@ export async function resolveServerContextEnvelope(
     const clientAuth = await resolveAuthenticatedClient(req);
     if (clientAuth.ok && clientAuth.account) {
       const clientWs = clientAuth.scope?.tenantSlug || workspaceLabel;
-      const wsDisplay = clientWs === "default" ? "UAS Agri" : clientWs;
+      const wsDisplay = clientWs === "default" ? "UAS Agri Marketing" : clientWs;
       return {
         platformId: "uas-qat",
         actorType: "client",
@@ -228,6 +297,10 @@ export async function resolveServerContextEnvelope(
         activeScreen: inferredScreen === "landing" ? "client-portal" : inferredScreen,
         activeScreenLabelAr: inferredScreen === "landing" ? "بوابة العملاء" : screenMeta.ar,
         activeScreenLabelEn: inferredScreen === "landing" ? "Client Portal" : screenMeta.en,
+        activeSector: sectorMeta.id,
+        activeSectorLabelAr: sectorMeta.ar,
+        activeSectorLabelEn: sectorMeta.en,
+        isAuthenticated: true,
         selectedEntityIds,
         currency,
         units,
@@ -244,7 +317,9 @@ export async function resolveServerContextEnvelope(
     // ignore
   }
 
-  // 3. Default unauthenticated Visitor
+  // 3. Default unauthenticated Visitor (never show internal dashboard context)
+  const visitorScreen = inferredScreen === "dashboard" ? "landing" : inferredScreen;
+  const visitorScreenMeta = getScreenLabel(visitorScreen);
   return {
     platformId: "uas-qat",
     actorType: "visitor",
@@ -258,9 +333,13 @@ export async function resolveServerContextEnvelope(
     workspaceSlug,
     workspaceLabel,
     activeRoute,
-    activeScreen: inferredScreen,
-    activeScreenLabelAr: screenMeta.ar,
-    activeScreenLabelEn: screenMeta.en,
+    activeScreen: visitorScreen,
+    activeScreenLabelAr: visitorScreenMeta.ar,
+    activeScreenLabelEn: visitorScreenMeta.en,
+    activeSector: sectorMeta.id,
+    activeSectorLabelAr: sectorMeta.ar,
+    activeSectorLabelEn: sectorMeta.en,
+    isAuthenticated: false,
     selectedEntityIds,
     currency,
     units,
@@ -268,8 +347,8 @@ export async function resolveServerContextEnvelope(
     canDraftFinancials: false,
     canNavigateErp: false,
     privacyScope: "public_only",
-    badgeAr: `زائر · ${workspaceLabel} · ${screenMeta.ar}`,
-    badgeEn: `Visitor · ${workspaceLabel} · ${screenMeta.en}`,
+    badgeAr: `زائر · ${workspaceLabel} · ${visitorScreenMeta.ar}`,
+    badgeEn: `Visitor · ${workspaceLabel} · ${visitorScreenMeta.en}`,
     serverVerified: true,
   };
 }

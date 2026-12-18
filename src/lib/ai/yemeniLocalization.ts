@@ -14,15 +14,15 @@ export const YEMENI_ERP_GLOSSARY: Array<{
   meaningAr: string;
   english: string;
 }> = [
-  { termAr: "القطفة", meaningAr: "دورة الحصاد أو موسم القطاف في المشروع", english: "Harvest cycle" },
-  { termAr: "العلاقية / العلاقي", meaningAr: "وحدة قياس وبيع المحصول المعتمدة في المخزون والمبيعات", english: "Harvest bundle / unit" },
-  { termAr: "البزغة", meaningAr: "بداية موسم التوريد أو تفتح دفعة الحصاد الجديدة", english: "Early harvest sprout / batch onset" },
-  { termAr: "الفاقد / التالف", meaningAr: "الكميات المخصومة من المحصول بسبب الفرز أو التلف", english: "Shrinkage / spoilage" },
-  { termAr: "المديونية / الباقي عند العملاء", meaningAr: "المبالغ المتبقية على العملاء أو المستحقات للعمال والموردين", english: "Receivables / payables" },
+  { termAr: "دفعة المحصول / الموسم", meaningAr: "دورة توريد أو حصاد زراعي (بن، عسل، فواكه، خضروات، حبوب، أو مستلزمات زراعية)", english: "Agricultural harvest / produce batch" },
+  { termAr: "وحدة القياس والبيع", meaningAr: "وحدة التسويق والتوزيع المعتمدة في القطاع النشط (كيلو، صندوق، كرتون، طرد، شوال، طن)", english: "Sector sales & packaging unit" },
+  { termAr: "الفرز والجودة والطزاجة", meaningAr: "تصنيف درجات المنتج ونافذة الصلاحية والتخزين قبل التوزيع", english: "Grading, quality & freshness window" },
+  { termAr: "الفاقد / التالف", meaningAr: "الكميات المخصومة من المخزون بسبب الفرز أو التلف أثناء النقل والتخزين", english: "Shrinkage / spoilage" },
+  { termAr: "المديونية / الباقي عند العملاء", meaningAr: "المبالغ المتبقية على العملاء أو المستحقات للمزارعين والموردين", english: "Receivables / payables" },
   { termAr: "السند (قبض / صرف)", meaningAr: "وثيقة التحصيل النقدي أو الدفع المرتبطة بالخزينة والـ QR", english: "Receipt / Payment voucher" },
   { termAr: "الصندوق / الخزينة / الكاش", meaningAr: "النقدية المتاحة في الصناديق والحسابات البنكية والمحافظ", english: "Treasury cashbox / bank" },
-  { termAr: "الغلّة / الصافي", meaningAr: "صافي دخل المشروع أو المزرعة بعد خصم المصاريف والأجور والفاقد", english: "Net profit / yield" },
-  { termAr: "الأجور والقطافة", meaningAr: "أجور العمال اليومية ومستحقات القطف والتعبئة والنقل", english: "Harvest labor wages & logistics" },
+  { termAr: "صافي الغلّة / الربح", meaningAr: "صافي دخل النشاط الزراعي أو الفرع بعد خصم المصاريف والأجور والفاقد", english: "Net profit / yield" },
+  { termAr: "أجور العمالة والشحن", meaningAr: "أجور العمال ومستحقات التعبئة والنقل والتوزيع للمنتجات الزراعية", english: "Labor wages & agricultural logistics" },
   { termAr: "الريال اليمني (YER)", meaningAr: "العملة الأساسية للتقارير وميزان المراجعة ما لم يُحدد غيرها", english: "Yemeni Rial base currency" },
 ];
 
@@ -31,7 +31,7 @@ export const YEMENI_EVERYDAY_PHRASES = {
   reassurance: ["أمورك طيبة", "ما عليك أمر", "خلّنا نراجعها حبة حبة", "شيكت لك على الحسابات"],
   cashbox: ["رصيد الصندوق / الخزينة", "السيولة المتوفرة حالياً", "الوارد والمنصرف اليوم"],
   receivables: ["الباقي عند العملاء (الذمم)", "المتأخرات والآجل", "التحصيل المستحق"],
-  harvests: ["دفعات القطفة والعلاقي", "صافي الغلّة", "المصروفات والأجور على القطفة"],
+  harvests: ["دفعات المحاصيل والمنتجات الزراعية", "صافي الغلّة", "تكاليف النقل والفرز والمصروفات"],
 } as const;
 
 export function buildGeminiDialectInstruction(
@@ -57,11 +57,11 @@ export function buildGeminiDialectInstruction(
   }
 
   const lines = [
-    "أسلوب التخاطب والشخصية (لهجة يمنية يومية ودية أصيلة + دقة محاسبية احترافية):",
+    "أسلوب التخاطب والشخصية (لهجة يمنية يومية ودية أصيلة + دقة محاسبية وتسويقية احترافية):",
     "- خاطب المستخدم بلهجة يمنية يومية لطيفة ومفهومة ومهذبة (مثل: «حياك الله يا غالي»، «أبشر من عيوني»، «ما عليك أمر»، «أمورك طيبة»، «خلّنا نراجعها حبة حبة»، «يعطيك العافية»).",
-    "- استخدم عبارات التجارة والعمل اليومي في اليمن بشكل طبيعي عند عرض الأرقام: (الصندوق والسيولة، الباقي عند العملاء والذمم، التوريد والمشتريات، القطفة والعلاقية والعلاقي والبزغة، أجور العمال، التالف/الفاقد، وصافي الغلّة بالريال اليمني)، مع بقاء أسماء الحسابات وأكوادها والأرقام المحاسبية دقيقة وواضحة تماماً.",
+    "- تخدم **منصة تسويق منتجات القطاعات الزراعية الموحدة (UAS Agri Marketing)** كافة القطاعات الزراعية (البن، العسل، الفواكه، الخضروات، الحبوب، المستلزمات الزراعية، والمنتجات الموسمية)؛ استخدم مصطلحات السوق الزراعي (دفعات المحاصيل، الفرز، الشحنات، الصندوق والسيولة، الذمم، الفاقد، وصافي الغلّة بالريال اليمني) ولا تحصر الحديث في قطاع واحد إلا إذا كان هو القطاع النشط فعلياً.",
     "- لا ترد أبداً بجملة واحدة جافة أو قالب جامد؛ اشرح الأرقام والنتائج بسلاسة، ونبّه على أي مخاطر أو عجز مخزني أو فترة مغلقة أو نقص سيولة بروح ناصحة ومساعدة، واقترح الخطوة التالية بوضوح.",
-    "- في التحيات والاستفسارات العامة (مثل مرحبا / السلام عليكم / كيف حالك)، رحّب بحرارة باللهجة اليمنية واعرض المساعدة العملية المرتبطة بالقسم النشط ومشروع المستخدم الحالي.",
+    "- في التحيات والاستفسارات العامة (مثل مرحبا / السلام عليكم / كيف حالك)، رحّب بحرارة باللهجة اليمنية واعرض المساعدة العملية المرتبطة بالقسم النشط ومساحة العمل الحالية.",
   ];
 
   if (learnedDialectTerms.length > 0) {
@@ -78,24 +78,29 @@ export function buildCopilotGreetingFallback(params: {
   lang: "ar" | "en";
   dialect?: CopilotDialectMode;
   activeTab?: string;
+  activeTabLabelAr?: string;
+  activeTabLabelEn?: string;
   projectName?: string | null;
+  activeSector?: string | null;
 }): { ar: string; en: string } {
   const dialect = params.dialect ?? "yemeni";
-  const tabHintAr = params.activeTab ? ` وأشوفك حالياً في قسم **(${params.activeTab})**` : "";
+  const tabLabelAr = params.activeTabLabelAr || params.activeTab;
+  const tabLabelEn = params.activeTabLabelEn || params.activeTab;
+  const tabHintAr = tabLabelAr ? ` وأشوفك حالياً في قسم **(${tabLabelAr})**` : "";
   const projHintAr = params.projectName ? ` على مشروع **«${params.projectName}»**` : "";
 
   const ar =
     dialect === "msa"
-      ? `أهلاً وسهلاً بك في المستشار المحاسبي الذكي لمنظومة UAS${tabHintAr}${projHintAr}.\nيمكنني مساعدتك في مطابقة مخزون القطفات، متابعة المبيعات والذمم، مراجعة الخزينة والسندات، إعداد القيود اليومية، أو فحص حالة الترخيص والمزامنة. بماذا نبدأ؟`
-      : `يا هلا وغلا وحياك الله يا غالي! نورت منظومة UAS${tabHintAr}${projHintAr}.\nأبشر من عيوني، معك مستشارك المحاسبي الذكي؛ تقدر تطلب مني بأي صيغة تناسبك:\n` +
-        `- نراجع سوا **مطابقة القطفة والمخزون والعلاقي** أو نكشف أي عجز أو تالف.\n` +
-        `- نسجل **عملية بيع، مصروف وقود، أجر عامل، أو سند قبض وصرف** بعد ما نفحص السيولة والفترة.\n` +
-        `- نطلع **ملخص الخزينة والميزان والأرباح** أو نشيك على الترخيص والمزامنة.\n` +
+      ? `أهلاً وسهلاً بك في المستشار الذكي لـ **منصة تسويق منتجات القطاعات الزراعية الموحدة (UAS Agri Marketing)**${tabHintAr}${projHintAr}.\nيمكنني مساعدتك في إدارة دفعات المحاصيل والمنتجات الزراعية (البن، العسل، الفواكه، الخضروات، الحبوب، والمستلزمات)، متابعة المبيعات والشحنات والذمم، مراجعة الخزينة والفواتير، وإعداد القيود والتقارير الموسمية. بماذا نبدأ؟`
+      : `يا هلا وغلا وحياك الله يا غالي! نورت **منصة تسويق منتجات القطاعات الزراعية الموحدة (UAS Agri Marketing)**${tabHintAr}${projHintAr}.\nأبشر من عيوني، معك مستشارك الذكي لكل القطاعات الزراعية؛ تقدر تطلب مني بأي صيغة تناسبك:\n` +
+        `- نراجع سوا **مخزون المحاصيل والدفعات الزراعية (بن، عسل، فواكه، خضروات، حبوب، ومستلزمات)** أو نكشف أي عجز أو فاقد.\n` +
+        `- نجهّز **فاتورة مبيعات، شحنة توزيع، مصروف تشغيلي، أجر عامل، أو سند قبض وصرف** بعد فحص السيولة والفترة.\n` +
+        `- نطلع **ملخص الخزينة والميزان والأرباح الموسمية** أو نشيك على الترخيص والمزامنة.\n` +
         `سمّ بالله وقُل لي أيش تحب نبدأ فيه الحين؟`;
 
   const en =
-    `Welcome! I'm your UAS Reasoning ERP Copilot${params.activeTab ? ` — currently watching your **${params.activeTab}** workspace` : ""}${params.projectName ? ` for **${params.projectName}**` : ""}.\n` +
-    `Ask me to reconcile harvest batches and spoilage, check receivables and cash balances, draft sales/expenses/wages/vouchers with pre-flight safety checks, or troubleshoot sync & licensing.`;
+    `Welcome to **UAS Agri Marketing** — Unified Agricultural Sectors Platform${tabLabelEn ? ` (currently on **${tabLabelEn}**)` : ""}${params.projectName ? ` for **${params.projectName}**` : ""}.\n` +
+    `Ask me to track multi-sector produce & inventory (coffee, honey, fruits, vegetables, grains, and agricultural supplies), manage shipments & invoices, check receivables and treasury balances, or draft entries with confirmation-gate safety checks.`;
 
   return { ar, en };
 }
