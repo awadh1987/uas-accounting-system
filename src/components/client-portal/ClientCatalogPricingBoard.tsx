@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState, useSyncExternalStore } from "react";
 import {
   ArrowRight,
   Award,
@@ -210,6 +210,82 @@ interface ClientCatalogPricingBoardProps {
   onGoToOrder: () => void;
 }
 
+const PREFS_SYNC_EVENT = "uas-portal-catalog-prefs";
+const VALID_VIEW_MODES: readonly PortalCatalogViewMode[] = [
+  "list",
+  "card",
+  "small_icons",
+  "medium_icons",
+  "large_icons",
+];
+const catalogPrefsCache: {
+  viewMode: PortalCatalogViewMode | null;
+  themeId: PortalCatalogThemeId | null;
+} = {
+  viewMode: null,
+  themeId: null,
+};
+
+function subscribeCatalogPrefs(onStoreChange: () => void): () => void {
+  if (typeof window === "undefined") return () => {};
+  window.addEventListener("storage", onStoreChange);
+  window.addEventListener(PREFS_SYNC_EVENT, onStoreChange);
+  return () => {
+    window.removeEventListener("storage", onStoreChange);
+    window.removeEventListener(PREFS_SYNC_EVENT, onStoreChange);
+  };
+}
+
+function getSavedViewModeSnapshot(): PortalCatalogViewMode {
+  if (catalogPrefsCache.viewMode) return catalogPrefsCache.viewMode;
+  if (typeof window !== "undefined") {
+    try {
+      const saved = window.localStorage.getItem(VIEW_STORAGE_KEY) as PortalCatalogViewMode | null;
+      if (saved && VALID_VIEW_MODES.includes(saved)) return saved;
+    } catch {
+      // Ignore storage errors in restricted browsing contexts
+    }
+  }
+  return "card";
+}
+
+function getSavedThemeIdSnapshot(): PortalCatalogThemeId {
+  if (catalogPrefsCache.themeId) return catalogPrefsCache.themeId;
+  if (typeof window !== "undefined") {
+    try {
+      const saved = window.localStorage.getItem(THEME_STORAGE_KEY) as PortalCatalogThemeId | null;
+      if (saved && saved in CATALOG_THEMES) return saved;
+    } catch {
+      // Ignore storage errors in restricted browsing contexts
+    }
+  }
+  return "agri_emerald";
+}
+
+function persistCatalogViewMode(next: PortalCatalogViewMode): void {
+  catalogPrefsCache.viewMode = next;
+  if (typeof window !== "undefined") {
+    try {
+      window.localStorage.setItem(VIEW_STORAGE_KEY, next);
+    } catch {
+      // Ignore
+    }
+    window.dispatchEvent(new Event(PREFS_SYNC_EVENT));
+  }
+}
+
+function persistCatalogThemeId(next: PortalCatalogThemeId): void {
+  catalogPrefsCache.themeId = next;
+  if (typeof window !== "undefined") {
+    try {
+      window.localStorage.setItem(THEME_STORAGE_KEY, next);
+    } catch {
+      // Ignore
+    }
+    window.dispatchEvent(new Event(PREFS_SYNC_EVENT));
+  }
+}
+
 export function ClientCatalogPricingBoard({
   boardItems,
   boardStats,
@@ -233,44 +309,24 @@ export function ClientCatalogPricingBoard({
   const [marketplaceLoading, setMarketplaceLoading] = useState(false);
   const [sellerRoleFilter, setSellerRoleFilter] = useState<"ALL" | MarketplaceParticipantRole>("ALL");
 
-  // Persisted Multi-View & Multi-Theme states
-  const [viewMode, setViewMode] = useState<PortalCatalogViewMode>("card");
-  const [themeId, setThemeId] = useState<PortalCatalogThemeId>("agri_emerald");
-
-  useEffect(() => {
-    try {
-      const savedView = window.localStorage.getItem(VIEW_STORAGE_KEY) as PortalCatalogViewMode | null;
-      if (
-        savedView &&
-        ["list", "card", "small_icons", "medium_icons", "large_icons"].includes(savedView)
-      ) {
-        setViewMode(savedView);
-      }
-      const savedTheme = window.localStorage.getItem(THEME_STORAGE_KEY) as PortalCatalogThemeId | null;
-      if (savedTheme && savedTheme in CATALOG_THEMES) {
-        setThemeId(savedTheme);
-      }
-    } catch {
-      // Ignore storage errors in restricted browsing contexts
-    }
-  }, []);
+  // Persisted Multi-View & Multi-Theme states (SSR-safe via useSyncExternalStore)
+  const viewMode = useSyncExternalStore(
+    subscribeCatalogPrefs,
+    getSavedViewModeSnapshot,
+    () => "card" as PortalCatalogViewMode
+  );
+  const themeId = useSyncExternalStore(
+    subscribeCatalogPrefs,
+    getSavedThemeIdSnapshot,
+    () => "agri_emerald" as PortalCatalogThemeId
+  );
 
   const handleSelectView = (next: PortalCatalogViewMode) => {
-    setViewMode(next);
-    try {
-      window.localStorage.setItem(VIEW_STORAGE_KEY, next);
-    } catch {
-      // Ignore
-    }
+    persistCatalogViewMode(next);
   };
 
   const handleSelectTheme = (next: PortalCatalogThemeId) => {
-    setThemeId(next);
-    try {
-      window.localStorage.setItem(THEME_STORAGE_KEY, next);
-    } catch {
-      // Ignore
-    }
+    persistCatalogThemeId(next);
   };
 
   const theme = CATALOG_THEMES[themeId] || CATALOG_THEMES.agri_emerald;
@@ -412,6 +468,11 @@ export function ClientCatalogPricingBoard({
                 size="tile_sm"
                 canUpload={false}
                 imageUrl={it.imageUrl}
+                mediaGallery={it.mediaGallery}
+                shortVideoUrl={it.shortVideoUrl}
+                videoPosterUrl={it.videoPosterUrl}
+                videoDurationSec={it.videoDurationSec}
+                publicOnly
                 sku={it.sku}
                 itemName={it.titleAr}
                 unitLabel={it.displayUnitLabel}
@@ -478,6 +539,11 @@ export function ClientCatalogPricingBoard({
               size="md"
               canUpload={false}
               imageUrl={it.imageUrl}
+              mediaGallery={it.mediaGallery}
+              shortVideoUrl={it.shortVideoUrl}
+              videoPosterUrl={it.videoPosterUrl}
+              videoDurationSec={it.videoDurationSec}
+              publicOnly
               sku={it.sku}
               itemName={it.titleAr}
               unitLabel={it.displayUnitLabel}
@@ -576,6 +642,11 @@ export function ClientCatalogPricingBoard({
                 size={isLarge ? "card_banner" : "tile_md"}
                 canUpload={false}
                 imageUrl={it.imageUrl}
+                mediaGallery={it.mediaGallery}
+                shortVideoUrl={it.shortVideoUrl}
+                videoPosterUrl={it.videoPosterUrl}
+                videoDurationSec={it.videoDurationSec}
+                publicOnly
                 sku={it.sku}
                 itemName={it.titleAr}
                 unitLabel={it.displayUnitLabel}
@@ -713,6 +784,11 @@ export function ClientCatalogPricingBoard({
               size="lg"
               canUpload={false}
               imageUrl={it.imageUrl}
+              mediaGallery={it.mediaGallery}
+              shortVideoUrl={it.shortVideoUrl}
+              videoPosterUrl={it.videoPosterUrl}
+              videoDurationSec={it.videoDurationSec}
+              publicOnly
               sku={it.sku}
               itemName={it.titleAr}
               unitLabel={it.displayUnitLabel}
@@ -1246,6 +1322,11 @@ export function ClientCatalogPricingBoard({
                             size={mediaSize}
                             canUpload={false}
                             imageUrl={offer.imageUrl}
+                            mediaGallery={offer.mediaGallery}
+                            shortVideoUrl={offer.shortVideoUrl}
+                            videoPosterUrl={offer.videoPosterUrl}
+                            videoDurationSec={offer.videoDurationSec}
+                            publicOnly
                             sku={offer.sku}
                             itemName={offer.itemNameAr}
                             unitLabel={offer.unitLabelAr}

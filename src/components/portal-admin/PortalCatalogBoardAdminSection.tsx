@@ -15,6 +15,8 @@ import {
 } from "lucide-react";
 import { ActionOverflowMenu } from "@/components/ActionOverflowMenu";
 import ItemMediaControl from "@/components/ItemMediaControl";
+import { ItemMediaManager } from "@/components/ItemMediaManager";
+import type { ItemMediaEntry } from "@/lib/itemMediaTypes";
 import { UasDateInput } from "@/components/UasDateInput";
 import {
   CATALOG_AVAILABILITY_LABELS,
@@ -37,6 +39,10 @@ interface InventorySuggestion {
   id: string;
   sku: string;
   imageUrl?: string | null;
+  mediaGallery?: ItemMediaEntry[];
+  shortVideoUrl?: string | null;
+  videoPosterUrl?: string | null;
+  videoDurationSec?: number | null;
   nameAr: string;
   nameEn: string;
   grade: string | null;
@@ -75,6 +81,10 @@ export function PortalCatalogBoardAdminSection({
   const [inventoryItemId, setInventoryItemId] = useState("");
   const [sku, setSku] = useState("");
   const [imageUrl, setImageUrl] = useState<string | null>(null);
+  const [mediaGallery, setMediaGallery] = useState<ItemMediaEntry[]>([]);
+  const [shortVideoUrl, setShortVideoUrl] = useState<string | null>(null);
+  const [videoPosterUrl, setVideoPosterUrl] = useState<string | null>(null);
+  const [videoDurationSec, setVideoDurationSec] = useState<number | null>(null);
   const [titleAr, setTitleAr] = useState("");
   const [gradeChoice, setGradeChoice] = useState<string>("درجة أولى");
   const [customGrade, setCustomGrade] = useState("");
@@ -156,6 +166,10 @@ export function PortalCatalogBoardAdminSection({
     setInventoryItemId("");
     setSku("");
     setImageUrl(null);
+    setMediaGallery([]);
+    setShortVideoUrl(null);
+    setVideoPosterUrl(null);
+    setVideoDurationSec(null);
     setTitleAr("");
     setGradeChoice("درجة أولى");
     setCustomGrade("");
@@ -188,6 +202,10 @@ export function PortalCatalogBoardAdminSection({
     setInventoryItemId(it.inventoryItemId || "");
     setSku(it.sku || "");
     setImageUrl(it.imageUrl || null);
+    setMediaGallery(it.mediaGallery || []);
+    setShortVideoUrl(it.shortVideoUrl || null);
+    setVideoPosterUrl(it.videoPosterUrl || null);
+    setVideoDurationSec(it.videoDurationSec ?? null);
     setTitleAr(it.titleAr);
     const isPresetGrade = (PORTAL_GRADE_PRESETS as readonly string[]).includes(it.gradeLabel);
     if (isPresetGrade) {
@@ -246,6 +264,10 @@ export function PortalCatalogBoardAdminSection({
           inventoryItemId: inventoryItemId || null,
           sku: sku || null,
           imageUrl,
+          mediaGallery,
+          shortVideoUrl,
+          videoPosterUrl,
+          videoDurationSec,
           titleAr,
           gradeLabel: finalGrade,
           categoryLabel,
@@ -523,6 +545,42 @@ export function PortalCatalogBoardAdminSection({
               انقر لرفع أو استبدال الصورة (PNG / JPG / WEBP حتى 5MB)، أو اسحب الملف مباشرة. تدعم التكبير التفاعلي والتنزيل المباشر للعملاء.
             </p>
           </div>
+          <div className="w-full">
+            <ItemMediaManager
+              boardItemId={editingId}
+              itemId={inventoryItemId || null}
+              scopeKey={sku || "portal_board"}
+              imageUrl={imageUrl}
+              mediaGallery={mediaGallery}
+              shortVideoUrl={shortVideoUrl}
+              videoPosterUrl={videoPosterUrl}
+              videoDurationSec={videoDurationSec}
+              onChange={(next) => {
+                setImageUrl(next.imageUrl);
+                setMediaGallery(next.mediaGallery);
+                setShortVideoUrl(next.shortVideoUrl);
+                setVideoPosterUrl(next.videoPosterUrl);
+                setVideoDurationSec(next.videoDurationSec);
+                if (editingId) {
+                  setItems((prev) =>
+                    prev.map((x) =>
+                      x.id === editingId
+                        ? {
+                            ...x,
+                            imageUrl: next.imageUrl,
+                            mediaGallery: next.mediaGallery,
+                            shortVideoUrl: next.shortVideoUrl,
+                            videoPosterUrl: next.videoPosterUrl,
+                            videoDurationSec: next.videoDurationSec,
+                          }
+                        : x
+                    )
+                  );
+                }
+              }}
+              onToast={onToast}
+            />
+          </div>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
@@ -539,6 +597,10 @@ export function PortalCatalogBoardAdminSection({
                     setTitleAr(found.nameAr);
                     setSku(found.sku);
                     setImageUrl(found.imageUrl || null);
+                    setMediaGallery(found.mediaGallery || []);
+                    setShortVideoUrl(found.shortVideoUrl || null);
+                    setVideoPosterUrl(found.videoPosterUrl || null);
+                    setVideoDurationSec(found.videoDurationSec ?? null);
                     if (found.grade) {
                       if ((PORTAL_GRADE_PRESETS as readonly string[]).includes(found.grade)) {
                         setGradeChoice(found.grade);
@@ -870,6 +932,10 @@ export function PortalCatalogBoardAdminSection({
                     catalogItemId={it.id}
                     inventoryItemId={it.inventoryItemId}
                     imageUrl={it.imageUrl}
+                    mediaGallery={it.mediaGallery}
+                    shortVideoUrl={it.shortVideoUrl}
+                    videoPosterUrl={it.videoPosterUrl}
+                    videoDurationSec={it.videoDurationSec}
                     sku={it.sku}
                     itemName={it.titleAr}
                     unitLabel={it.displayUnitLabel}

@@ -709,6 +709,8 @@ export function filterInternalSectorItems<T extends { sectorCode?: string | null
   });
 }
 
+import type { ItemMediaEntry } from "@/lib/itemMediaTypes";
+
 export interface ClientPortalOfferItem {
   offerId: string;
   sellerTenantId: string;
@@ -718,6 +720,10 @@ export interface ClientPortalOfferItem {
   sectorCode: AgricultureSectorCode;
   sku?: string | null;
   imageUrl?: string | null;
+  mediaGallery?: ItemMediaEntry[];
+  shortVideoUrl?: string | null;
+  videoPosterUrl?: string | null;
+  videoDurationSec?: number | null;
   itemNameAr: string;
   gradeLabel?: string;
   countryOfOrigin?: string | null;

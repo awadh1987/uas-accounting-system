@@ -1129,6 +1129,10 @@ model InventoryItem {
   sku                String               @unique
   barcode            String?
   imageUrl           String?
+  mediaGalleryJson   String               @default("[]")
+  shortVideoUrl      String?
+  videoPosterUrl     String?
+  videoDurationSec   Float?
   nameAr             String
   nameEn             String
   categoryId         String?
@@ -1759,6 +1763,10 @@ model PortalCatalogBoardItem {
   harvestName        String?
   sku                String?
   imageUrl           String?
+  mediaGalleryJson   String    @default("[]")
+  shortVideoUrl      String?
+  videoPosterUrl     String?
+  videoDurationSec   Float?
   titleAr            String
   titleEn            String?
   gradeLabel         String    @default("درجة أولى")

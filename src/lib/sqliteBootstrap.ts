@@ -658,6 +658,10 @@ async function ensureAdditiveColumns(client: {
         { name: "dispatchCost", ddl: 'ALTER TABLE "InventoryItem" ADD COLUMN "dispatchCost" DECIMAL NOT NULL DEFAULT 0' },
         { name: "taxRate", ddl: 'ALTER TABLE "InventoryItem" ADD COLUMN "taxRate" DECIMAL NOT NULL DEFAULT 0' },
         { name: "imageUrl", ddl: 'ALTER TABLE "InventoryItem" ADD COLUMN "imageUrl" TEXT' },
+        { name: "mediaGalleryJson", ddl: 'ALTER TABLE "InventoryItem" ADD COLUMN "mediaGalleryJson" TEXT NOT NULL DEFAULT \'[]\'' },
+        { name: "shortVideoUrl", ddl: 'ALTER TABLE "InventoryItem" ADD COLUMN "shortVideoUrl" TEXT' },
+        { name: "videoPosterUrl", ddl: 'ALTER TABLE "InventoryItem" ADD COLUMN "videoPosterUrl" TEXT' },
+        { name: "videoDurationSec", ddl: 'ALTER TABLE "InventoryItem" ADD COLUMN "videoDurationSec" REAL' },
       ],
     },
     {
@@ -682,6 +686,10 @@ async function ensureAdditiveColumns(client: {
         { name: "remainingQty", ddl: 'ALTER TABLE "PortalCatalogBoardItem" ADD COLUMN "remainingQty" DECIMAL' },
         { name: "lowStockThreshold", ddl: 'ALTER TABLE "PortalCatalogBoardItem" ADD COLUMN "lowStockThreshold" DECIMAL NOT NULL DEFAULT 5' },
         { name: "imageUrl", ddl: 'ALTER TABLE "PortalCatalogBoardItem" ADD COLUMN "imageUrl" TEXT' },
+        { name: "mediaGalleryJson", ddl: 'ALTER TABLE "PortalCatalogBoardItem" ADD COLUMN "mediaGalleryJson" TEXT NOT NULL DEFAULT \'[]\'' },
+        { name: "shortVideoUrl", ddl: 'ALTER TABLE "PortalCatalogBoardItem" ADD COLUMN "shortVideoUrl" TEXT' },
+        { name: "videoPosterUrl", ddl: 'ALTER TABLE "PortalCatalogBoardItem" ADD COLUMN "videoPosterUrl" TEXT' },
+        { name: "videoDurationSec", ddl: 'ALTER TABLE "PortalCatalogBoardItem" ADD COLUMN "videoDurationSec" REAL' },
       ],
     },
     {

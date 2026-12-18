@@ -2,6 +2,12 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { appendAuditLogTx } from "@/lib/serverBootstrap";
 import { formatIsoToDmy } from "@/lib/uiFormatters";
+import {
+  filterPublicItemMedia,
+  normalizeItemMedia,
+  serializeMediaGallery,
+  type ItemMediaEntry,
+} from "@/lib/itemMediaTypes";
 import { syncPublishedCatalogStockTx } from "@/lib/clientPortal/catalogStockSync";
 import { isAgricultureSectorCode, normalizeItemOrPortalSector } from "@/lib/agriculture/agriSectorEngine";
 import {
@@ -58,6 +64,10 @@ export function sanitizeClientCatalogBoardItem(row: {
   harvestName?: string | null;
   sku?: string | null;
   imageUrl?: string | null;
+  mediaGalleryJson?: string | null;
+  shortVideoUrl?: string | null;
+  videoPosterUrl?: string | null;
+  videoDurationSec?: number | null;
   titleAr: string;
   titleEn?: string | null;
   gradeLabel: string;
@@ -100,6 +110,14 @@ export function sanitizeClientCatalogBoardItem(row: {
         ? String(row.publishedAt)
         : null;
 
+  const publicMedia = filterPublicItemMedia({
+    imageUrl: row.imageUrl ?? null,
+    mediaGalleryJson: row.mediaGalleryJson ?? "[]",
+    shortVideoUrl: row.shortVideoUrl ?? null,
+    videoPosterUrl: row.videoPosterUrl ?? null,
+    videoDurationSec: row.videoDurationSec ?? null,
+  });
+
   return {
     id: row.id,
     inventoryItemId: row.inventoryItemId ?? null,
@@ -107,7 +125,11 @@ export function sanitizeClientCatalogBoardItem(row: {
     projectId: row.projectId ?? null,
     harvestName: row.harvestName ?? null,
     sku: row.sku ?? null,
-    imageUrl: row.imageUrl ?? null,
+    imageUrl: publicMedia.imageUrl,
+    mediaGallery: publicMedia.mediaGallery,
+    shortVideoUrl: publicMedia.shortVideoUrl,
+    videoPosterUrl: publicMedia.videoPosterUrl,
+    videoDurationSec: publicMedia.videoDurationSec,
     titleAr: row.titleAr,
     titleEn: row.titleEn ?? null,
     gradeLabel: row.gradeLabel || "درجة أولى",
@@ -176,6 +198,10 @@ export async function listPublishedClientCatalogBoard(): Promise<{
       harvestName: true,
       sku: true,
       imageUrl: true,
+      mediaGalleryJson: true,
+      shortVideoUrl: true,
+      videoPosterUrl: true,
+      videoDurationSec: true,
       titleAr: true,
       titleEn: true,
       gradeLabel: true,
@@ -213,30 +239,52 @@ export async function listPublishedClientCatalogBoard(): Promise<{
     take: 300,
   });
 
-  const missingInvIds = Array.from(
+  const linkedInvIds = Array.from(
     new Set(
       rows
-        .filter((r) => !r.imageUrl && r.inventoryItemId)
+        .filter((r) => r.inventoryItemId)
         .map((r) => r.inventoryItemId as string)
     )
   );
-  const invImageById = new Map<string, string>();
-  if (missingInvIds.length > 0) {
+  const invMediaById = new Map<
+    string,
+    {
+      imageUrl: string | null;
+      mediaGalleryJson: string;
+      shortVideoUrl: string | null;
+      videoPosterUrl: string | null;
+      videoDurationSec: number | null;
+    }
+  >();
+  if (linkedInvIds.length > 0) {
     const linkedInv = await prisma.inventoryItem.findMany({
-      where: { id: { in: missingInvIds } },
-      select: { id: true, imageUrl: true },
+      where: { id: { in: linkedInvIds } },
+      select: {
+        id: true,
+        imageUrl: true,
+        mediaGalleryJson: true,
+        shortVideoUrl: true,
+        videoPosterUrl: true,
+        videoDurationSec: true,
+      },
     });
     for (const inv of linkedInv) {
-      if (inv.imageUrl) invImageById.set(inv.id, inv.imageUrl);
+      invMediaById.set(inv.id, inv);
     }
   }
 
-  const items = rows.map((r) =>
-    sanitizeClientCatalogBoardItem({
+  const items = rows.map((r) => {
+    const fallback = r.inventoryItemId ? invMediaById.get(r.inventoryItemId) : undefined;
+    const hasBoardGallery = r.mediaGalleryJson && r.mediaGalleryJson !== "[]";
+    return sanitizeClientCatalogBoardItem({
       ...r,
-      imageUrl: r.imageUrl || (r.inventoryItemId ? invImageById.get(r.inventoryItemId) ?? null : null),
-    })
-  );
+      imageUrl: r.imageUrl || fallback?.imageUrl || null,
+      mediaGalleryJson: hasBoardGallery ? r.mediaGalleryJson : (fallback?.mediaGalleryJson ?? "[]"),
+      shortVideoUrl: r.shortVideoUrl || fallback?.shortVideoUrl || null,
+      videoPosterUrl: r.videoPosterUrl || fallback?.videoPosterUrl || null,
+      videoDurationSec: r.videoDurationSec ?? fallback?.videoDurationSec ?? null,
+    });
+  });
   return {
     items,
     stats: computeClientCatalogBoardStats(items),
@@ -250,6 +298,10 @@ export async function listStaffCatalogBoard(): Promise<{
     id: string;
     sku: string;
     imageUrl?: string | null;
+    mediaGallery?: ItemMediaEntry[];
+    shortVideoUrl?: string | null;
+    videoPosterUrl?: string | null;
+    videoDurationSec?: number | null;
     nameAr: string;
     nameEn: string;
     grade: string | null;
@@ -271,6 +323,10 @@ export async function listStaffCatalogBoard(): Promise<{
         id: true,
         sku: true,
         imageUrl: true,
+        mediaGalleryJson: true,
+        shortVideoUrl: true,
+        videoPosterUrl: true,
+        videoDurationSec: true,
         nameAr: true,
         nameEn: true,
         grade: true,
@@ -284,38 +340,61 @@ export async function listStaffCatalogBoard(): Promise<{
     }),
   ]);
 
-  const invImageMap = new Map<string, string>();
-  for (const inv of invRows) {
-    if (inv.imageUrl) invImageMap.set(inv.id, inv.imageUrl);
-  }
+  const invMediaMap = new Map(invRows.map((inv) => [inv.id, inv]));
 
-  const items: StaffCatalogBoardItemView[] = rows.map((row) => ({
-    ...sanitizeClientCatalogBoardItem({
-      ...row,
-      imageUrl: row.imageUrl || (row.inventoryItemId ? invImageMap.get(row.inventoryItemId) ?? null : null),
-    }),
-    isPublished: Boolean(row.isPublished),
-    publishedByName: row.publishedByName ?? null,
-    createdByName: row.createdByName ?? null,
-    updatedAt: row.updatedAt.toISOString(),
-  }));
+  const items: StaffCatalogBoardItemView[] = rows.map((row) => {
+    const fallback = row.inventoryItemId ? invMediaMap.get(row.inventoryItemId) : undefined;
+    const hasBoardGallery = row.mediaGalleryJson && row.mediaGalleryJson !== "[]";
+    const staffMedia = normalizeItemMedia({
+      imageUrl: row.imageUrl || fallback?.imageUrl || null,
+      mediaGalleryJson: hasBoardGallery ? row.mediaGalleryJson : (fallback?.mediaGalleryJson ?? "[]"),
+      shortVideoUrl: row.shortVideoUrl || fallback?.shortVideoUrl || null,
+      videoPosterUrl: row.videoPosterUrl || fallback?.videoPosterUrl || null,
+      videoDurationSec: row.videoDurationSec ?? fallback?.videoDurationSec ?? null,
+    });
+    return {
+      ...sanitizeClientCatalogBoardItem(row),
+      imageUrl: staffMedia.imageUrl,
+      mediaGallery: staffMedia.mediaGallery,
+      shortVideoUrl: staffMedia.shortVideoUrl,
+      videoPosterUrl: staffMedia.videoPosterUrl,
+      videoDurationSec: staffMedia.videoDurationSec,
+      isPublished: Boolean(row.isPublished),
+      publishedByName: row.publishedByName ?? null,
+      createdByName: row.createdByName ?? null,
+      updatedAt: row.updatedAt.toISOString(),
+    };
+  });
 
   const publishedOnly = items.filter((i) => i.isPublished);
   return {
     items,
     stats: computeClientCatalogBoardStats(publishedOnly),
-    inventorySuggestions: invRows.map((it) => ({
-      id: it.id,
-      sku: it.sku,
-      imageUrl: it.imageUrl ?? null,
-      nameAr: it.nameAr,
-      nameEn: it.nameEn,
-      grade: it.grade,
-      sellPrice: Number(it.wholesalePrice || it.retailPrice || 0),
-      baseUnitCode: it.baseUnit?.code || "QAT_BUNCH",
-      baseUnitLabel: it.baseUnit?.nameAr || "علاقية",
-      sectorType: normalizeItemOrPortalSector(it.sectorType, "HARVEST"),
-    })),
+    inventorySuggestions: invRows.map((it) => {
+      const m = normalizeItemMedia({
+        imageUrl: it.imageUrl ?? null,
+        mediaGalleryJson: it.mediaGalleryJson ?? "[]",
+        shortVideoUrl: it.shortVideoUrl ?? null,
+        videoPosterUrl: it.videoPosterUrl ?? null,
+        videoDurationSec: it.videoDurationSec ?? null,
+      });
+      return {
+        id: it.id,
+        sku: it.sku,
+        imageUrl: m.imageUrl,
+        mediaGallery: m.mediaGallery,
+        shortVideoUrl: m.shortVideoUrl,
+        videoPosterUrl: m.videoPosterUrl,
+        videoDurationSec: m.videoDurationSec,
+        nameAr: it.nameAr,
+        nameEn: it.nameEn,
+        grade: it.grade,
+        sellPrice: Number(it.wholesalePrice || it.retailPrice || 0),
+        baseUnitCode: it.baseUnit?.code || "QAT_BUNCH",
+        baseUnitLabel: it.baseUnit?.nameAr || "علاقية",
+        sectorType: normalizeItemOrPortalSector(it.sectorType, "HARVEST"),
+      };
+    }),
   };
 }
 
@@ -327,6 +406,11 @@ export async function upsertStaffCatalogBoardItem(params: {
   harvestName?: string | null;
   sku?: string | null;
   imageUrl?: string | null;
+  mediaGallery?: ItemMediaEntry[];
+  mediaGalleryJson?: string | null;
+  shortVideoUrl?: string | null;
+  videoPosterUrl?: string | null;
+  videoDurationSec?: number | null;
   titleAr: string;
   titleEn?: string | null;
   gradeLabel?: string;
@@ -413,6 +497,21 @@ export async function upsertStaffCatalogBoardItem(params: {
     sku: params.sku?.trim() || null,
     ...(params.imageUrl !== undefined
       ? { imageUrl: params.imageUrl?.trim() || null }
+      : {}),
+    ...(params.mediaGallery !== undefined
+      ? { mediaGalleryJson: serializeMediaGallery(params.mediaGallery) }
+      : params.mediaGalleryJson !== undefined && params.mediaGalleryJson !== null
+        ? { mediaGalleryJson: serializeMediaGallery(normalizeItemMedia({ mediaGalleryJson: params.mediaGalleryJson }).mediaGallery) }
+        : {}),
+    ...(params.shortVideoUrl !== undefined ? { shortVideoUrl: params.shortVideoUrl?.trim() || null } : {}),
+    ...(params.videoPosterUrl !== undefined ? { videoPosterUrl: params.videoPosterUrl?.trim() || null } : {}),
+    ...(params.videoDurationSec !== undefined
+      ? {
+          videoDurationSec:
+            params.videoDurationSec === null
+              ? null
+              : Math.min(15, Math.max(0, Number(params.videoDurationSec) || 0)),
+        }
       : {}),
     titleAr,
     titleEn: params.titleEn?.trim() || null,
@@ -574,6 +673,10 @@ export async function seedCatalogBoardFromInventory(params: {
         id: true,
         sku: true,
         imageUrl: true,
+        mediaGalleryJson: true,
+        shortVideoUrl: true,
+        videoPosterUrl: true,
+        videoDurationSec: true,
         nameAr: true,
         nameEn: true,
         grade: true,
@@ -617,6 +720,10 @@ export async function seedCatalogBoardFromInventory(params: {
           inventoryItemId: it.id,
           sku: it.sku,
           imageUrl: it.imageUrl ?? null,
+          mediaGalleryJson: it.mediaGalleryJson ?? "[]",
+          shortVideoUrl: it.shortVideoUrl ?? null,
+          videoPosterUrl: it.videoPosterUrl ?? null,
+          videoDurationSec: it.videoDurationSec ?? null,
           titleAr: it.nameAr,
           titleEn: it.nameEn,
           gradeLabel: it.grade || "درجة أولى",

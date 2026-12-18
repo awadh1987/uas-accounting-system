@@ -6,6 +6,8 @@ import { SaveDraftButton } from "@/components/SaveDraftButton";
 import React, { useCallback, useEffect, useState } from "react";
 import { Archive, ArrowDownUp, Boxes, Layers, Pencil, Plus, RefreshCw, RotateCcw, Trash2, Warehouse } from "lucide-react";
 import ItemMediaControl from "@/components/ItemMediaControl";
+import { ItemMediaManager, SkuMediaBatchMatcher } from "@/components/ItemMediaManager";
+import type { ItemMediaEntry } from "@/lib/itemMediaTypes";
 import { safeFetchJson } from "@/lib/apiClient";
 import { fmtNum } from "@/lib/formulas";
 import {
@@ -115,6 +117,10 @@ interface InventoryItemRecord {
   sku: string;
   barcode?: string | null;
   imageUrl?: string | null;
+  mediaGallery?: ItemMediaEntry[];
+  shortVideoUrl?: string | null;
+  videoPosterUrl?: string | null;
+  videoDurationSec?: number | null;
   nameAr: string;
   nameEn: string;
   itemType: string;
@@ -213,6 +219,10 @@ export function MultiUnitInventoryPanel({
   const [sku, setSku] = useState("");
   const [barcode, setBarcode] = useState("");
   const [itemImageUrl, setItemImageUrl] = useState<string | null>(null);
+  const [itemMediaGallery, setItemMediaGallery] = useState<ItemMediaEntry[]>([]);
+  const [itemShortVideoUrl, setItemShortVideoUrl] = useState<string | null>(null);
+  const [itemVideoPosterUrl, setItemVideoPosterUrl] = useState<string | null>(null);
+  const [itemVideoDurationSec, setItemVideoDurationSec] = useState<number | null>(null);
   const [selectedWarehouseViewId, setSelectedWarehouseViewId] = useState<string>("ALL");
   const [nameAr, setNameAr] = useState("");
   const [nameEn, setNameEn] = useState("");
@@ -383,11 +393,13 @@ export function MultiUnitInventoryPanel({
     [loadAll, notify]
   );
 
-  useEffect(() => {
+  const [prevSectorFilter, setPrevSectorFilter] = useState(sectorFilter);
+  if (prevSectorFilter !== sectorFilter) {
+    setPrevSectorFilter(sectorFilter);
     if (sectorFilter) {
       setItemSectorType(sectorFilter);
     }
-  }, [sectorFilter]);
+  }
 
   useEffect(() => {
     let active = true;
@@ -432,6 +444,10 @@ export function MultiUnitInventoryPanel({
     setSku(item.sku || "");
     setBarcode(item.barcode || "");
     setItemImageUrl(item.imageUrl || null);
+    setItemMediaGallery(item.mediaGallery || []);
+    setItemShortVideoUrl(item.shortVideoUrl || null);
+    setItemVideoPosterUrl(item.videoPosterUrl || null);
+    setItemVideoDurationSec(item.videoDurationSec ?? null);
     setNameAr(item.nameAr || "");
     setNameEn(item.nameEn || "");
     setItemSectorType(item.sectorType || sectorFilter || "HARVEST");
@@ -562,6 +578,10 @@ export function MultiUnitInventoryPanel({
           sku: sku.trim() || undefined,
           barcode: barcode.trim() || undefined,
           imageUrl: itemImageUrl,
+          mediaGallery: itemMediaGallery,
+          shortVideoUrl: itemShortVideoUrl,
+          videoPosterUrl: itemVideoPosterUrl,
+          videoDurationSec: itemVideoDurationSec,
           nameAr: nameAr.trim(),
           nameEn: nameEn.trim() || nameAr.trim(),
           sectorType: sectorFilter || itemSectorType,
@@ -606,6 +626,10 @@ export function MultiUnitInventoryPanel({
       setSku("");
       setBarcode("");
       setItemImageUrl(null);
+      setItemMediaGallery([]);
+      setItemShortVideoUrl(null);
+      setItemVideoPosterUrl(null);
+      setItemVideoDurationSec(null);
       setNameAr("");
       setNameEn("");
       setCustomCategoryName("");
@@ -661,6 +685,8 @@ export function MultiUnitInventoryPanel({
           taxRate: Number(parts[11] || 0),
           wholesalePrice: Number(parts[12] || 0),
           retailPrice: Number(parts[13] || parts[12] || 0),
+          gallery_urls: parts[14] || undefined,
+          short_video_url: parts[15] || undefined,
         };
       })
       .filter((r): r is NonNullable<typeof r> => r !== null);
@@ -797,6 +823,10 @@ export function MultiUnitInventoryPanel({
                 onClick={() => {
                   setEditingItemId(null);
                   setItemImageUrl(null);
+      setItemMediaGallery([]);
+      setItemShortVideoUrl(null);
+      setItemVideoPosterUrl(null);
+      setItemVideoDurationSec(null);
                   setShowItemForm((v) => !v);
                 }}
                 className="px-3.5 py-1.5 rounded-xl accent-bg font-black inline-flex items-center gap-1"
@@ -953,8 +983,8 @@ export function MultiUnitInventoryPanel({
               </div>
               <span className="text-[11px] text-slate-500">
                 {isAr
-                  ? "الصيغة: الاسم، SKU، الشركة المنتجة، بلد المنشأ، تاريخ الإنتاج، تاريخ الانتهاء، الوحدة، التصنيف، الكمية، سعر الشراء، تكلفة التوصيل، الضريبة %، سعر الجملة، سعر التجزئة"
-                  : "Format: Name, SKU, Producer, Country, ProdDate, ExpDate, Unit, Category, Qty, PurchasePrice, DispatchCost, Tax%, Wholesale, Retail"}
+                  ? "الصيغة: الاسم، SKU، الشركة المنتجة، بلد المنشأ، تاريخ الإنتاج، تاريخ الانتهاء، الوحدة، التصنيف، الكمية، سعر الشراء، تكلفة التوصيل، الضريبة %، سعر الجملة، سعر التجزئة • اختياري: gallery_urls، short_video_url"
+                  : "Format: Name, SKU, Producer, Country, ProdDate, ExpDate, Unit, Category, Qty, PurchasePrice, DispatchCost, Tax%, Wholesale, Retail • Optional: gallery_urls, short_video_url"}
               </span>
             </div>
             <textarea
@@ -991,6 +1021,11 @@ export function MultiUnitInventoryPanel({
                     : "Run Bulk Import"}
               </button>
             </div>
+            <SkuMediaBatchMatcher
+              items={items.map((it) => ({ id: it.id, sku: it.sku, nameAr: it.nameAr }))}
+              lang={lang}
+              onUploaded={() => void loadAll()}
+            />
           </form>
         )}
 
@@ -1036,6 +1071,42 @@ export function MultiUnitInventoryPanel({
                     ? "انقر على المربع أو اسحب وأفلت صورة (PNG / JPG / WEBP حتى 5MB). تُحفظ الصورة تلقائياً وتظهر في المستودعات والمخزون وبوابة العملاء."
                     : "Click or drag & drop a PNG/JPG/WEBP photo (up to 5MB). Synced across Warehouses, Inventory, and Client Portal."}
                 </p>
+              </div>
+              <div className="w-full">
+                <ItemMediaManager
+                  itemId={editingItemId}
+                  scopeKey={sku || "item"}
+                  imageUrl={itemImageUrl}
+                  mediaGallery={itemMediaGallery}
+                  shortVideoUrl={itemShortVideoUrl}
+                  videoPosterUrl={itemVideoPosterUrl}
+                  videoDurationSec={itemVideoDurationSec}
+                  lang={lang}
+                  onChange={(next) => {
+                    setItemImageUrl(next.imageUrl);
+                    setItemMediaGallery(next.mediaGallery);
+                    setItemShortVideoUrl(next.shortVideoUrl);
+                    setItemVideoPosterUrl(next.videoPosterUrl);
+                    setItemVideoDurationSec(next.videoDurationSec);
+                    if (editingItemId) {
+                      setItems((prev) =>
+                        prev.map((x) =>
+                          x.id === editingItemId
+                            ? {
+                                ...x,
+                                imageUrl: next.imageUrl,
+                                mediaGallery: next.mediaGallery,
+                                shortVideoUrl: next.shortVideoUrl,
+                                videoPosterUrl: next.videoPosterUrl,
+                                videoDurationSec: next.videoDurationSec,
+                              }
+                            : x
+                        )
+                      );
+                    }
+                  }}
+                  onToast={onToast}
+                />
               </div>
             </div>
 
@@ -1895,6 +1966,10 @@ export function MultiUnitInventoryPanel({
                         canUpload={!readOnly}
                         inventoryItemId={it.id}
                         imageUrl={it.imageUrl}
+                        mediaGallery={it.mediaGallery}
+                        shortVideoUrl={it.shortVideoUrl}
+                        videoPosterUrl={it.videoPosterUrl}
+                        videoDurationSec={it.videoDurationSec}
                         sku={it.sku}
                         itemName={it.nameAr}
                         unitLabel={it.baseUnit?.nameAr}
@@ -1993,6 +2068,10 @@ export function MultiUnitInventoryPanel({
                               canUpload={!readOnly}
                               inventoryItemId={item.id}
                               imageUrl={item.imageUrl}
+                              mediaGallery={item.mediaGallery}
+                              shortVideoUrl={item.shortVideoUrl}
+                              videoPosterUrl={item.videoPosterUrl}
+                              videoDurationSec={item.videoDurationSec}
                               sku={item.sku}
                               itemName={item.nameAr}
                               unitLabel={item.baseUnit?.nameAr}

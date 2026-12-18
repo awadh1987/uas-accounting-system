@@ -27,6 +27,7 @@ import {
   Warehouse,
 } from "lucide-react";
 import ItemMediaControl from "@/components/ItemMediaControl";
+import { parseMediaGalleryJson } from "@/lib/itemMediaTypes";
 import { safeFetchJson } from "@/lib/apiClient";
 import { fmtNum } from "@/lib/formulas";
 import {
@@ -87,6 +88,10 @@ interface SectorOperationsPayload {
     id: string;
     sku: string;
     imageUrl?: string | null;
+    mediaGalleryJson?: string | null;
+    shortVideoUrl?: string | null;
+    videoPosterUrl?: string | null;
+    videoDurationSec?: number | null;
     grade?: string | null;
     origin?: string | null;
     nameAr: string;
@@ -1408,6 +1413,10 @@ export function AgricultureSectorsWorkspace({
                       canUpload={!readOnly}
                       inventoryItemId={it.id}
                       imageUrl={it.imageUrl}
+                      mediaGallery={parseMediaGalleryJson(it.mediaGalleryJson)}
+                      shortVideoUrl={it.shortVideoUrl}
+                      videoPosterUrl={it.videoPosterUrl}
+                      videoDurationSec={it.videoDurationSec}
                       sku={it.sku}
                       itemName={it.nameAr}
                       unitLabel={it.baseUnit?.nameAr}
@@ -1472,6 +1481,10 @@ export function AgricultureSectorsWorkspace({
                             canUpload={!readOnly && Boolean(linkedItem)}
                             inventoryItemId={linkedItem?.id}
                             imageUrl={linkedItem?.imageUrl}
+                            mediaGallery={parseMediaGalleryJson(linkedItem?.mediaGalleryJson)}
+                            shortVideoUrl={linkedItem?.shortVideoUrl}
+                            videoPosterUrl={linkedItem?.videoPosterUrl}
+                            videoDurationSec={linkedItem?.videoDurationSec}
                             sku={linkedItem?.sku || lot.lotNumber}
                             itemName={linkedItem?.nameAr || lot.gradeLabel}
                             stockLabel={`${fmtNum(lot.currentQuantity)} متبقي`}

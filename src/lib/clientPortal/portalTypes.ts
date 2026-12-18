@@ -1,4 +1,5 @@
 import { formatIsoToDmy } from "@/lib/uiFormatters";
+import type { ItemMediaEntry } from "@/lib/itemMediaTypes";
 
 export type CatalogAvailabilityStatus = "AVAILABLE" | "LIMITED" | "UNAVAILABLE";
 
@@ -24,6 +25,10 @@ export interface ClientCatalogBoardItemView {
   harvestName?: string | null;
   sku: string | null;
   imageUrl?: string | null;
+  mediaGallery?: ItemMediaEntry[];
+  shortVideoUrl?: string | null;
+  videoPosterUrl?: string | null;
+  videoDurationSec?: number | null;
   titleAr: string;
   titleEn: string | null;
   gradeLabel: string;

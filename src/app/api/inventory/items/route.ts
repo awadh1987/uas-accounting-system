@@ -12,6 +12,13 @@ import {
   slugifyLookupCode,
 } from "@/lib/multiUnitInventoryEngine";
 import { authorizeApiAction, jsonError } from "@/lib/apiHelpers";
+import {
+  isSafeItemMediaUrl,
+  normalizeItemMedia,
+  normalizeMediaGallery,
+  parseGalleryUrlsInput,
+  serializeMediaGallery,
+} from "@/lib/itemMediaTypes";
 import { appendAuditLogTx } from "@/lib/serverBootstrap";
 import { withIdempotency } from "@/lib/idempotencyGuard";
 import {
@@ -100,8 +107,20 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
           factorToBase: Number(c.factorToBase),
         }))
       );
+      const normMedia = normalizeItemMedia({
+        imageUrl: item.imageUrl ?? null,
+        mediaGalleryJson: item.mediaGalleryJson ?? "[]",
+        shortVideoUrl: item.shortVideoUrl ?? null,
+        videoPosterUrl: item.videoPosterUrl ?? null,
+        videoDurationSec: item.videoDurationSec ?? null,
+      });
       return {
         ...item,
+        imageUrl: normMedia.imageUrl,
+        mediaGallery: normMedia.mediaGallery,
+        shortVideoUrl: normMedia.shortVideoUrl,
+        videoPosterUrl: normMedia.videoPosterUrl,
+        videoDurationSec: normMedia.videoDurationSec,
         totalBaseQty,
         compoundBreakdown: breakdown.formatted,
         breakdownParts: breakdown.parts,
@@ -229,9 +248,24 @@ async function upsertItem(req: NextRequest) {
           const wPrice = Math.max(0, Number(row.wholesalePrice || row.salePrice || 0));
           const rPrice = Math.max(0, Number(row.retailPrice || wPrice));
 
+          const rowGalleryEntries = parseGalleryUrlsInput(
+            row.mediaGallery ?? row.gallery_urls ?? row.galleryUrls ?? row.mediaGalleryJson
+          );
+          const rowShortVideoUrl = isSafeItemMediaUrl(
+            row.short_video_url ?? row.shortVideoUrl ?? row.videoUrl
+          );
+          const rowImg =
+            (row.imageUrl ? String(row.imageUrl).trim() : null) ||
+            rowGalleryEntries.find((g) => g.type === "image")?.url ||
+            null;
+
           const itemPayload = {
             sku: rowSku,
-            ...(row.imageUrl ? { imageUrl: String(row.imageUrl).trim() } : {}),
+            ...(rowImg ? { imageUrl: rowImg } : {}),
+            ...(rowGalleryEntries.length > 0
+              ? { mediaGalleryJson: serializeMediaGallery(rowGalleryEntries) }
+              : {}),
+            ...(rowShortVideoUrl ? { shortVideoUrl: rowShortVideoUrl } : {}),
             nameAr: rowName,
             nameEn: String(row.nameEn || rowName).trim(),
             categoryId: resolvedCatId,
@@ -510,6 +544,29 @@ async function upsertItem(req: NextRequest) {
         ...(body.imageUrl !== undefined
           ? { imageUrl: body.imageUrl ? String(body.imageUrl).trim() : null }
           : {}),
+        ...(body.mediaGallery !== undefined || body.mediaGalleryJson !== undefined
+          ? {
+              mediaGalleryJson: serializeMediaGallery(
+                normalizeMediaGallery(
+                  body.mediaGallery !== undefined ? body.mediaGallery : body.mediaGalleryJson
+                )
+              ),
+            }
+          : {}),
+        ...(body.shortVideoUrl !== undefined
+          ? { shortVideoUrl: isSafeItemMediaUrl(body.shortVideoUrl) }
+          : {}),
+        ...(body.videoPosterUrl !== undefined
+          ? { videoPosterUrl: isSafeItemMediaUrl(body.videoPosterUrl) }
+          : {}),
+        ...(body.videoDurationSec !== undefined
+          ? {
+              videoDurationSec:
+                body.videoDurationSec === null || body.videoDurationSec === ""
+                  ? null
+                  : Math.min(15, Math.max(0, Number(body.videoDurationSec) || 0)),
+            }
+          : {}),
         nameAr,
         nameEn,
         categoryId,
@@ -565,11 +622,24 @@ async function upsertItem(req: NextRequest) {
           create: itemData,
         });
 
-      if (body.imageUrl !== undefined) {
+      if (
+        body.imageUrl !== undefined ||
+        body.mediaGallery !== undefined ||
+        body.mediaGalleryJson !== undefined ||
+        body.shortVideoUrl !== undefined ||
+        body.videoPosterUrl !== undefined ||
+        body.videoDurationSec !== undefined
+      ) {
         await tx.portalCatalogBoardItem
           .updateMany({
             where: { inventoryItemId: item.id },
-            data: { imageUrl: item.imageUrl ?? null },
+            data: {
+              imageUrl: item.imageUrl ?? null,
+              mediaGalleryJson: item.mediaGalleryJson ?? "[]",
+              shortVideoUrl: item.shortVideoUrl ?? null,
+              videoPosterUrl: item.videoPosterUrl ?? null,
+              videoDurationSec: item.videoDurationSec ?? null,
+            },
           })
           .catch(() => null);
       }
