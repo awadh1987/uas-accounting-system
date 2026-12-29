@@ -2,9 +2,14 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   buildUasPrintHtml,
+  formatRtlLabelValue,
+  formatRtlTextWithBalancedCodes,
+  humanizeDocumentCellHtml,
   isolateBdi,
+  renderBilingualPill,
   resolveLetterheadFromProfile,
 } from "../src/lib/print/uasDocumentPrinter";
+import { resolveTenantLogoDataUri } from "../src/lib/brandingAssets";
 
 describe("Phase 3 — Enterprise PDF & Print Document Engine (Letterhead + Dual UAS Branding)", () => {
   it("(a) renders full Company Letterhead metadata, monogram/logo, signature blocks and Dual UAS footer", () => {
@@ -131,5 +136,23 @@ describe("Phase 3 — Enterprise PDF & Print Document Engine (Letterhead + Dual 
     });
     assert.ok(posHtml.includes("size: 80mm auto"), "80mm Thermal POS @page rule applied");
     assert.ok(posHtml.includes('data-format="THERMAL_80MM"'));
+  });
+
+  it("(e) enforces RTL/Bidi typography fixes, enum humanization, tabular-nums LTR alignment, and base64 logo resolution", () => {
+    assert.ok(formatRtlTextWithBalancedCodes("حساب الصندوق (1101)").includes('<bdi dir="ltr">(1101)</bdi>'));
+    assert.equal(
+      renderBilingualPill("قيد الاعتماد", "PENDING APPROVAL"),
+      '<bdi dir="rtl">قيد الاعتماد</bdi> &nbsp;•&nbsp; <bdi dir="ltr">PENDING APPROVAL</bdi>'
+    );
+    assert.equal(
+      formatRtlLabelValue("تاريخ الإصدار", "2026-12-28 23:39 UTC"),
+      '<span dir="rtl">تاريخ الإصدار: <bdi dir="ltr">2026-12-28 23:39 UTC</bdi></span>'
+    );
+    const rv = humanizeDocumentCellHtml("RECEIPT_VOUCHER");
+    assert.ok(rv.includes("سند قبض") && rv.includes("Receipt Voucher") && !rv.includes("RECEIPT_VOUCHER"));
+    const numCell = humanizeDocumentCellHtml("125,450.00", true);
+    assert.ok(numCell.includes('<bdi dir="ltr" class="uas-num">125,450.00</bdi>'));
+    const fallbackLogo = resolveTenantLogoDataUri("default", "/uas-logo.png");
+    assert.ok(fallbackLogo && fallbackLogo.startsWith("data:image/png;base64,"));
   });
 });

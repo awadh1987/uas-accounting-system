@@ -65,7 +65,7 @@ export async function GET(req: NextRequest) {
             status: 200,
             headers: {
               "Content-Type": file.contentType,
-              "Cache-Control": "public, max-age=60, must-revalidate",
+              "Cache-Control": "public, max-age=0, must-revalidate",
               ...tenantHeaders,
             },
           });

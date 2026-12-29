@@ -240,3 +240,104 @@ export function readTenantBrandAssetFile(
   }
   return null;
 }
+
+export function isSvgBufferSafe(buffer: Buffer): boolean {
+  const head = buffer.toString("utf8", 0, Math.min(buffer.length, 65536)).toLowerCase();
+  return !(
+    head.includes("<script") ||
+    head.includes("<foreignobject") ||
+    head.includes("javascript:") ||
+    /\bon[a-z]+\s*=/.test(head)
+  );
+}
+
+/**
+ * Universal server-side base64 logo resolver for UAS Accounting PDF/print engines.
+ * Resolves data URIs, `/api/public/tenant/logo?...`, `/uploads/...`, `public/...`,
+ * or full `https://<tenant>/...` URLs mapped back to confined local storage.
+ */
+export function resolveTenantLogoDataUri(
+  tenantKey?: string | null,
+  rawLogoUrl?: string | null
+): string | null {
+  const safeKey = sanitizeTenantAssetKey(tenantKey);
+  const raw = String(rawLogoUrl || "").trim();
+
+  if (raw.toLowerCase().startsWith("data:image/")) {
+    const decoded = decodeDataUrlAsset(raw);
+    if (decoded && (decoded.ext !== "svg" || isSvgBufferSafe(decoded.buffer))) {
+      return `data:${decoded.contentType};base64,${decoded.buffer.toString("base64")}`;
+    }
+    return null;
+  }
+
+  const readConfinedFile = (absPath: string): string | null => {
+    try {
+      const resolved = path.resolve(absPath);
+      const projectRoot = path.resolve(resolveProjectRoot());
+      const dataRoot = path.resolve(resolveDataRootDirectory());
+      if (
+        !resolved.startsWith(projectRoot + path.sep) &&
+        !resolved.startsWith(dataRoot + path.sep)
+      ) {
+        return null;
+      }
+      if (!fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) return null;
+      const ext = path.extname(resolved).replace(/^\./, "").toLowerCase();
+      const contentType = EXT_TO_MIME[ext];
+      if (!contentType) return null;
+      const buffer = fs.readFileSync(resolved);
+      if (buffer.length === 0 || buffer.length > MAX_BRAND_ASSET_BYTES) return null;
+      if (ext === "svg" && !isSvgBufferSafe(buffer)) return null;
+      return `data:${contentType};base64,${buffer.toString("base64")}`;
+    } catch {
+      return null;
+    }
+  };
+
+  let normalizedPath = raw;
+  let querySlug = safeKey;
+  let queryKind: TenantBrandAssetKind = "logo";
+
+  if (/^https?:\/\//i.test(raw)) {
+    try {
+      const parsed = new URL(raw);
+      normalizedPath = parsed.pathname + parsed.search;
+    } catch {
+      normalizedPath = "";
+    }
+  }
+
+  if (normalizedPath.startsWith("/api/public/tenant/")) {
+    try {
+      const parsed = new URL(normalizedPath, "http://localhost");
+      const slugParam = parsed.searchParams.get("slug");
+      if (slugParam) querySlug = sanitizeTenantAssetKey(slugParam);
+      if (parsed.pathname.includes("/favicon")) queryKind = "favicon";
+    } catch {
+      // ignore
+    }
+    const diskAsset = readTenantBrandAssetFile(querySlug, queryKind);
+    if (diskAsset) {
+      return `data:${diskAsset.contentType};base64,${diskAsset.buffer.toString("base64")}`;
+    }
+  }
+
+  if (normalizedPath.startsWith("/") && !normalizedPath.includes("..")) {
+    const cleanRel = normalizedPath.split("?")[0].split("#")[0].replace(/^\/+/, "");
+    const pubPath = resolvePublicFilePath(cleanRel);
+    if (pubPath) {
+      const encoded = readConfinedFile(pubPath);
+      if (encoded) return encoded;
+    }
+    const dataCandidate = path.join(resolveDataRootDirectory(), cleanRel);
+    const dataEncoded = readConfinedFile(dataCandidate);
+    if (dataEncoded) return dataEncoded;
+  }
+
+  const directDisk = readTenantBrandAssetFile(safeKey, "logo");
+  if (directDisk) {
+    return `data:${directDisk.contentType};base64,${directDisk.buffer.toString("base64")}`;
+  }
+  return null;
+}
