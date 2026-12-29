@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { withTenantRoute } from "@/lib/prisma";
+import { prisma, withTenantRoute } from "@/lib/prisma";
 import { forbiddenError, resolveVerifiedActor, unauthorizedError } from "@/lib/apiHelpers";
 import { resolveAuthenticatedClient } from "@/lib/clientPortal/clientAuth";
 import { readThreadAttachmentFile } from "@/lib/clientPortal/threadAttachmentStorage";
@@ -44,6 +44,18 @@ export const GET = withTenantRoute(async function GET(
     const clientTid = normalizeTenantId(clientAuth.scope.tenantId);
     if (requestedTenant !== clientSlug && requestedTenant !== clientTid) {
       return forbiddenError("⛔ المرفق تابع لمساحة منشأة أخرى");
+    }
+    // QAT-MED-004: Verify the requested filename actually belongs to a thread owned by this client account.
+    const safeFilename = String(filename || "").trim();
+    const ownedAttachment = await prisma.clientPortalThreadMessage.findFirst({
+      where: {
+        attachmentsJson: { contains: safeFilename },
+        clientAccountId: clientAuth.account.id,
+      },
+      select: { id: true },
+    });
+    if (!ownedAttachment) {
+      return forbiddenError("⛔ ليس لديك صلاحية الوصول إلى هذا المرفق");
     }
   }
 

@@ -39,11 +39,11 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     const sectorAccess = await resolveClientSectorAccess(auth.account);
     const account = { ...sanitizeClientAccount(auth.account, creditLimit), ...sectorAccess };
     const [memberships, snapshot] = await Promise.all([
-      listClientTenantMemberships({
-        globalClientId: auth.account.globalClientId,
-        normalizedPhone: auth.account.normalizedPhone || auth.account.phone,
-        normalizedEmail: auth.account.normalizedEmail || auth.account.email,
-      }).catch(() => []),
+      auth.account.globalClientId
+        ? listClientTenantMemberships({
+            globalClientId: auth.account.globalClientId,
+          }).catch(() => [])
+        : Promise.resolve([]),
       auth.account.status === "ACTIVE"
         ? getClientPortalFinancialSnapshot({ customerId: auth.account.customerId })
         : Promise.resolve({

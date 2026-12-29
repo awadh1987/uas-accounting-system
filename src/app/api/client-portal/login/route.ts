@@ -8,6 +8,7 @@ import {
   issueClientPortalToken,
   resolveRequestTenantScope,
 } from "@/lib/clientPortal/clientAuth";
+import { checkSlidingWindowRateLimit, extractTrustedClientIp } from "@/lib/rateLimit";
 import { authenticateClientPortalAccount, resolveClientSectorAccess } from "@/lib/clientPortal/portalService";
 
 export const dynamic = "force-dynamic";
@@ -23,6 +24,21 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
     const identifier = String(body.identifier || body.phone || body.email || "");
     const password = String(body.password || "");
+
+    const ip = extractTrustedClientIp(req);
+    const idKey = identifier.trim().toLowerCase() || "anonymous";
+    const ipLimit = checkSlidingWindowRateLimit(`portal-login:ip:${ip}`, 20, 15 * 60 * 1000);
+    const idLimit = checkSlidingWindowRateLimit(`portal-login:id:${ip}:${idKey}`, 10, 15 * 60 * 1000);
+    if (!ipLimit.allowed || !idLimit.allowed) {
+      const retryAfter = Math.max(ipLimit.retryAfterSec, idLimit.retryAfterSec, 1);
+      return NextResponse.json(
+        {
+          error: "تم تجاوز الحد المسموح لمحاولات تسجيل الدخول، يرجى الانتظار والمحاولة لاحقاً / Too many login attempts",
+          code: "RATE_LIMITED",
+        },
+        { status: 429, headers: { "Retry-After": String(retryAfter) } }
+      );
+    }
 
     const { sessionVersion, ...baseAccount } = await authenticateClientPortalAccount({
       identifier,

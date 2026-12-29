@@ -9,21 +9,41 @@ import { authorizeApiAction, jsonError } from "@/lib/apiHelpers";
 
 export const dynamic = "force-dynamic";
 
-export const GET = withTenantRoute(async function GET() {
+function sanitizeTreasuryDto<
+  T extends {
+    balance?: unknown;
+    dailyLimit?: unknown;
+    accountNumber?: string;
+    gatewayCredentialsEnc?: string | null;
+  },
+>(t: T) {
+  const { gatewayCredentialsEnc, ...safe } = t;
+  return {
+    ...safe,
+    balance: Number(t.balance) || 0,
+    dailyLimit: Number(t.dailyLimit) || 0,
+    accountNo: t.accountNumber,
+    hasGatewayCredentials: Boolean(gatewayCredentialsEnc && gatewayCredentialsEnc.trim()),
+  };
+}
+
+export const GET = withTenantRoute(async function GET(req: NextRequest) {
   try {
+    const auth = await authorizeApiAction({}, req, {
+      moduleId: "treasury",
+      action: "view",
+    });
+    if (!auth.ok) return auth.response;
+
     const treasuries = await prisma.treasuryAccount.findMany({
+      take: 200,
       orderBy: { id: "asc" },
       include: {
         account: { select: { id: true, code: true, nameAr: true, nameEn: true } },
       },
     });
     return NextResponse.json({
-      treasuries: treasuries.map((t) => ({
-        ...t,
-        balance: Number(t.balance) || 0,
-        dailyLimit: Number(t.dailyLimit) || 0,
-        accountNo: t.accountNumber,
-      })),
+      treasuries: treasuries.map((t) => sanitizeTreasuryDto(t)),
     });
   } catch (error) {
     console.error("GET /api/treasury error:", error);
@@ -76,7 +96,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
 
     const state = await getBootstrapState();
     return NextResponse.json(
-      { treasury: result.treasury, journalEntry: result.journalEntry, state },
+      { treasury: sanitizeTreasuryDto(result.treasury), journalEntry: result.journalEntry, state },
       { status: 201 }
     );
   } catch (error) {
@@ -109,8 +129,8 @@ async function handleUpdate(req: NextRequest) {
         body.accountNumber !== undefined
           ? String(body.accountNumber)
           : body.accountNo !== undefined
-          ? String(body.accountNo)
-          : undefined,
+            ? String(body.accountNo)
+            : undefined,
       ibanOrSwift: body.ibanOrSwift !== undefined ? String(body.ibanOrSwift) : undefined,
       branchOrAgent: body.branchOrAgent !== undefined ? String(body.branchOrAgent) : undefined,
       transferFeePercent:
@@ -131,7 +151,7 @@ async function handleUpdate(req: NextRequest) {
     });
 
     const state = await getBootstrapState();
-    return NextResponse.json({ treasury: updated, state });
+    return NextResponse.json({ treasury: sanitizeTreasuryDto(updated), state });
   } catch (error) {
     const msg = error instanceof Error ? error.message : "تعذر تحديث حساب الخزينة";
     return jsonError(msg, msg.includes("NOT_FOUND") ? 404 : 400);
@@ -145,4 +165,3 @@ export const PATCH = withTenantRoute(async function PATCH(req: NextRequest) {
 export const PUT = withTenantRoute(async function PUT(req: NextRequest) {
   return handleUpdate(req);
 });
-

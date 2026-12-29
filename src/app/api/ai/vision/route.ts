@@ -63,6 +63,12 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       const formData = await req.formData();
       const file = formData.get("file");
       if (file instanceof File) {
+        if (file.size > 10 * 1024 * 1024) {
+          return NextResponse.json(
+            { success: false, error: "حجم الصورة يتجاوز الحد الأقصى المسموح به (10MB) / File exceeds 10MB limit" },
+            { status: 413 }
+          );
+        }
         const buf = Buffer.from(await file.arrayBuffer());
         imageBase64 = buf.toString("base64");
         mimeType = file.type || "";

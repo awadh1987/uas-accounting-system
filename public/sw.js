@@ -1,4 +1,4 @@
-const CACHE_NAME = "uas-pwa-cache-v3";
+const CACHE_NAME = "uas-pwa-cache-v4";
 const PRECACHE_URLS = [
   "/",
   "/manifest.webmanifest",
@@ -34,6 +34,14 @@ self.addEventListener("activate", (event) => {
   self.clients.claim();
 });
 
+self.addEventListener("message", (event) => {
+  if (event.data && event.data.type === "UAS_PURGE_CACHES") {
+    event.waitUntil(
+      caches.keys().then((keys) => Promise.all(keys.map((key) => caches.delete(key))))
+    );
+  }
+});
+
 self.addEventListener("fetch", (event) => {
   const { request } = event;
   if (request.method !== "GET") return;
@@ -41,23 +49,7 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  // Network-first for API bootstrap so fresh DB state is always preferred when online
-  if (url.pathname.startsWith("/api/bootstrap")) {
-    event.respondWith(
-      fetch(request)
-        .then((response) => {
-          if (response.ok) {
-            const copy = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
-          }
-          return response;
-        })
-        .catch(() => caches.match(request))
-    );
-    return;
-  }
-
-  // Never intercept other /api routes or direct binary /downloads/ routes
+  // QAT-HIGH-028: Never cache any /api/ response (including /api/bootstrap) in shared Cache Storage.
   if (url.pathname.startsWith("/api/")) return;
   if (url.pathname.startsWith("/downloads/")) return;
 
@@ -66,7 +58,7 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(
       fetch(request)
         .then((response) => {
-          if (response.ok) {
+          if (response.ok && !response.headers.get("set-cookie")) {
             const copy = response.clone();
             caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
           }
@@ -88,7 +80,11 @@ self.addEventListener("fetch", (event) => {
     caches.match(request).then((cached) => {
       const networkFetch = fetch(request)
         .then((response) => {
-          if (response.ok) {
+          if (
+            response.ok &&
+            !response.headers.get("set-cookie") &&
+            !request.headers.get("authorization")
+          ) {
             const copy = response.clone();
             caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
           }

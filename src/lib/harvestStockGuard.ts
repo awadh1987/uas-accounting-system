@@ -161,6 +161,42 @@ export async function validateHarvestStockAfterBatchUpdateTx(
     actorRole?: string | null;
   }
 ): Promise<{ overridden: boolean; deficitBundles: number }> {
+  const existingBatch = await tx.harvestInventoryBatch.findUnique({
+    where: { id: params.batchId },
+    select: { id: true, projectId: true, harvestName: true, productGrade: true },
+  });
+
+  // QAT-MED-012: If moving batch to a different project, validate the SOURCE project won't drop negative
+  if (existingBatch && existingBatch.projectId !== params.nextProjectId) {
+    const [srcBatches, srcSales] = await Promise.all([
+      tx.harvestInventoryBatch.findMany({
+        where: { projectId: existingBatch.projectId },
+        orderBy: { createdAt: "asc" },
+      }),
+      tx.saleTransaction.findMany({
+        where: { projectId: existingBatch.projectId },
+        orderBy: { createdAt: "asc" },
+      }),
+    ]);
+    const remainingSrcBatches = srcBatches.filter((b) => b.id !== params.batchId);
+    const srcReport = reconcileHarvestInventory(mapBatches(remainingSrcBatches), mapSales(srcSales));
+    const srcDeficitRow = srcReport.rows.find((r) => r.remainingBundles < 0);
+    if (srcDeficitRow) {
+      const deficit = Math.abs(srcDeficitRow.remainingBundles);
+      if (params.allowNegativeStock) {
+        if (!canOverrideNegativeStock(params.actorRole)) {
+          throw new Error(
+            `NEGATIVE_STOCK_OVERRIDE_FORBIDDEN: نقل الدفعة يسبب عجزاً في المشروع المصدر (${deficit}) ويتطلب اعتماد المدير العام أو كبير المحاسبين.`
+          );
+        }
+      } else {
+        throw new Error(
+          `NEGATIVE_STOCK_BLOCKED: لا يمكن نقل الدفعة لأن ذلك يسبب عجزاً (${deficit} علاقية) في المشروع المصدر.`
+        );
+      }
+    }
+  }
+
   const [batchRows, saleRows] = await Promise.all([
     tx.harvestInventoryBatch.findMany({
       where: { projectId: params.nextProjectId },

@@ -190,8 +190,27 @@ public class MainActivity extends BridgeActivity {
         bridgeRegistered = true;
     }
 
+    private boolean isTrustedOrigin(Uri origin) {
+        if (origin == null) return false;
+        String scheme = origin.getScheme();
+        String host = origin.getHost();
+        if (scheme == null || host == null) return false;
+        String lowerScheme = scheme.toLowerCase();
+        String lowerHost = host.toLowerCase();
+        if (!"https".equals(lowerScheme) && !"capacitor".equals(lowerScheme)) {
+            return false;
+        }
+        return "qat.world".equals(lowerHost)
+            || lowerHost.endsWith(".qat.world")
+            || "localhost".equals(lowerHost);
+    }
+
     private void handleWebViewPermissionRequest(final PermissionRequest request) {
         if (request == null) return;
+        if (!isTrustedOrigin(request.getOrigin())) {
+            request.deny();
+            return;
+        }
         String[] resources = request.getResources();
         if (resources == null) {
             request.deny();
@@ -424,8 +443,33 @@ public class MainActivity extends BridgeActivity {
             }
         }
 
+        private boolean isBridgeCallerTrusted() {
+            final boolean[] trusted = new boolean[]{false};
+            final java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
+            activity.runOnUiThread(() -> {
+                try {
+                    String currentUrl = webView != null ? webView.getUrl() : null;
+                    if (currentUrl != null) {
+                        trusted[0] = activity.isTrustedOrigin(Uri.parse(currentUrl));
+                    }
+                } catch (Exception ignored) {
+                    trusted[0] = false;
+                } finally {
+                    latch.countDown();
+                }
+            });
+            try {
+                latch.await(1500, java.util.concurrent.TimeUnit.MILLISECONDS);
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+            return trusted[0];
+        }
+
         @JavascriptInterface
         public boolean printCurrentPage(final String jobName) {
+            if (!isBridgeCallerTrusted()) return false;
             final String safeTitle = (jobName != null && !jobName.trim().isEmpty())
                 ? jobName.trim()
                 : "UAS-Accounting-Document";
@@ -449,16 +493,24 @@ public class MainActivity extends BridgeActivity {
             final String base64Data,
             final String title
         ) {
+            if (!isBridgeCallerTrusted()) return false;
             try {
                 String cleanName = (filename != null && !filename.trim().isEmpty())
-                    ? filename.trim().replaceAll("[^a-zA-Z0-9._\\-\u0600-\u06FF]", "_")
+                    ? filename.trim().replace("..", "_").replaceAll("[^a-zA-Z0-9._\\-\u0600-\u06FF]", "_")
                     : "uas-export.xlsx";
+                if (cleanName.startsWith(".") || cleanName.isEmpty()) {
+                    cleanName = "uas-export.xlsx";
+                }
                 String cleanMime = (mimeType != null && !mimeType.trim().isEmpty())
                     ? mimeType.trim()
                     : "application/octet-stream";
 
                 byte[] bytes = Base64.decode(base64Data, Base64.DEFAULT);
-                File outFile = new File(activity.getCacheDir(), cleanName);
+                File cacheDir = activity.getCacheDir().getCanonicalFile();
+                File outFile = new File(cacheDir, cleanName).getCanonicalFile();
+                if (!outFile.getPath().startsWith(cacheDir.getPath() + File.separator)) {
+                    return false;
+                }
                 try (FileOutputStream fos = new FileOutputStream(outFile)) {
                     fos.write(bytes);
                     fos.flush();
@@ -490,9 +542,15 @@ public class MainActivity extends BridgeActivity {
 
         @JavascriptInterface
         public boolean openExternalUrl(final String url) {
+            if (!isBridgeCallerTrusted()) return false;
             if (url == null || url.trim().isEmpty()) return false;
             try {
-                Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url.trim()));
+                Uri parsed = Uri.parse(url.trim());
+                String scheme = parsed.getScheme() != null ? parsed.getScheme().toLowerCase() : "";
+                if (!"https".equals(scheme) && !"http".equals(scheme) && !"mailto".equals(scheme) && !"tel".equals(scheme)) {
+                    return false;
+                }
+                Intent intent = new Intent(Intent.ACTION_VIEW, parsed);
                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 activity.startActivity(intent);
                 return true;

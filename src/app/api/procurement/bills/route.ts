@@ -1,11 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma, withTenantRoute } from "@/lib/prisma";
 import {
+  getExchangeRateToYER,
   postJournalEntry,
   postVendorBill,
   recordAuditDiffTx,
   reverseJournalEntry,
 } from "@/lib/accounting/ledgerService";
+import { dAdd, dSub } from "@/lib/decimalMath";
+import { consumeStockLayersOutTx } from "@/lib/inventoryGlBridge";
 import { parseAccountingSettings } from "@/lib/accountingSettings";
 import { authorizeApiAction, jsonError } from "@/lib/apiHelpers";
 import { withIdempotency } from "@/lib/idempotencyGuard";
@@ -14,12 +17,18 @@ export const dynamic = "force-dynamic";
 
 export const GET = withTenantRoute(async function GET(req: NextRequest) {
   try {
+    const auth = await authorizeApiAction({}, req, { moduleId: "procurement", action: "view" });
+  if (!auth.ok) return auth.response;
     const { searchParams } = new URL(req.url);
     const projectId = searchParams.get("projectId");
     const vendorId = searchParams.get("vendorId");
     const includeVoided = searchParams.get("includeVoided") === "true";
 
+    const limitParam = Number.parseInt(searchParams.get("limit") || searchParams.get("pageSize") || "200", 10);
+    const take = Number.isFinite(limitParam) && limitParam > 0 ? Math.min(limitParam, 500) : 200;
+
     const bills = await prisma.vendorBill.findMany({
+      take,
       where: {
         ...(projectId && projectId !== "ALL" ? { projectId } : {}),
         ...(vendorId && vendorId !== "ALL" ? { vendorId } : {}),
@@ -139,14 +148,29 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
 
       // Step 2.3: Configurable 3-Way Matching Enforcement (PO vs GRN vs Bill)
       if (purchaseOrderId && billType === "BILL") {
-        const [po, settingsRow] = await Promise.all([
+        const [po, existingBills, settingsRow] = await Promise.all([
           prisma.purchaseOrder.findUnique({
             where: { id: purchaseOrderId },
             include: { goodsReceipts: true },
           }),
+          prisma.vendorBill.findMany({
+            where: {
+              purchaseOrderId,
+              billType: "BILL",
+              status: { not: "VOIDED" },
+              documentStatus: { not: "VOIDED" },
+            },
+            select: { totalAmount: true },
+          }),
           prisma.systemSettings.findUnique({ where: { id: "default" } }),
         ]);
         if (!po) return jsonError("أمر الشراء المرتبط غير موجود", 404);
+        if (po.vendorId !== vendorId) {
+          return jsonError("PO_VENDOR_MISMATCH: المورد المحدد لا يطابق مورد أمر الشراء.", 400);
+        }
+        if (po.status === "CANCELLED" || po.status === "VOIDED") {
+          return jsonError(`PO_CANCELLED: أمر الشراء (${po.poNumber}) ملغى ولا يمكن فوترته.`, 400);
+        }
 
         const settings = parseAccountingSettings(settingsRow);
         const canOverride =
@@ -161,17 +185,19 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
             );
           }
           const poTotal = Number(po.grandTotal);
-          const grnTotal = po.goodsReceipts.reduce((s, g) => s + Number(g.receivedTotal), 0);
+          const grnTotal = po.goodsReceipts.reduce((s, g) => dAdd(s, Number(g.receivedTotal), 4), 0);
+          const priorBilled = existingBills.reduce((s, b) => dAdd(s, Number(b.totalAmount), 4), 0);
+          const cumulativeBilled = dAdd(priorBilled, totalAmount, 4);
           const allowedTolerance = Math.max(
             settings.threeWayToleranceAmount,
             (poTotal * settings.threeWayTolerancePct) / 100
           );
           if (
-            Math.abs(totalAmount - grnTotal) > allowedTolerance ||
-            Math.abs(totalAmount - poTotal) > allowedTolerance
+            cumulativeBilled > dAdd(grnTotal, allowedTolerance, 4) ||
+            cumulativeBilled > dAdd(poTotal, allowedTolerance, 4)
           ) {
             return jsonError(
-              `THREE_WAY_MATCH_VARIANCE_EXCEEDED: مبلغ الفاتورة (${totalAmount}) يتجاوز تفاوت المطابقة الثلاثية المسموح (${allowedTolerance.toFixed(2)}) مع أمر الشراء (${poTotal}) والاستلام (${grnTotal}).`,
+              `THREE_WAY_MATCH_VARIANCE_EXCEEDED: إجمالي الفواتير التراكمي (${cumulativeBilled}) شامل هذه الفاتورة (${totalAmount}) يتجاوز تفاوت المطابقة الثلاثية المسموح (${allowedTolerance.toFixed(2)}) مقارنة بأمر الشراء (${poTotal}) والاستلام (${grnTotal}).`,
               400
             );
           }
@@ -225,7 +251,9 @@ async function handleBillUpdate(req: NextRequest) {
       include: { vendor: true },
     });
     if (!existing) return jsonError("فاتورة المورد غير موجودة", 404);
-    if (existing.status === "VOIDED") return jsonError("لا يمكن تعديل فاتورة ملغاة", 400);
+    if (existing.status === "VOIDED" || existing.status === "PENDING_APPROVAL") {
+      return jsonError("لا يمكن تعديل فاتورة ملغاة أو بانتظار الاعتماد", 400);
+    }
 
     const dateChanged =
       body.date !== undefined &&
@@ -242,6 +270,9 @@ async function handleBillUpdate(req: NextRequest) {
       body.totalAmount !== undefined ? Number(body.totalAmount) : Number(existing.totalAmount);
     if (!Number.isFinite(nextTotal) || nextTotal <= 0) {
       return jsonError("إجمالي الفاتورة يجب أن يكون أكبر من صفر", 400);
+    }
+    if (nextTotal < dSub(Number(existing.paidAmount), 0.005, 4)) {
+      return jsonError("TOTAL_LESS_THAN_PAID: لا يمكن خفض إجمالي الفاتورة عن المبلغ المسدد بالفعل.", 400);
     }
 
     const nextDate = body.date ? new Date(String(body.date)) : existing.date;
@@ -270,6 +301,16 @@ async function handleBillUpdate(req: NextRequest) {
       let nextJournalEntryId = existing.journalEntryId;
 
       if (financialChanged && existing.journalEntryId) {
+        if (
+          existing.billType === "CREDIT_NOTE" ||
+          Number(existing.taxAmount) > 0.005 ||
+          Number(existing.whtAmount) > 0.005 ||
+          existing.isInventory
+        ) {
+          throw new Error(
+            "COMPLEX_BILL_AMEND_REQUIRES_VOID_REISSUE: لتعديل فاتورة تتضمن ضرائب أو استقطاع أو مخزون أو إشعار دائن، يرجى إلغاؤها وإعادة إصدارها للحفاظ على توازن الأستاذ والمخزون."
+          );
+        }
         await reverseJournalEntry({
           tx,
           journalEntryId: existing.journalEntryId,
@@ -286,8 +327,7 @@ async function handleBillUpdate(req: NextRequest) {
         }
         if (!debitAccId) throw new Error("DEBIT_ACCOUNT_NOT_FOUND");
 
-        const rateRow = await tx.currencyRate.findUnique({ where: { currencyCode: nextCurrency } });
-        const rate = nextCurrency === "YER" ? 1 : Number(rateRow?.rateToYER) || (nextCurrency === "SAR" ? 425 : 1620);
+        const rate = await getExchangeRateToYER(tx, nextCurrency, nextDate);
 
         const newJe = await postJournalEntry({
           tx,
@@ -424,6 +464,34 @@ export const DELETE = withTenantRoute(async function DELETE(req: NextRequest) {
     }
 
     await prisma.$transaction(async (tx) => {
+      // If inventory bill posted stock movements, reverse/consume them to prevent stock vs GL drift
+      if (existing.isInventory) {
+        const billStockMoves = await tx.stockMovement.findMany({
+          where: {
+            referenceType: "VENDOR_BILL",
+            referenceId: existing.billNumber,
+            movementType: "PURCHASE_IN",
+            baseQtyDelta: { gt: 0 },
+          },
+        });
+        for (const mv of billStockMoves) {
+          await consumeStockLayersOutTx(tx, {
+            itemId: mv.itemId,
+            warehouseId: mv.warehouseId,
+            enteredQty: Number(mv.enteredQty),
+            enteredUnitId: mv.enteredUnitId,
+            factorToBase: Number(mv.factorToBase) || 1,
+            qtyBase: Number(mv.baseQtyDelta),
+            movementType: "ADJUSTMENT_OUT",
+            referenceType: "VENDOR_BILL_VOID",
+            referenceId: existing.billNumber,
+            projectId: existing.projectId,
+            notes: `عكس استلام مخزني لإلغاء الفاتورة ${existing.billNumber}`,
+            postGl: false,
+          });
+        }
+      }
+
       if (existing.journalEntryId) {
         const existingJe = await tx.journalEntry.findUnique({
           where: { id: existing.journalEntryId },

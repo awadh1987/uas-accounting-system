@@ -35,15 +35,16 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       );
     }
 
+    // QAT-HIGH-009: Always authenticate BEFORE revealing GEMINI_API_KEY configuration state
+    const auth = await authorizeApiAction(body, req, { action: "view" });
+    if (!auth.ok) return auth.response;
+
     if (!process.env.GEMINI_API_KEY?.trim()) {
       return NextResponse.json(
         { fallback: true, reason: "GEMINI_API_KEY_UNCONFIGURED" },
         { status: 503 }
       );
     }
-
-    const auth = await authorizeApiAction(body, req, { action: "view" });
-    if (!auth.ok) return auth.response;
 
     const dialect = body.dialect === "msa" ? "msa" : "yemeni";
     const voiceName = typeof body.voiceName === "string" ? body.voiceName : undefined;

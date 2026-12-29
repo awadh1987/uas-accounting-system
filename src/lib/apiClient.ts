@@ -77,12 +77,57 @@ export function getStoredSessionToken(storage?: Pick<StorageLike, "getItem"> | n
 
 export function setStoredSessionToken(token: string | null | undefined, storage?: StorageLike | null): void {
   const s = getWritableStorage(storage);
-  if (!s) return;
   const cleaned = (token || "").trim();
   if (!cleaned) {
-    s.removeItem(SESSION_TOKEN_STORAGE_KEY);
-  } else {
-    s.setItem(SESSION_TOKEN_STORAGE_KEY, cleaned);
+    try {
+      s?.removeItem(SESSION_TOKEN_STORAGE_KEY);
+    } catch {
+      // ignore storage errors
+    }
+    if (typeof window !== "undefined") {
+      try {
+        window.sessionStorage?.removeItem(SESSION_TOKEN_STORAGE_KEY);
+      } catch {
+        // ignore storage errors
+      }
+    }
+    return;
+  }
+  s?.setItem(SESSION_TOKEN_STORAGE_KEY, cleaned);
+}
+
+/**
+ * QAT-HIGH-028: Wipes all client-side authentication / tenant markers and instructs
+ * the Service Worker to purge any cached entries on logout or tenant switch.
+ */
+export function clearAllClientAuthStorage(storage?: StorageLike | null): void {
+  const s = getWritableStorage(storage);
+  const keys = [
+    SESSION_TOKEN_STORAGE_KEY,
+    LICENSE_KEY_STORAGE_KEY,
+    TENANT_ID_STORAGE_KEY,
+    TENANT_SLUG_STORAGE_KEY,
+  ];
+  for (const key of keys) {
+    try {
+      s?.removeItem(key);
+    } catch {
+      // ignore
+    }
+    if (typeof window !== "undefined") {
+      try {
+        window.sessionStorage?.removeItem(key);
+      } catch {
+        // ignore
+      }
+    }
+  }
+  if (typeof navigator !== "undefined" && navigator.serviceWorker?.controller) {
+    try {
+      navigator.serviceWorker.controller.postMessage({ type: "UAS_PURGE_CACHES" });
+    } catch {
+      // ignore
+    }
   }
 }
 

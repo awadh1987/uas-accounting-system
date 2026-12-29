@@ -1,4 +1,5 @@
 import { GoogleGenAI } from "@google/genai";
+import { withGeminiTimeout } from "@/lib/ai/geminiTimeout";
 import {
   splitTextForSequentialSpeech,
   type CopilotDialectMode,
@@ -115,18 +116,22 @@ export async function synthesizeGeminiSpeechAudio(params: {
       let allSucceeded = true;
 
       for (const chunkText of chunks) {
-        const response = await ai.models.generateContent({
-          model,
-          contents: chunkText,
-          config: {
-            responseModalities: ["AUDIO"],
-            speechConfig: {
-              voiceConfig: {
-                prebuiltVoiceConfig: { voiceName },
+        const response = await withGeminiTimeout(
+          ai.models.generateContent({
+            model,
+            contents: chunkText,
+            config: {
+              responseModalities: ["AUDIO"],
+              speechConfig: {
+                voiceConfig: {
+                  prebuiltVoiceConfig: { voiceName },
+                },
               },
             },
-          },
-        });
+          }),
+          25_000,
+          `geminiSpeech(${model})`
+        );
         const audioPart = response.candidates?.[0]?.content?.parts?.find(
           (p) => Boolean(p.inlineData?.data)
         );

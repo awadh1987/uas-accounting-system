@@ -37,6 +37,9 @@ android {
     }
     buildTypes {
         release {
+            if (!keystorePropertiesFile.exists() && gradle.startParameter.taskNames.any { it.toLowerCase().contains('release') }) {
+                throw new GradleException("Missing android/keystore.properties required for signed release build (QAT-MED-020).")
+            }
             signingConfig signingConfigs.release
             minifyEnabled true
             shrinkResources true

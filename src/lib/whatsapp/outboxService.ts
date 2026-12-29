@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { safeOutboundFetch } from "@/lib/security/safeOutboundFetch";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { formatWhatsAppUrl, normalizeWhatsAppPhone } from "@/lib/nativeBridge";
@@ -69,12 +70,28 @@ export const DEFAULT_WHATSAPP_TEMPLATES: Record<WhatsAppEventType, string> = {
   CUSTOM: "مرحباً {{clientName}}،\n{{customBody}}",
 };
 
+const EPHEMERAL_DEV_WA_SECRET_KEY = "__uasEphemeralDevIntegrationSecret";
+
 function deriveTenantEncryptionKey(tenantSlug: string): Buffer {
-  const baseSecret =
+  const configured =
     process.env.UAS_TENANT_INTEGRATION_KEY ||
     process.env.UAS_SESSION_SECRET ||
+    process.env.SESSION_SECRET ||
     process.env.UAS_VENDOR_ADMIN_TOKEN ||
-    "uas-enterprise-tenant-integration-secret-2026";
+    "";
+  let baseSecret = configured.trim();
+  if (baseSecret.length < 16) {
+    if (process.env.NODE_ENV === "production") {
+      throw new Error(
+        "SECURITY_MISCONFIGURATION: Required tenant integration encryption key (UAS_TENANT_INTEGRATION_KEY / UAS_SESSION_SECRET / SESSION_SECRET) is missing or shorter than 16 characters."
+      );
+    }
+    const g = globalThis as Record<string, unknown>;
+    if (typeof g[EPHEMERAL_DEV_WA_SECRET_KEY] !== "string") {
+      g[EPHEMERAL_DEV_WA_SECRET_KEY] = crypto.randomBytes(32).toString("hex");
+    }
+    baseSecret = g[EPHEMERAL_DEV_WA_SECRET_KEY] as string;
+  }
   return crypto
     .createHash("sha256")
     .update(`WA_CRED_V1|${tenantSlug.toLowerCase()}|${baseSecret}`)
@@ -394,11 +411,15 @@ export async function approveAndSendWhatsAppDraft(params: {
               messageText: finalMessage,
             };
 
-      const res = await fetch(settingsRow.gatewayUrl.trim(), {
-        method: "POST",
-        headers,
-        body: JSON.stringify(payload),
-      });
+      const res = await safeOutboundFetch(
+        settingsRow.gatewayUrl.trim(),
+        {
+          method: "POST",
+          headers,
+          body: JSON.stringify(payload),
+        },
+        { timeoutMs: 8000 }
+      );
       const respText = await res.text().catch(() => "");
       providerResponseJson = JSON.stringify({ ok: res.ok, status: res.status, body: respText.slice(0, 500) });
       nextStatus = res.ok ? "APPROVED_SENT" : "FAILED";

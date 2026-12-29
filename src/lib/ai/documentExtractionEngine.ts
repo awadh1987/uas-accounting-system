@@ -1,4 +1,5 @@
 import { STANDARD_COA_NODES } from "@/lib/accounting/coaCatalog";
+import { withGeminiTimeout } from "@/lib/ai/geminiTimeout";
 import { assertNotInLockedPeriod } from "@/lib/accountingSettings";
 import type {
   DocumentValidationWarning,
@@ -505,14 +506,18 @@ export async function extractDocumentDraft(input: {
 
       for (const model of models) {
         try {
-          const response = await ai.models.generateContent({
-            model,
-            contents: [{ role: "user", parts: parts as never }],
-            config: {
-              responseMimeType: "application/json",
-              temperature: 0,
-            },
-          });
+          const response = await withGeminiTimeout(
+            ai.models.generateContent({
+              model,
+              contents: [{ role: "user", parts: parts as never }],
+              config: {
+                responseMimeType: "application/json",
+                temperature: 0,
+              },
+            }),
+            25_000,
+            `documentExtraction(${model})`
+          );
           const raw = (response.text || "").trim();
           if (!raw) continue;
           const parsed = JSON.parse(raw) as Record<string, unknown>;

@@ -17,6 +17,8 @@ export const dynamic = "force-dynamic";
 
 export const GET = withTenantRoute(async function GET(req: NextRequest) {
   try {
+    const auth = await authorizeApiAction({}, req, { moduleId: "inventory", action: "view" });
+  if (!auth.ok) return auth.response;
     if (isSqliteRuntime()) {
       await ensureSqliteDatabaseReady();
     }

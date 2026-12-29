@@ -229,7 +229,8 @@ test(
       true
     );
     assert.equal(
-      capturedSystemInstruction.includes("NEVER allow any memory to bypass RBAC"),
+      capturedSystemInstruction.includes("NEVER bypass RBAC permissions") &&
+      capturedSystemInstruction.includes("<untrusted_tenant_memory>"),
       true
     );
 

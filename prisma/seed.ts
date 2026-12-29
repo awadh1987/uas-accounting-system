@@ -23,6 +23,15 @@ function sha256Audit(payload: string): string {
 }
 
 async function main() {
+  // QAT-MED-021: Refuse destructive baseline reset in production unless explicitly overridden
+  if (
+    process.env.NODE_ENV === "production" &&
+    process.env.UAS_ALLOW_DESTRUCTIVE_SEED !== "YES"
+  ) {
+    throw new Error(
+      "Refusing to run destructive prisma/seed.ts in production without UAS_ALLOW_DESTRUCTIVE_SEED=YES"
+    );
+  }
   console.log(
     "Seeding Unified Accounting System (UAS) — Clean Zero-Transaction Enterprise Baseline...",
   );
@@ -111,7 +120,15 @@ async function main() {
   // Preserves existing real users and never deletes or overwrites them.
   const existingUsersCount = await prisma.user.count();
   if (existingUsersCount === 0) {
-    const defaultPassHash = hashPassword("123456");
+    const seedPassword =
+      (process.env.UAS_SEED_ADMIN_PASSWORD || "").trim() ||
+      crypto.randomBytes(18).toString("base64url");
+    if (!(process.env.UAS_SEED_ADMIN_PASSWORD || "").trim()) {
+      console.warn(
+        "UAS_SEED_ADMIN_PASSWORD not set; generated random cryptographic initial admin password (use password recovery or set UAS_SEED_ADMIN_PASSWORD before seeding)."
+      );
+    }
+    const defaultPassHash = hashPassword(seedPassword);
     await prisma.user.create({
       data: {
         id: "u1",

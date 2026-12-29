@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import { Prisma } from "@prisma/client";
-import { prisma } from "@/lib/prisma";
+import { defaultPrisma, prisma } from "@/lib/prisma";
 import { appendAuditLogTx, hashPassword, isHarvestLockedTx, verifyPassword } from "@/lib/serverBootstrap";
 import { mapProjectIdToSalesRevenueCode } from "@/lib/accounting/coaCatalog";
 import {
@@ -233,6 +233,8 @@ export async function registerClientPortalAccount(params: {
   tenantId?: string;
   tenantName?: string;
   skipGlobalPasswordCheck?: boolean;
+  /** Optional pre-hashed password for atomic cross-tenant identity switching (QAT-MED-016). */
+  preHashedPassword?: string;
   /** Optional sector preference selected at self-registration (honoured only within the tenant default). */
   sectorPreference?: string;
 }) {
@@ -252,9 +254,10 @@ export async function registerClientPortalAccount(params: {
     throw new Error(emailCheck.error || "البريد الإلكتروني غير صحيح");
   }
 
+  const preHashedPassword = (params.preHashedPassword || "").trim();
   const rawPassword = String(params.password || "");
-  if (rawPassword.length < 4) {
-    throw new Error("يرجى تعيين كلمة مرور أو رمز PIN من 4 أحرف/أرقام على الأقل");
+  if (!preHashedPassword && rawPassword.length < 8) {
+    throw new Error("يرجى تعيين كلمة مرور من 8 أحرف/أرقام على الأقل");
   }
 
   const effectiveSlug = (params.tenantSlug || getActiveTenantSlug() || "default").trim().toLowerCase();
@@ -283,7 +286,7 @@ export async function registerClientPortalAccount(params: {
 
   const formCfg = await getTenantFormConfig();
   const autoApprove = formCfg.approvalPolicy === "AUTO";
-  const passwordHash = hashPassword(rawPassword);
+  const passwordHash = preHashedPassword || hashPassword(rawPassword);
   const tradeName = params.tradeName?.trim() || null;
   const clientType = String(params.clientType || "DIRECT_CLIENT").trim().toUpperCase();
   const customClientType = params.customClientType?.trim() || null;
@@ -490,6 +493,9 @@ export async function authenticateClientPortalAccount(params: {
     let nextEmail = existing.email;
     let nextNormEmail = existing.normalizedEmail || existing.email.trim().toLowerCase();
     if (patch.email && patch.email.trim().toLowerCase() !== existing.email) {
+      if (!patch.currentPassword || !verifyPassword(patch.currentPassword, existing.passwordHash)) {
+        throw new Error("يجب تأكيد كلمة المرور الحالية قبل تغيير البريد الإلكتروني");
+      }
       const chk = normalizeClientEmail(patch.email);
       if (!chk.valid) throw new Error(chk.error || "البريد الإلكتروني غير صحيح");
       const conflict = await prisma.clientPortalAccount.findFirst({
@@ -500,6 +506,15 @@ export async function authenticateClientPortalAccount(params: {
       });
       if (conflict && conflict.id !== existing.id) {
         throw new Error("البريد الإلكتروني مستخدم لحساب آخر");
+      }
+      if (existing.globalClientId) {
+        const globalConflict = await defaultPrisma.globalClientIdentity.findFirst({
+          where: { normalizedEmail: chk.normalized },
+          select: { id: true },
+        });
+        if (globalConflict && globalConflict.id !== existing.globalClientId) {
+          throw new Error("البريد الإلكتروني مرتبط بهوية عميل أخرى");
+        }
       }
       nextEmail = chk.normalized;
       nextNormEmail = chk.normalized;

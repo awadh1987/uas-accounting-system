@@ -53,6 +53,8 @@ export function slugifyLookupCode(label: string, prefix: string): string {
   return `${prefix}_${Date.now().toString(36).toUpperCase()}`;
 }
 
+import { dAdd, dDiv, dMul, round4Decimal } from "@/lib/decimalMath";
+
 /**
  * Converts an entered quantity in a given unit into base units using `factorToBase`.
  */
@@ -63,12 +65,14 @@ export function convertToBaseQty(enteredQty: number, factorToBase: number): numb
   if (!Number.isFinite(factorToBase) || factorToBase <= 0) {
     throw new Error("معامل التحويل إلى الوحدة الأساسية يجب أن يكون أكبر من الصفر / factorToBase must be > 0.");
   }
-  return Math.round((enteredQty * factorToBase + Number.EPSILON) * 10000) / 10000;
+  return round4Decimal(dMul(enteredQty, factorToBase, 4));
 }
 
 /**
  * Recalculates Weighted Average Cost (WAC) on incoming stock.
  * Outgoing movements keep the existing `prevAvgCostBase`.
+ * QAT-CRIT-014: Preserves negative stock deficits instead of clamping prevQtyBase to 0
+ * (e.g., prevQty=-5 + incoming=10 => newQtyBase=5, valued at incomingUnitCostBase).
  */
 export function computeWeightedAverageCost(params: {
   prevQtyBase: number;
@@ -76,17 +80,27 @@ export function computeWeightedAverageCost(params: {
   incomingQtyBase: number;
   incomingUnitCostBase: number;
 }): { newQtyBase: number; newAvgCostBase: number } {
-  const prevQty = Math.max(0, Number(params.prevQtyBase) || 0);
+  const prevQty = Number(params.prevQtyBase) || 0;
   const prevCost = Math.max(0, Number(params.prevAvgCostBase) || 0);
   const inQty = Math.max(0, Number(params.incomingQtyBase) || 0);
   const inCost = Math.max(0, Number(params.incomingUnitCostBase) || 0);
 
-  const newQtyBase = Math.round((prevQty + inQty + Number.EPSILON) * 10000) / 10000;
+  const newQtyBase = round4Decimal(dAdd(prevQty, inQty, 4));
   if (newQtyBase <= 0) {
-    return { newQtyBase: 0, newAvgCostBase: prevCost };
+    return {
+      newQtyBase,
+      newAvgCostBase: inCost > 0 ? round4Decimal(inCost) : round4Decimal(prevCost),
+    };
   }
-  const totalValue = prevQty * prevCost + inQty * inCost;
-  const newAvgCostBase = Math.round((totalValue / newQtyBase + Number.EPSILON) * 10000) / 10000;
+  if (prevQty <= 0) {
+    // Deficit absorbed by incoming batch; remaining positive stock carries incoming unit cost.
+    return {
+      newQtyBase,
+      newAvgCostBase: inCost > 0 ? round4Decimal(inCost) : round4Decimal(prevCost),
+    };
+  }
+  const totalValue = dAdd(dMul(prevQty, prevCost, 6), dMul(inQty, inCost, 6), 6);
+  const newAvgCostBase = round4Decimal(dDiv(totalValue, newQtyBase, 4));
   return { newQtyBase, newAvgCostBase };
 }
 

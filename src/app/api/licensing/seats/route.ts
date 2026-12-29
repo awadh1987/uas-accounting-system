@@ -23,7 +23,8 @@ import {
   toDeviceRequestSummary,
 } from "@/lib/licensing/seatService";
 import { ensureTenantDeviceColumns, resolveWorkspaceActivationInfo } from "@/lib/devices/deviceService";
-import { forbiddenError } from "@/lib/apiHelpers";
+import { authorizeApiAction, forbiddenError } from "@/lib/apiHelpers";
+import { checkSlidingWindowRateLimit, extractTrustedClientIp } from "@/lib/rateLimit";
 
 export const dynamic = "force-dynamic";
 
@@ -54,18 +55,24 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     if (seatActor.tenantMismatch || seatActor.spoofAttempt) {
       return forbiddenError("⛔ رفض أمني: الرمز غير مصرح لهذه المنشأة / Cross-tenant session denied");
     }
+    if (!seatActor.authenticated) {
+      const auth = await authorizeApiAction({}, req, {});
+      if (!auth.ok) return auth.response;
+    }
 
     const policy = seatPolicyFromLicense(license);
     const usage = await getSeatUsage(createPrismaSeatStore(), license.license_id, policy);
     const canManage = seatActor.isTenantAdmin;
 
-    const queryEmail = normalizeUserEmail(req.nextUrl.searchParams.get("userEmail") || "");
+    // QAT-MED-006: Never expose seat/device requests for arbitrary unauthenticated ?userEmail=.
     const selfEmail = seatActor.authenticated
       ? normalizeUserEmail(seatActor.actor?.email || "")
-      : normalizeUserEmail(seatActor.actor?.email || queryEmail);
+      : "";
+    const requestedEmail = normalizeUserEmail(req.nextUrl.searchParams.get("userEmail") || "");
+    const targetEmail = canManage && requestedEmail ? requestedEmail : selfEmail;
     const myRequests =
-      !canManage && selfEmail
-        ? (usage.deviceRequests ?? []).filter((r) => r.userEmail === selfEmail)
+      !canManage && targetEmail
+        ? (usage.deviceRequests ?? []).filter((r) => r.userEmail === targetEmail)
         : undefined;
 
     return NextResponse.json({
@@ -154,11 +161,16 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       );
     }
 
+    const ipAddress = extractTrustedClientIp(req);
+    const seatRl = checkSlidingWindowRateLimit(`licensing_seat_post:${ipAddress}`, 30, 60_000);
+    if (!seatRl.allowed) {
+      return NextResponse.json(
+        { success: false, code: "RATE_LIMITED", error: "تم تجاوز حد المحاولات المؤقت / Too many requests" },
+        { status: 429, headers: { "Retry-After": String(seatRl.retryAfterSec) } }
+      );
+    }
+
     const userAgent = (req.headers.get("user-agent") || "").trim();
-    const ipAddress =
-      (req.headers.get("x-forwarded-for") || req.headers.get("x-real-ip") || "local")
-        .split(",")[0]
-        ?.trim() || "local";
 
     const result = await enforceActivationPolicy(
       {
@@ -232,14 +244,14 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       seat_status: result.seat.status,
       ...(isPending
         ? {
-            status: "PENDING_APPROVAL",
-            pending_approval: true,
-            message:
-              "تم إرسال طلب تفعيل هذا الجهاز الإضافي وبانتظار موافقة مدير المنشأة. / Additional device request submitted and awaiting tenant administrator approval.",
-            device_request: result.seat.deviceRequest
-              ? toDeviceRequestSummary(result.seat.deviceRequest)
-              : undefined,
-          }
+          status: "PENDING_APPROVAL",
+          pending_approval: true,
+          message:
+            "تم إرسال طلب تفعيل هذا الجهاز الإضافي وبانتظار موافقة مدير المنشأة. / Additional device request submitted and awaiting tenant administrator approval.",
+          device_request: result.seat.deviceRequest
+            ? toDeviceRequestSummary(result.seat.deviceRequest)
+            : undefined,
+        }
         : {}),
       license,
       binding: {

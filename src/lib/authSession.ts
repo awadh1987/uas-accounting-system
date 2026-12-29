@@ -18,15 +18,31 @@ export interface SessionPayload {
   exp: number;
 }
 
+const EPHEMERAL_DEV_SECRET_KEY = "__uasEphemeralDevSessionSecret";
+
+export function getSessionSigningSecret(): string {
+  return getSessionSecret();
+}
+
 function getSessionSecret(): string {
   const configured =
     process.env.UAS_SESSION_SECRET ||
+    process.env.SESSION_SECRET ||
     process.env.UAS_VENDOR_ADMIN_TOKEN ||
     "";
   if (configured.trim().length >= 16) {
     return configured.trim();
   }
-  return "uas-enterprise-hmac-session-secret-2026";
+  if (process.env.NODE_ENV === "production") {
+    throw new Error(
+      "SECURITY_MISCONFIGURATION: Required session signing secret (UAS_SESSION_SECRET / SESSION_SECRET) is missing or shorter than 16 characters."
+    );
+  }
+  const g = globalThis as Record<string, unknown>;
+  if (typeof g[EPHEMERAL_DEV_SECRET_KEY] !== "string") {
+    g[EPHEMERAL_DEV_SECRET_KEY] = crypto.randomBytes(32).toString("hex");
+  }
+  return g[EPHEMERAL_DEV_SECRET_KEY] as string;
 }
 
 function signPayloadB64(payloadB64: string): string {

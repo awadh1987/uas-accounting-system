@@ -4,6 +4,8 @@ import { canManageUsers, normalizeRole } from "@/lib/permissions";
 import { appendAuditLogTx, getBootstrapState, hashPassword, parseAssignedProjects } from "@/lib/serverBootstrap";
 import { authorizeApiAction, forbiddenError, jsonError } from "@/lib/apiHelpers";
 import { archiveOrRestoreUser, safeDeleteOrArchiveUser } from "@/lib/userLifecycle";
+import { recordUserSessionRevocation } from "@/lib/controlPanel/governanceStore";
+import { getActiveTenantId } from "@/lib/tenant";
 import type { UasUser } from "@/types/uas";
 
 export const PATCH = withTenantRoute(async function PATCH(
@@ -47,6 +49,16 @@ export const PATCH = withTenantRoute(async function PATCH(
         message: outcome.message,
         state,
       });
+    }
+
+    const newPasswordCheck = body.newPassword !== undefined && body.newPassword !== null
+      ? String(body.newPassword)
+      : "";
+    if (newPasswordCheck && newPasswordCheck.length < 8) {
+      return jsonError(
+        "كلمة المرور الجديدة يجب أن تكون 8 أحرف على الأقل / Password must be at least 8 characters",
+        400
+      );
     }
 
     const result = await prisma.$transaction(async (tx) => {
@@ -166,6 +178,15 @@ export const PATCH = withTenantRoute(async function PATCH(
           ...(newPassword ? { passwordHash: hashPassword(newPassword), passwordUpdatedAt: new Date() } : {}),
         },
       });
+
+      if (newPassword) {
+        recordUserSessionRevocation(getActiveTenantId(), existing.id, {
+          revokedBeforeMs: Date.now(),
+          blockSignIn: false,
+          reason: "ADMIN_PASSWORD_CHANGE",
+          updatedBy: actor.userDisplay,
+        });
+      }
 
       await appendAuditLogTx(tx, {
         ...actor,

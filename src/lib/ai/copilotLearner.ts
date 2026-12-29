@@ -9,6 +9,7 @@
  *  - Enforces strict tenant isolation and security guardrails
  */
 import { GoogleGenAI, Type, type Schema } from "@google/genai";
+import { withGeminiTimeout } from "@/lib/ai/geminiTimeout";
 import {
   DEFAULT_GEMINI_FAST_MODEL,
   type GeminiClientFactory,
@@ -108,21 +109,22 @@ async function extractWithGeminiFastModel(params: {
       ? params.clientFactory(params.apiKey)
       : new GoogleGenAI({ apiKey: params.apiKey });
 
-    const response = await ai.models.generateContent({
-      model: fastModel,
-      contents: [
-        {
-          role: "user",
-          parts: [
-            {
-              text: [
-                `Active Module: ${params.activeTab || "dashboard"}`,
-                `User Message: ${params.prompt}`,
-                params.assistantReply
-                  ? `Assistant Reply Summary: ${params.assistantReply.slice(0, 400)}`
-                  : "",
-              ]
-                .filter(Boolean)
+    const response = await withGeminiTimeout(
+      ai.models.generateContent({
+        model: fastModel,
+        contents: [
+          {
+            role: "user",
+            parts: [
+              {
+                text: [
+                  `Active Module: ${params.activeTab || "dashboard"}`,
+                  `User Message: ${params.prompt}`,
+                  params.assistantReply
+                    ? `Assistant Reply Summary: ${params.assistantReply.slice(0, 400)}`
+                    : "",
+                ]
+                  .filter(Boolean)
                 .join("\n"),
             },
           ],
@@ -143,7 +145,10 @@ async function extractWithGeminiFastModel(params: {
         responseSchema: MEMORY_EXTRACTION_SCHEMA,
         temperature: 0.1,
       },
-    });
+    }),
+    25_000,
+    `copilotLearner(${fastModel})`
+  );
 
     const rawText = (response.text || "").trim();
     if (!rawText) return { candidates: [] };

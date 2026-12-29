@@ -1,13 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import { withTenantRoute } from "@/lib/prisma";
+import { withIdempotency } from "@/lib/idempotencyGuard";
 import { transferBetweenTreasuries } from "@/lib/accounting/ledgerService";
 import { getBootstrapState } from "@/lib/serverBootstrap";
 import { authorizeApiAction, jsonError } from "@/lib/apiHelpers";
 
 export const POST = withTenantRoute(async function POST(req: NextRequest) {
+  return withIdempotency(req, async (r) => {
   try {
-    const body = (await req.json()) as Record<string, unknown>;
-    const auth = await authorizeApiAction(body, req, {
+    const body = (await r.json()) as Record<string, unknown>;
+    const auth = await authorizeApiAction(body, r, {
       moduleId: "treasury",
       action: "treasury",
       dateChanged: Boolean(body.date),
@@ -42,5 +44,6 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     const msg = error instanceof Error ? error.message : "تعذر تنفيذ التحويل المالي";
     return jsonError(msg, msg.includes("NOT_FOUND") ? 404 : 400);
   }
+  });
 });
 

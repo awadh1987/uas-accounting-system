@@ -1,41 +1,45 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import dynamic from "next/dynamic";
 import { Eye, Globe, Lock, Receipt, Users } from "lucide-react";
-import { CoaTreeTab } from "@/components/CoaTreeTab";
 import { CommandSearchModal } from "@/components/CommandSearchModal";
-import { FinancialReportsTab } from "@/components/FinancialReportsTab";
 import { ForcePasswordChangeModal } from "@/components/ForcePasswordChangeModal";
-import { GeneralLedgerTab } from "@/components/GeneralLedgerTab";
 import { LandingPage } from "@/components/LandingPage";
 import { LicenseActivationModal, type LicenseStatusData } from "@/components/LicenseActivationModal";
 import { LoginView } from "@/components/LoginView";
 import { MobileBottomNav } from "@/components/MobileBottomNav";
-import { ProcurementTab } from "@/components/ProcurementTab";
-import { ProjectsManagerTab } from "@/components/ProjectsManagerTab";
 import { SidebarNav } from "@/components/SidebarNav";
 import { TopCommandBar } from "@/components/TopCommandBar";
 import { SharedDraftsCenterDrawer } from "@/components/SharedDraftsCenterDrawer";
 import { ApprovalsCenter, APPROVALS_CHANGED_EVENT } from "@/components/ApprovalsCenter";
 import { DRAFTS_CHANGED_EVENT } from "@/hooks/useFormDraft";
-import { UasAiCopilot } from "@/components/UasAiCopilot";
 import { UserProfileDrawer } from "@/components/UserProfileDrawer";
 import { NotificationCenterDrawer } from "@/components/NotificationCenterDrawer";
-import { TeamChatPanel, type TeamChatInitialDocTarget } from "@/components/chat/TeamChatPanel";
+import type { TeamChatInitialDocTarget } from "@/components/chat/TeamChatPanel";
 import { VoucherModal } from "@/components/VoucherModal";
-import { AuditTab } from "@/components/tabs/AuditTab";
 import { CustomersTab } from "@/components/tabs/CustomersTab";
 import { DashboardTab } from "@/components/tabs/DashboardTab";
 import { ExpensesTab } from "@/components/tabs/ExpensesTab";
 import { InventoryTab } from "@/components/tabs/InventoryTab";
-import { MobileTab } from "@/components/tabs/MobileTab";
-import { PromptTab } from "@/components/tabs/PromptTab";
 import { SalesTab } from "@/components/tabs/SalesTab";
-import { SystemTab } from "@/components/tabs/SystemTab";
-import { TreasuryTab } from "@/components/tabs/TreasuryTab";
 import { WorkersTab } from "@/components/tabs/WorkersTab";
 import { TabErrorBoundary } from "@/components/TabErrorBoundary";
-import { ClientPortalApp } from "@/components/client-portal/ClientPortalApp";
+
+// QAT-HIGH-029: Lazy-load heavy non-initial tabs and drawers to reduce initial JS bundle size.
+const CoaTreeTab = dynamic(() => import("@/components/CoaTreeTab").then((m) => ({ default: m.CoaTreeTab })), { ssr: false });
+const FinancialReportsTab = dynamic(() => import("@/components/FinancialReportsTab").then((m) => ({ default: m.FinancialReportsTab })), { ssr: false });
+const GeneralLedgerTab = dynamic(() => import("@/components/GeneralLedgerTab").then((m) => ({ default: m.GeneralLedgerTab })), { ssr: false });
+const ProcurementTab = dynamic(() => import("@/components/ProcurementTab").then((m) => ({ default: m.ProcurementTab })), { ssr: false });
+const ProjectsManagerTab = dynamic(() => import("@/components/ProjectsManagerTab").then((m) => ({ default: m.ProjectsManagerTab })), { ssr: false });
+const AuditTab = dynamic(() => import("@/components/tabs/AuditTab").then((m) => ({ default: m.AuditTab })), { ssr: false });
+const MobileTab = dynamic(() => import("@/components/tabs/MobileTab").then((m) => ({ default: m.MobileTab })), { ssr: false });
+const PromptTab = dynamic(() => import("@/components/tabs/PromptTab").then((m) => ({ default: m.PromptTab })), { ssr: false });
+const SystemTab = dynamic(() => import("@/components/tabs/SystemTab").then((m) => ({ default: m.SystemTab })), { ssr: false });
+const TreasuryTab = dynamic(() => import("@/components/tabs/TreasuryTab").then((m) => ({ default: m.TreasuryTab })), { ssr: false });
+const UasAiCopilot = dynamic(() => import("@/components/UasAiCopilot").then((m) => ({ default: m.UasAiCopilot })), { ssr: false });
+const TeamChatPanel = dynamic(() => import("@/components/chat/TeamChatPanel").then((m) => ({ default: m.TeamChatPanel })), { ssr: false });
+const ClientPortalApp = dynamic(() => import("@/components/client-portal/ClientPortalApp").then((m) => ({ default: m.ClientPortalApp })), { ssr: false });
 import { resolveCanonicalPortalPath } from "@/lib/clientPortal/portalRoutes";
 import {
   resolveCanonicalWorkspacePath,

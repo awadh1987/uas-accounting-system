@@ -66,5 +66,20 @@
 	</array>
 	<key>UIViewControllerBasedStatusBarAppearance</key>
 	<true/>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoads</key>
+		<false/>
+	</dict>
+	<key>NSCameraUsageDescription</key>
+	<string>Used to scan receipts, invoices, and harvest tally sheets for accounting entry.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Used for voice dictation with the UAS AI accounting copilot.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Used to transcribe voice commands into Arabic or English accounting entries.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Used to attach invoice images and product photos.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Used to save exported PDF receipts and accounting reports.</string>
 </dict>
 </plist>

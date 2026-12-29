@@ -1,11 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma, withTenantRoute } from "@/lib/prisma";
 import {
+  getExchangeRateToYER,
   postJournalEntry,
   postSalesInvoice,
   recordAuditDiffTx,
   reverseJournalEntry,
 } from "@/lib/accounting/ledgerService";
+import { dAdd, dMul, dSub } from "@/lib/decimalMath";
 import { mapProjectIdToSalesRevenueCode } from "@/lib/accounting/coaCatalog";
 import { authorizeApiAction, jsonError, lockedError } from "@/lib/apiHelpers";
 
@@ -13,9 +15,14 @@ export const dynamic = "force-dynamic";
 
 export const GET = withTenantRoute(async function GET(req: NextRequest) {
   try {
+    const auth = await authorizeApiAction({}, req, { moduleId: "sales", action: "view" });
+  if (!auth.ok) return auth.response;
     const { searchParams } = new URL(req.url);
     const projectId = searchParams.get("projectId");
+    const limitParam = Number.parseInt(searchParams.get("limit") || searchParams.get("pageSize") || "200", 10);
+    const take = Number.isFinite(limitParam) && limitParam > 0 ? Math.min(limitParam, 500) : 200;
     const invoices = await prisma.salesInvoice.findMany({
+      take,
       where: projectId && projectId !== "ALL" ? { projectId } : undefined,
       include: {
         customer: { select: { id: true, code: true, nameAr: true, phone: true } },
@@ -140,7 +147,9 @@ async function handleInvoiceUpdate(req: NextRequest) {
       include: { customer: true, project: true, harvestCycle: true },
     });
     if (!existing) return jsonError("فاتورة المبيعات غير موجودة", 404);
-    if (existing.status === "VOIDED") return jsonError("لا يمكن تعديل فاتورة ملغاة", 400);
+    if (existing.status === "VOIDED" || existing.status === "PENDING_APPROVAL") {
+      return jsonError("لا يمكن تعديل فاتورة ملغاة أو بانتظار الاعتماد", 400);
+    }
     if (existing.harvestCycle?.isLocked) return lockedError();
 
     const dateChanged =
@@ -157,6 +166,9 @@ async function handleInvoiceUpdate(req: NextRequest) {
     const nextAmount = body.amount !== undefined ? Number(body.amount) : Number(existing.totalAmount);
     if (!Number.isFinite(nextAmount) || nextAmount <= 0) {
       return jsonError("قيمة الفاتورة غير صالحة", 400);
+    }
+    if (nextAmount < dSub(Number(existing.paidAmount), 0.005, 4)) {
+      return jsonError("TOTAL_LESS_THAN_PAID: لا يمكن خفض قيمة الفاتورة عن المبلغ المحصل بالفعل.", 400);
     }
     const nextProjectId = body.projectId ? String(body.projectId).trim() : existing.projectId;
     const nextSubProjectId =
@@ -190,18 +202,56 @@ async function handleInvoiceUpdate(req: NextRequest) {
     const updated = await prisma.$transaction(async (tx) => {
       let nextJournalEntryId = existing.journalEntryId;
       if (financialChanged && existing.journalEntryId) {
+        if (
+          existing.invoiceType === "CREDIT_NOTE" ||
+          Number(existing.taxAmount) > 0.005 ||
+          Number(existing.whtAmount) > 0.005
+        ) {
+          throw new Error(
+            "COMPLEX_INVOICE_AMEND_REQUIRES_VOID_REISSUE: لتعديل فاتورة تتضمن ضرائب أو استقطاع أو إشعار دائن، يرجى إلغاؤها وإعادة إصدارها."
+          );
+        }
+        const rate = await getExchangeRateToYER(tx, existing.currency, nextDate);
+
+        // Enforce Customer.creditLimit when increasing invoice amount
+        const creditLimit = Number(existing.customer.creditLimit || 0);
+        const canOverrideCredit =
+          Boolean(body.overrideCreditLimit) &&
+          (auth.actor.userRole === "SUPER_ADMIN" || auth.actor.userRole === "CHIEF_ACCOUNTANT");
+        if (
+          creditLimit > 0 &&
+          !canOverrideCredit &&
+          nextAmount > Number(existing.totalAmount) + 0.005
+        ) {
+          const openInvs = await tx.salesInvoice.findMany({
+            where: {
+              customerId: existing.customerId,
+              id: { not: existing.id },
+              balanceDue: { gt: 0 },
+              status: { not: "VOIDED" },
+              documentStatus: { not: "VOIDED" },
+              invoiceType: { not: "CREDIT_NOTE" },
+            },
+            select: { balanceDue: true, exchangeRate: true },
+          });
+          const otherArBase = openInvs.reduce(
+            (s, i) => dAdd(s, dMul(Number(i.balanceDue), Number(i.exchangeRate) || 1, 4), 4),
+            0
+          );
+          const nextExposureBase = dMul(Math.max(0, dSub(nextAmount, Number(existing.paidAmount), 4)), rate, 4);
+          if (dAdd(otherArBase, nextExposureBase, 4) > creditLimit + 0.01) {
+            throw new Error(
+              `CREDIT_LIMIT_EXCEEDED: زيادة الفاتورة تتجاوز حد ائتمان العميل (${creditLimit.toLocaleString("en-US")}).`
+            );
+          }
+        }
+
         await reverseJournalEntry({
           tx,
           journalEntryId: existing.journalEntryId,
           createdById: auth.actor.userId ?? undefined,
           reason: `تعديل فاتورة مبيعات ${existing.invoiceNumber}`,
         });
-
-        const rateRow = await tx.currencyRate.findUnique({ where: { currencyCode: existing.currency } });
-        const rate =
-          existing.currency === "YER"
-            ? 1
-            : Number(rateRow?.rateToYER) || (existing.currency === "SAR" ? 425 : 1620);
 
         const newJe = await postJournalEntry({
           tx,

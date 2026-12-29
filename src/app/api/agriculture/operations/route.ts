@@ -276,6 +276,12 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
           refType: string;
           refId: string;
         }) => {
+          try {
+            await tx.$executeRaw`SELECT id FROM "StockBalance" WHERE "itemId" = ${p.itemId} AND "warehouseId" = ${p.warehouseId} FOR UPDATE`;
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : "";
+            if (!/syntax error|near "FOR"|SQLITE/i.test(msg) && process.env.DATABASE_URL?.startsWith("postgres")) throw err;
+          }
           const existingBal = await tx.stockBalance.findUnique({
             where: { itemId_warehouseId: { itemId: p.itemId, warehouseId: p.warehouseId } },
           });

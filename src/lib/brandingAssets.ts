@@ -11,7 +11,6 @@ const MIME_TO_EXT: Record<string, string> = {
   "image/jpeg": "jpg",
   "image/jpg": "jpg",
   "image/webp": "webp",
-  "image/svg+xml": "svg",
   "image/x-icon": "ico",
   "image/vnd.microsoft.icon": "ico",
   "image/gif": "gif",
@@ -22,10 +21,74 @@ const EXT_TO_MIME: Record<string, string> = {
   jpg: "image/jpeg",
   jpeg: "image/jpeg",
   webp: "image/webp",
-  svg: "image/svg+xml",
   ico: "image/x-icon",
   gif: "image/gif",
 };
+
+const ALLOWED_PUBLIC_ASSET_EXTS = new Set(["png", "jpg", "jpeg", "webp", "ico", "gif"]);
+
+export function hasValidRasterImageMagic(buffer: Buffer, ext: string): boolean {
+  if (!buffer || buffer.length < 4) return false;
+  const normalizedExt = ext.toLowerCase();
+  if (normalizedExt === "png") {
+    return (
+      buffer.length >= 8 &&
+      buffer[0] === 0x89 &&
+      buffer[1] === 0x50 &&
+      buffer[2] === 0x4e &&
+      buffer[3] === 0x47 &&
+      buffer[4] === 0x0d &&
+      buffer[5] === 0x0a &&
+      buffer[6] === 0x1a &&
+      buffer[7] === 0x0a
+    );
+  }
+  if (normalizedExt === "jpg" || normalizedExt === "jpeg") {
+    return buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
+  }
+  if (normalizedExt === "gif") {
+    const head = buffer.subarray(0, 6).toString("ascii");
+    return head === "GIF87a" || head === "GIF89a";
+  }
+  if (normalizedExt === "webp") {
+    return (
+      buffer.length >= 12 &&
+      buffer.subarray(0, 4).toString("ascii") === "RIFF" &&
+      buffer.subarray(8, 12).toString("ascii") === "WEBP"
+    );
+  }
+  if (normalizedExt === "ico") {
+    return buffer[0] === 0x00 && buffer[1] === 0x00 && buffer[2] === 0x01 && buffer[3] === 0x00;
+  }
+  return false;
+}
+
+export function isSafeBrandingUrl(rawUrl: string | null | undefined): boolean {
+  if (rawUrl === null || rawUrl === undefined) return true;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return true;
+  if (trimmed.includes("\0") || trimmed.includes("\\")) return false;
+  if (/[\x00-\x1f\x7f]/.test(trimmed)) return false;
+  if (trimmed.startsWith("/api/public/tenant/logo") || trimmed.startsWith("/api/public/tenant/favicon")) {
+    return true;
+  }
+  if (/^data:image\/(png|jpeg|jpg|webp|gif|x-icon|vnd\.microsoft\.icon)(;charset=[^;,]+)?;base64,/i.test(trimmed)) {
+    return true;
+  }
+  if (trimmed.startsWith("/") && !trimmed.startsWith("//")) {
+    let decoded = trimmed;
+    try {
+      decoded = decodeURIComponent(trimmed);
+    } catch {
+      return false;
+    }
+    if (decoded.includes("..") || decoded.includes("\\") || decoded.includes("\0")) return false;
+    const cleanPath = decoded.split("?")[0].split("#")[0];
+    const ext = path.extname(cleanPath).replace(/^\./, "").toLowerCase();
+    return ALLOWED_PUBLIC_ASSET_EXTS.has(ext);
+  }
+  return false;
+}
 
 export function sanitizeTenantAssetKey(rawTenantKey?: string | null): string {
   const clean = String(rawTenantKey || "default")
@@ -76,18 +139,44 @@ function resolveStandaloneBrandingDir(tenantKey?: string | null): string | null 
 }
 
 export function resolvePublicFilePath(relativePublicPath: string): string | null {
-  const cleanRel = relativePublicPath.replace(/^\/+/, "");
+  if (!relativePublicPath || typeof relativePublicPath !== "string") return null;
+  if (relativePublicPath.includes("\0") || relativePublicPath.includes("\\")) return null;
+  let decoded = relativePublicPath;
+  try {
+    decoded = decodeURIComponent(relativePublicPath);
+  } catch {
+    return null;
+  }
+  if (
+    decoded.includes("\0") ||
+    decoded.includes("\\") ||
+    decoded.includes("..") ||
+    /[\x00-\x1f\x7f]/.test(decoded)
+  ) {
+    return null;
+  }
+  const withoutQuery = decoded.split("?")[0].split("#")[0];
+  const cleanRel = withoutQuery.replace(/^\/+/, "");
+  if (!cleanRel || cleanRel.includes("..")) return null;
+  const ext = path.extname(cleanRel).replace(/^\./, "").toLowerCase();
+  if (!ALLOWED_PUBLIC_ASSET_EXTS.has(ext)) return null;
+
   const projectRoot = resolveProjectRoot();
-  const candidates = [
-    path.join(/*turbopackIgnore: true*/ projectRoot, "public", cleanRel),
-    path.join(/*turbopackIgnore: true*/ process.cwd(), "public", cleanRel),
-    path.join(/*turbopackIgnore: true*/ projectRoot, ".next", "standalone", "public", cleanRel),
+  const publicRoots = [
+    path.resolve(/*turbopackIgnore: true*/ projectRoot, "public"),
+    path.resolve(/*turbopackIgnore: true*/ process.cwd(), "public"),
+    path.resolve(/*turbopackIgnore: true*/ projectRoot, ".next", "standalone", "public"),
   ];
-  for (const candidate of candidates) {
+  for (const rootDir of publicRoots) {
     try {
-      if (fs.existsSync(/*turbopackIgnore: true*/ candidate)) {
-        return candidate;
-      }
+      const candidate = path.resolve(/*turbopackIgnore: true*/ rootDir, cleanRel);
+      if (!candidate.startsWith(rootDir + path.sep)) continue;
+      if (!fs.existsSync(/*turbopackIgnore: true*/ candidate)) continue;
+      const realRoot = fs.realpathSync(/*turbopackIgnore: true*/ rootDir);
+      const realCandidate = fs.realpathSync(/*turbopackIgnore: true*/ candidate);
+      if (!realCandidate.startsWith(realRoot + path.sep)) continue;
+      if (!fs.statSync(/*turbopackIgnore: true*/ realCandidate).isFile()) continue;
+      return realCandidate;
     } catch {
       // Ignore
     }
@@ -121,6 +210,10 @@ export function decodeDataUrlAsset(
   }
 
   if (buffer.length === 0 || buffer.length > MAX_BRAND_ASSET_BYTES) {
+    return null;
+  }
+
+  if (!hasValidRasterImageMagic(buffer, ext)) {
     return null;
   }
 
@@ -170,6 +263,9 @@ export function saveTenantBrandAssetFile(params: {
   const safeKey = sanitizeTenantAssetKey(params.tenantKey);
   if (params.buffer.length === 0 || params.buffer.length > MAX_BRAND_ASSET_BYTES) {
     throw new Error("Brand asset file must be between 1 byte and 1 MB.");
+  }
+  if (!ALLOWED_PUBLIC_ASSET_EXTS.has(params.ext.toLowerCase()) || !hasValidRasterImageMagic(params.buffer, params.ext)) {
+    throw new Error("Unsupported or invalid raster image asset.");
   }
 
   const primaryDir = resolveTenantBrandingDir(safeKey);
@@ -242,12 +338,17 @@ export function readTenantBrandAssetFile(
 }
 
 export function isSvgBufferSafe(buffer: Buffer): boolean {
-  const head = buffer.toString("utf8", 0, Math.min(buffer.length, 65536)).toLowerCase();
+  const full = buffer.toString("utf8").toLowerCase();
   return !(
-    head.includes("<script") ||
-    head.includes("<foreignobject") ||
-    head.includes("javascript:") ||
-    /\bon[a-z]+\s*=/.test(head)
+    full.includes("<script") ||
+    full.includes("<foreignobject") ||
+    full.includes("<iframe") ||
+    full.includes("<object") ||
+    full.includes("<embed") ||
+    full.includes("javascript:") ||
+    full.includes("data:text/html") ||
+    full.includes("xlink:href") ||
+    /\bon[a-z]+\s*=/.test(full)
   );
 }
 

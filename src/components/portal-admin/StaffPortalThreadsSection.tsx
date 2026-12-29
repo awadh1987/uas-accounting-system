@@ -254,7 +254,9 @@ export function StaffPortalThreadsSection({
 
   useEffect(() => {
     let active = true;
-    void loadInbox();
+    queueMicrotask(() => {
+      if (active) void loadInbox();
+    });
     const intervalId = window.setInterval(() => {
       if (!active) return;
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;

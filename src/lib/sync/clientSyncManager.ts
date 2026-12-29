@@ -314,7 +314,8 @@ export async function performManualSyncNow(currentUser: UasUser): Promise<Client
       }
     } else if (pullRes.ok) {
       const pullData = (await pullRes.json().catch(() => ({}))) as {
-        changes?: unknown[];
+        changes?: Array<{ cursor?: number; id?: number | string }>;
+        hasMore?: boolean;
         latestCursor?: number;
         devicePolicy?: {
           status?: string;
@@ -322,8 +323,16 @@ export async function performManualSyncNow(currentUser: UasUser): Promise<Client
           syncIntervalSec?: number;
         };
       };
-      pulledChangesCount = Array.isArray(pullData.changes) ? pullData.changes.length : 0;
-      if (typeof pullData.latestCursor === "number") {
+      const changesArr = Array.isArray(pullData.changes) ? pullData.changes : [];
+      pulledChangesCount = changesArr.length;
+      // QAT-HIGH-024: When hasMore is true, advance cursor ONLY to the last delivered change (never skip pages)
+      if (pullData.hasMore && changesArr.length > 0) {
+        const lastChange = changesArr[changesArr.length - 1];
+        const lastCursor = Number(lastChange?.cursor ?? lastChange?.id);
+        if (Number.isFinite(lastCursor) && lastCursor > 0) {
+          latestCursor = Math.max(latestCursor, lastCursor);
+        }
+      } else if (!pullData.hasMore && typeof pullData.latestCursor === "number") {
         latestCursor = Math.max(latestCursor, pullData.latestCursor);
       }
       if (pullData.devicePolicy?.syncMode) {

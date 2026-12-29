@@ -1416,7 +1416,6 @@ model IdempotencyRecord {
   expiresAt      DateTime
   createdAt      DateTime  @default(now())
 
-  @@index([idempotencyKey])
   @@index([expiresAt])
 }
 
@@ -1592,8 +1591,6 @@ model ClientPortalAccount {
   @@unique([tenantSlug, normalizedPhone])
   @@unique([tenantSlug, normalizedEmail])
   @@index([tenantSlug, status, createdAt])
-  @@index([tenantSlug, normalizedPhone])
-  @@index([tenantSlug, normalizedEmail])
   @@index([status, createdAt])
   @@index([customerId])
   @@index([globalClientId])
@@ -1887,9 +1884,6 @@ model GlobalClientIdentity {
   updatedAt       DateTime                 @updatedAt
 
   memberships GlobalClientMembership[]
-
-  @@index([normalizedPhone])
-  @@index([normalizedEmail])
 }
 
 model GlobalClientMembership {

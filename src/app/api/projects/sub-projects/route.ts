@@ -5,6 +5,8 @@ import { appendAuditLogTx, getBootstrapState } from "@/lib/serverBootstrap";
 
 export const GET = withTenantRoute(async function GET(req: NextRequest) {
   try {
+    const auth = await authorizeApiAction({}, req, { moduleId: "projects", action: "view" });
+  if (!auth.ok) return auth.response;
     const { searchParams } = new URL(req.url);
     const projectId = searchParams.get("projectId") || undefined;
 

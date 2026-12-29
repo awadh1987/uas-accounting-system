@@ -1,6 +1,7 @@
 "use client";
 
 import { resolveCanonicalPortalPath, resolvePortalRouteSection } from "@/lib/clientPortal/portalRoutes";
+import { escapeCsvCell, sanitizeSpreadsheetRows } from "@/lib/security/csvFormulaGuard";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import * as XLSX from "xlsx";
@@ -669,44 +670,51 @@ export function ClientPortalApp({
   // Post-hydration synchronization of client-only localStorage theme & URL query state
   useEffect(() => {
     if (typeof window === "undefined") return;
-    setPortalTheme(readStoredThemePreset(PORTAL_THEME_STORAGE_KEY, "emerald"));
-    setIsSubdomainHost(Boolean(extractSubdomainSlugFromHost(window.location.host)));
+    let active = true;
+    queueMicrotask(() => {
+      if (!active) return;
+      setPortalTheme(readStoredThemePreset(PORTAL_THEME_STORAGE_KEY, "emerald"));
+      setIsSubdomainHost(Boolean(extractSubdomainSlugFromHost(window.location.host)));
 
-    try {
-      const sp = new URLSearchParams(window.location.search);
-      if (!initialAuthTab) {
-        const tabParam = sp.get("tab");
-        if (tabParam === "register" || tabParam === "forgot") {
-          setAuthTab(tabParam);
-        }
-      }
-      if (!initialPortalSection) {
-        const routed = resolvePortalRouteSection(window.location.pathname);
-        if (routed) {
-          setPortalTab(routed.tab);
-          if (routed.tab === "catalog") setGuestSection("catalog");
-          if (routed.sector) setActiveSector(routed.sector);
-          if (routed.stmtTab) setStmtTab(routed.stmtTab);
-        } else {
-          const sec = (sp.get("section") || sp.get("portalTab") || "").trim();
-          if (
-            sec === "catalog" ||
-            sec === "new_request" ||
-            sec === "requests" ||
-            sec === "threads" ||
-            sec === "statement" ||
-            sec === "payments" ||
-            sec === "profile"
-          ) {
-            setPortalTab(sec);
-            if (sec === "catalog") setGuestSection("catalog");
+      try {
+        const sp = new URLSearchParams(window.location.search);
+        if (!initialAuthTab) {
+          const tabParam = sp.get("tab");
+          if (tabParam === "register" || tabParam === "forgot") {
+            setAuthTab(tabParam);
           }
         }
+        if (!initialPortalSection) {
+          const routed = resolvePortalRouteSection(window.location.pathname);
+          if (routed) {
+            setPortalTab(routed.tab);
+            if (routed.tab === "catalog") setGuestSection("catalog");
+            if (routed.sector) setActiveSector(routed.sector);
+            if (routed.stmtTab) setStmtTab(routed.stmtTab);
+          } else {
+            const sec = (sp.get("section") || sp.get("portalTab") || "").trim();
+            if (
+              sec === "catalog" ||
+              sec === "new_request" ||
+              sec === "requests" ||
+              sec === "threads" ||
+              sec === "statement" ||
+              sec === "payments" ||
+              sec === "profile"
+            ) {
+              setPortalTab(sec);
+              if (sec === "catalog") setGuestSection("catalog");
+            }
+          }
+        }
+      } catch {
+        // ignore URL parsing errors
       }
-    } catch {
-      // ignore URL parsing errors
-    }
-    setPortalHydrated(true);
+      setPortalHydrated(true);
+    });
+    return () => {
+      active = false;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -2202,7 +2210,7 @@ export function ClientPortalApp({
       "المتبقي": b.balanceDue,
       "العملة": b.currency === "YER" ? "ريال (YER)" : b.currency,
     }));
-    const wsBills = XLSX.utils.json_to_sheet(billRows.length > 0 ? billRows : [{ "الحالة": "لا توجد فواتير" }]);
+    const wsBills = XLSX.utils.json_to_sheet(billRows.length > 0 ? sanitizeSpreadsheetRows(billRows) : [{ "الحالة": "لا توجد فواتير" }]);
     wsBills["!views"] = [{ rightToLeft: true }];
     appendExportSignatureToWorksheet(wsBills, Math.max(1, billRows.length), sig);
     XLSX.utils.book_append_sheet(wb, wsBills, "الفواتير");
@@ -2218,7 +2226,7 @@ export function ClientPortalApp({
       "العملة": r.currency === "YER" ? "ريال (YER)" : r.currency,
     }));
     const wsStmt = XLSX.utils.json_to_sheet(
-      stmtSheetRows.length > 0 ? stmtSheetRows : [{ "الحالة": "لا توجد حركات" }]
+      stmtSheetRows.length > 0 ? sanitizeSpreadsheetRows(stmtSheetRows) : [{ "الحالة": "لا توجد حركات" }]
     );
     wsStmt["!views"] = [{ rightToLeft: true }];
     appendExportSignatureToWorksheet(wsStmt, Math.max(1, stmtSheetRows.length), sig);
@@ -2234,7 +2242,7 @@ export function ClientPortalApp({
       "البيان": rc.notes,
     }));
     const wsReceipts = XLSX.utils.json_to_sheet(
-      receiptRows.length > 0 ? receiptRows : [{ "الحالة": "لا توجد سندات قبض" }]
+      receiptRows.length > 0 ? sanitizeSpreadsheetRows(receiptRows) : [{ "الحالة": "لا توجد سندات قبض" }]
     );
     wsReceipts["!views"] = [{ rightToLeft: true }];
     appendExportSignatureToWorksheet(wsReceipts, Math.max(1, receiptRows.length), sig);
@@ -2265,7 +2273,7 @@ export function ClientPortalApp({
       tenantSlug,
       tenantName: tenantNameAr,
     });
-    const csvCell = (val: unknown) => `"${String(val ?? "").replace(/"/g, '""')}"`;
+    const csvCell = escapeCsvCell;
     const headers = [
       "التاريخ",
       "المرجع",

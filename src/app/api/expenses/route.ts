@@ -12,11 +12,13 @@ import {
   isHarvestLockedTx,
 } from "@/lib/serverBootstrap";
 import { authorizeApiAction, jsonError, lockedError } from "@/lib/apiHelpers";
+import { withIdempotency } from "@/lib/idempotencyGuard";
 
 export const POST = withTenantRoute(async function POST(req: NextRequest) {
+  return withIdempotency(req, async (r) => {
   try {
-    const body = (await req.json()) as Record<string, unknown>;
-    const auth = await authorizeApiAction(body, req, {
+    const body = (await r.json()) as Record<string, unknown>;
+    const auth = await authorizeApiAction(body, r, {
       moduleId: "expenses",
       action: "create",
       dateChanged: Boolean(body.date),
@@ -115,6 +117,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     console.error("POST /api/expenses error:", error);
     return jsonError("تعذر حفظ المصروف التشغيلي", 500);
   }
+  });
 });
 
 async function handleExpensePatch(req: NextRequest) {

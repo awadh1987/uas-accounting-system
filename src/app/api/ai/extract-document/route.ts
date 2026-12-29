@@ -25,6 +25,9 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       const file = formData.get("file") as File | null;
       const hintText = String(formData.get("text") || formData.get("notes") || "").trim();
       if (file) {
+        if (file.size > 10 * 1024 * 1024) {
+          return jsonError("حجم الملف يتجاوز الحد الأقصى المسموح به (10MB) / File exceeds 10MB limit", 413);
+        }
         fileName = file.name || "upload";
         mimeType = file.type || "application/octet-stream";
         const buf = Buffer.from(await file.arrayBuffer());

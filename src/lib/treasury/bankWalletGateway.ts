@@ -1,9 +1,18 @@
 import crypto from "node:crypto";
 import { prisma } from "@/lib/prisma";
 import { parseAccountingSettings } from "@/lib/accountingSettings";
-import { postJournalEntry } from "@/lib/accounting/ledgerService";
+import {
+  allocateLockedSequenceTx,
+  getExchangeRateToYER,
+  postJournalEntry,
+} from "@/lib/accounting/ledgerService";
 import { dAdd, dDiv, dMul, dSub } from "@/lib/decimalMath";
 import { assertDateNotInClosedFiscalYear } from "@/lib/fiscalYearClosingEngine";
+import { appendAuditLogTx } from "@/lib/serverBootstrap";
+import { getActiveTenantId } from "@/lib/tenant/tenantContext";
+import { decryptGatewayCredentials } from "@/lib/treasury/gatewayCrypto";
+import { safeOutboundFetch } from "@/lib/security/safeOutboundFetch";
+import { escapeCsvCell, sanitizeSpreadsheetRows } from "@/lib/security/csvFormulaGuard";
 import type {
   BankPayoutPayload,
   BankPayoutResult,
@@ -87,16 +96,16 @@ export function verifyWebhookSignature(
 }
 
 function resolveSecretFromCredentialsEnc(enc: string | null | undefined): string | null {
-  if (!enc || !enc.trim()) return null;
-  const trimmed = enc.trim();
+  const decrypted = decryptGatewayCredentials(enc, getActiveTenantId());
+  if (!decrypted) return null;
   try {
-    const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+    const parsed = JSON.parse(decrypted) as Record<string, unknown>;
     const candidate = parsed.webhookSecret || parsed.hmacSecret || parsed.secret;
     if (typeof candidate === "string" && candidate.trim()) return candidate.trim();
   } catch {
-    // Plain secret fallback
+    // Plain decrypted secret
   }
-  return trimmed;
+  return decrypted;
 }
 
 export interface StatementRowInput {
@@ -135,45 +144,22 @@ export interface StatementReconcileResult {
   }>;
 }
 
+// QAT-CRIT-020: NEVER auto-create SUPER_ADMIN users during treasury payouts or webhooks.
 async function resolveExistingUserId(
   tx: Pick<typeof prisma, "user">,
-  candidateUserId?: string,
-  candidateUserName?: string
+  candidateUserId?: string
 ): Promise<string> {
-  if (candidateUserId) {
-    const exists = await tx.user.findUnique({ where: { id: candidateUserId } });
+  if (candidateUserId && candidateUserId !== "system") {
+    const exists = await tx.user.findUnique({ where: { id: candidateUserId }, select: { id: true } });
     if (exists) return exists.id;
-    try {
-      const created = await tx.user.create({
-        data: {
-          id: candidateUserId,
-          username: candidateUserId,
-          name: candidateUserName || "Treasury Operator",
-          fullName: candidateUserName || "Treasury Operator",
-          email: `${candidateUserId}@uas.local`,
-          passwordHash: "NOPASSWORD",
-          role: "SUPER_ADMIN",
-        },
-      });
-      return created.id;
-    } catch {
-      const fallback = await tx.user.findFirst({ select: { id: true } });
-      if (fallback) return fallback.id;
-    }
+    throw new Error(`ACTOR_USER_NOT_FOUND: المستخدم (${candidateUserId}) غير موجود.`);
   }
-  const firstUser = await tx.user.findFirst({ select: { id: true } });
-  if (firstUser) return firstUser.id;
-  const created = await tx.user.create({
-    data: {
-      username: "system_treasury",
-      name: "System Treasury",
-      fullName: "System Treasury",
-      email: "treasury@uas.local",
-      passwordHash: "NOPASSWORD",
-      role: "SUPER_ADMIN",
-    },
-  });
-  return created.id;
+  // Only system webhook contexts may resolve to the earliest existing account (never creating SUPER_ADMIN).
+  const firstUser = await tx.user.findFirst({ orderBy: { createdAt: "asc" }, select: { id: true } });
+  if (!firstUser) {
+    throw new Error("ACTOR_USER_NOT_FOUND: لا يوجد مستخدم نظام لتوثيق العملية.");
+  }
+  return firstUser.id;
 }
 
 /**
@@ -223,11 +209,13 @@ export async function executeBankOrWalletPayout(
 
   const todayStr = new Date().toISOString().slice(0, 10);
 
-  return await prisma.$transaction(async (tx) => {
-    // 2. Fiscal Year Period Lock Gate
+  // =========================================================================
+  // PHASE 1 (DB TX 1): Validate, reserve QUEUED dispatch row, release DB lock
+  // QAT-CRIT-020: External HTTP calls MUST happen outside any DB transaction!
+  // =========================================================================
+  const prep = await prisma.$transaction(async (tx) => {
     await assertDateNotInClosedFiscalYear(tx, new Date());
 
-    // 3. Treasury Account Verification & Daily Limit Guard
     const treasury = await tx.treasuryAccount.findUnique({
       where: { id: treasuryAccountId },
       include: { account: true },
@@ -235,225 +223,81 @@ export async function executeBankOrWalletPayout(
     if (!treasury) throw new Error("TREASURY_ACCOUNT_NOT_FOUND");
     if (!treasury.isActive) throw new Error("TREASURY_ACCOUNT_INACTIVE");
 
-    // Reset daily used amount if date changed
+    const provider = (treasury.gatewayProvider || "MANUAL") as GatewayProvider;
+    const providerMeta = PROVIDER_LABELS[provider] || PROVIDER_LABELS.MANUAL;
+
+    // Fail closed when live non-MANUAL provider has no configured gatewayEndpointUrl
+    if (!treasury.isSandbox && provider !== "MANUAL" && !treasury.gatewayEndpointUrl?.trim()) {
+      throw new Error(
+        `GATEWAY_ENDPOINT_NOT_CONFIGURED: بوابة الدفع (${providerMeta.ar}) في الوضع الفعلي بدون رابط API مهيأ.`
+      );
+    }
+
+    const rate =
+      Number(exchangeRate) > 0
+        ? Number(exchangeRate)
+        : await getExchangeRateToYER(tx, currencyCode, new Date());
+    const trCur = (treasury.currency || "YER").toUpperCase();
+    const trRate = trCur === "YER" ? 1 : await getExchangeRateToYER(tx, trCur, new Date());
+
+    // Fee & Decimal-safe multi-currency conversion into treasury currency
+    const feePercent = Number(treasury.transferFeePercent) || 0;
+    const feeAmount = feePercent > 0 ? dDiv(dMul(amount, feePercent, 6), 100, 4) : 0;
+    const totalDebited = dAdd(amount, feeAmount, 4);
+    const baseAmount = dMul(amount, rate, 4);
+    const baseFeeAmount = dMul(feeAmount, rate, 4);
+    const baseTotalDebited = dMul(totalDebited, rate, 4);
+    const amountInTrCurr = dDiv(baseAmount, trRate, 4);
+    const totalInTrCurr = dDiv(baseTotalDebited, trRate, 4);
+
+    // Check if PAYMENT_VOUCHER already posted GL & deducted principal from treasury
+    const existingPv =
+      sourceVoucherType === "PAYMENT_VOUCHER"
+        ? await tx.paymentVoucher.findFirst({
+            where: { OR: [{ id: sourceVoucherId }, { voucherNumber: sourceVoucherId }] },
+            select: { id: true, journalEntryId: true },
+          })
+        : null;
+    const pvAlreadyPosted = Boolean(
+      existingPv?.journalEntryId &&
+        (await tx.journalEntry.findUnique({
+          where: { id: existingPv.journalEntryId },
+          select: { status: true },
+        }))?.status === "POSTED"
+    );
+
+    // Daily Limit Guard (strictly in treasury currency)
     let dailyUsed = Number(treasury.dailyUsedAmount) || 0;
     if (treasury.lastDailyResetDate !== todayStr) {
       dailyUsed = 0;
     }
-
     const dailyLimit = Number(treasury.dailyLimit) || 0;
-    if (dailyLimit > 0 && dailyUsed + amount > dailyLimit) {
+    if (dailyLimit > 0 && dAdd(dailyUsed, amountInTrCurr, 4) > dailyLimit + 0.01) {
       throw new Error(
-        `DAILY_LIMIT_EXCEEDED: تجاوز مبلغ التحويل (${amount.toLocaleString()} ${currencyCode}) الحد اليومي المسموح به (${dailyLimit.toLocaleString()} ${treasury.currencyCode}).`
+        `DAILY_LIMIT_EXCEEDED: تجاوز مبلغ التحويل (${amountInTrCurr.toLocaleString()} ${trCur}) الحد اليومي المسموح به (${dailyLimit.toLocaleString()} ${trCur}).`
       );
     }
 
-    // Fee computation
-    const feePercent = Number(treasury.transferFeePercent) || 0;
-    const feeAmount = feePercent > 0 ? (amount * feePercent) / 100 : 0;
-    const totalDebited = amount + feeAmount;
-
-    // Balance check
+    // Balance Check (strictly in treasury currency; fee-only if PV already deducted principal)
     const currentBalance = Number(treasury.balance) || 0;
-    if (currentBalance < totalDebited) {
+    const requiredBalanceCheck = pvAlreadyPosted ? dDiv(baseFeeAmount, trRate, 4) : totalInTrCurr;
+    if (currentBalance < requiredBalanceCheck) {
       throw new Error(
-        `INSUFFICIENT_TREASURY_BALANCE: رصيد الخزينة/المحفظة الحالي (${currentBalance.toLocaleString()} ${treasury.currencyCode}) غير كافٍ لتغطية التحويل والرسوم (${totalDebited.toLocaleString()}).`
+        `INSUFFICIENT_TREASURY_BALANCE: رصيد الخزينة/المحفظة الحالي (${currentBalance.toLocaleString()} ${trCur}) غير كافٍ لتغطية العملية (${requiredBalanceCheck.toLocaleString()} ${trCur}).`
       );
     }
 
-    // Currency & Base Conversion
-    const rate = Number(exchangeRate) > 0 ? Number(exchangeRate) : 1;
-    const baseAmount = amount * rate;
-    const baseTotalDebited = totalDebited * rate;
-
-    // 4. Provider Connector & Sandbox Simulation
-    const provider = (treasury.gatewayProvider || "MANUAL") as GatewayProvider;
-    const providerMeta = PROVIDER_LABELS[provider] || PROVIDER_LABELS.MANUAL;
-    let externalReferenceId: string;
-    let status: "EXECUTED" | "PENDING_OTP" | "FAILED" = "EXECUTED";
-    let rawResponseJson = "";
-
-    if (treasury.isSandbox) {
-      // Deterministic Verifiable Sandbox Simulator
-      const randSuffix = Math.floor(1000 + Math.random() * 9000);
-      const timeSlice = Date.now().toString().slice(-6);
-      externalReferenceId = `${providerMeta.prefix}-SBX-${timeSlice}-${randSuffix}`;
-      status = "EXECUTED";
-      rawResponseJson = JSON.stringify({
-        mode: "SANDBOX_SIMULATOR",
-        provider,
-        externalReferenceId,
-        merchantId: treasury.gatewayMerchantId || "SBX_MERCHANT_DEFAULT",
-        beneficiary: beneficiaryName,
-        accountOrPhone: beneficiaryAccountOrPhone,
-        amount,
-        feeAmount,
-        currency: currencyCode,
-        executedAt: new Date().toISOString(),
-      });
-    } else {
-      // Live Production API Dispatch
-      if (provider === "MANUAL") {
-        const timeSlice = Date.now().toString().slice(-6);
-        externalReferenceId = `MAN-${timeSlice}-${Math.floor(1000 + Math.random() * 9000)}`;
-        status = "EXECUTED";
-        rawResponseJson = JSON.stringify({ mode: "MANUAL", externalReferenceId });
-      } else if (treasury.gatewayEndpointUrl) {
-        // External Webhook or Bank API Call
-        try {
-          const apiHeaders: Record<string, string> = {
-            "Content-Type": "application/json",
-            "X-Merchant-Id": treasury.gatewayMerchantId || "",
-          };
-          if (treasury.gatewayCredentialsEnc) {
-            apiHeaders["Authorization"] = `Bearer ${treasury.gatewayCredentialsEnc}`;
-          }
-
-          const res = await fetch(treasury.gatewayEndpointUrl, {
-            method: "POST",
-            headers: apiHeaders,
-            body: JSON.stringify({
-              action: "PAYOUT",
-              provider,
-              sourceVoucherType,
-              sourceVoucherId,
-              beneficiaryName,
-              beneficiaryAccountOrPhone,
-              amount,
-              currencyCode,
-              idempotencyKey,
-            }),
-            signal: AbortSignal.timeout(10000),
-          });
-          const data = await res.json();
-          externalReferenceId = data.referenceId || data.transactionId || `${providerMeta.prefix}-LIVE-${Date.now()}`;
-          status = res.ok ? "EXECUTED" : "FAILED";
-          rawResponseJson = JSON.stringify(data);
-        } catch (apiErr: unknown) {
-          externalReferenceId = `${providerMeta.prefix}-ERR-${Date.now()}`;
-          status = "FAILED";
-          const errMsg = apiErr instanceof Error ? apiErr.message : "Gateway API timeout";
-          rawResponseJson = JSON.stringify({ error: errMsg });
-        }
-      } else {
-        const timeSlice = Date.now().toString().slice(-6);
-        externalReferenceId = `${providerMeta.prefix}-PROD-${timeSlice}`;
-        status = "EXECUTED";
-        rawResponseJson = JSON.stringify({ mode: "OFFLINE_LIVE_SIMULATION", externalReferenceId });
-      }
-    }
-
-    if (status === "FAILED") {
-      throw new Error(`GATEWAY_DISPATCH_FAILED: فشل تنفيذ التحويل عبر ${providerMeta.ar}: ${rawResponseJson}`);
-    }
-
-    // 5. Generate Dispatch Sequence Number
-    const count = await tx.bankPaymentDispatch.count();
-    const dispatchNumber = `DSP-${new Date().getFullYear()}-${String(count + 1).padStart(4, "0")}`;
-
-    // 6. Centralized Balanced Double-Entry GL Posting via postJournalEntry()
-    const settingsRow = await tx.systemSettings.findUnique({ where: { id: "default" } });
-    const controlAccounts = parseAccountingSettings(settingsRow).controlAccounts;
-    let targetDebitAccountId: string | undefined;
-
-    if (sourceVoucherType === "WORKER_WAGE") {
-      const wageRow = await tx.workerWageEntry.findUnique({
-        where: { id: sourceVoucherId },
-        include: { worker: { select: { accountId: true } } },
-      });
-      if (wageRow?.worker?.accountId) {
-        targetDebitAccountId = wageRow.worker.accountId;
-      } else {
-        const workerAccount = await tx.account.findFirst({
-          where: { code: { startsWith: "212190" }, isPostable: true },
-        });
-        targetDebitAccountId = workerAccount?.id;
-      }
-    } else if (sourceVoucherType === "VENDOR_BILL") {
-      const billRow = await tx.vendorBill.findFirst({
-        where: { OR: [{ id: sourceVoucherId }, { billNumber: sourceVoucherId }] },
-        include: { vendor: { select: { accountId: true } } },
-      });
-      if (billRow?.vendor?.accountId) {
-        targetDebitAccountId = billRow.vendor.accountId;
-      }
-    } else if (sourceVoucherType === "PAYMENT_VOUCHER") {
-      const pvRow = await tx.paymentVoucher.findFirst({
-        where: { OR: [{ id: sourceVoucherId }, { voucherNumber: sourceVoucherId }] },
-        include: { vendor: { select: { accountId: true } } },
-      });
-      if (pvRow?.vendor?.accountId) {
-        targetDebitAccountId = pvRow.vendor.accountId;
-      } else {
-        const vendorAccount = await tx.account.findFirst({
-          where: { code: { startsWith: "211190" }, isPostable: true },
-        });
-        targetDebitAccountId = vendorAccount?.id;
-      }
-    }
-
-    if (!targetDebitAccountId) {
-      const fallbackCode =
-        sourceVoucherType === "WORKER_WAGE"
-          ? "212101"
-          : sourceVoucherType === "VENDOR_BILL" || sourceVoucherType === "PAYMENT_VOUCHER"
-          ? controlAccounts.apAccount || "211101"
-          : controlAccounts.operatingExpenseAccount || "524101";
-      const fallbackAcc = await tx.account.findUnique({ where: { code: fallbackCode } });
-      targetDebitAccountId = fallbackAcc?.id ?? treasury.accountId;
-    }
-
-    const feeAccountCode = controlAccounts.bankFeeAccount || "531201";
-    const feeExpenseAccount = await tx.account.findUnique({ where: { code: feeAccountCode } });
-    const validUserId = await resolveExistingUserId(tx, actor.userId, actor.userName);
-
-    const jeLines = [
-      {
-        accountId: treasury.accountId,
-        credit: totalDebited,
-        currency: currencyCode,
-        exchangeRate: rate,
-        costCenterId,
-        memo: `صرف بنكي/محفظة (${providerMeta.ar}) للمستفيد: ${beneficiaryName} - مرجع: ${externalReferenceId}`,
-      },
-      {
-        accountId: targetDebitAccountId,
-        debit: amount,
-        currency: currencyCode,
-        exchangeRate: rate,
-        costCenterId,
-        memo: `حوالة مصرفية (${providerMeta.ar}) إلى ${beneficiaryName} (${beneficiaryAccountOrPhone})`,
-      },
-      ...(feeAmount > 0 && feeExpenseAccount
-        ? [
-            {
-              accountId: feeExpenseAccount.id,
-              debit: feeAmount,
-              currency: currencyCode,
-              exchangeRate: rate,
-              costCenterId,
-              memo: `عمولة تحويل بنكي (${providerMeta.ar}) - ${beneficiaryName}`,
-            },
-          ]
-        : []),
-    ];
-
-    const journalEntry = await postJournalEntry({
+    const validUserId = await resolveExistingUserId(tx, actor.userId);
+    const dispatchNumber = await allocateLockedSequenceTx(
       tx,
-      date: new Date(),
-      costCenterId,
-      reference: externalReferenceId,
-      narrationAr: `تحويل بنكي آلي (${providerMeta.ar}) - سند ${sourceVoucherType} #${sourceVoucherId}`,
-      narrationEn: `Automated Bank Transfer (${providerMeta.en}) - Voucher ${sourceVoucherType} #${sourceVoucherId}`,
-      sourceType: "BANK_GATEWAY_DISPATCH",
-      sourceId: sourceVoucherId,
-      createdById: validUserId,
-      status: "POSTED",
-      lines: jeLines,
-    });
+      "DSP",
+      () => tx.bankPaymentDispatch.count(),
+      new Date(),
+      async (c) =>
+        Boolean(await tx.bankPaymentDispatch.findUnique({ where: { dispatchNumber: c }, select: { id: true } }))
+    );
 
-    // 7. Record BankPaymentDispatch
-    const dispatch = await tx.bankPaymentDispatch.create({
+    const queued = await tx.bankPaymentDispatch.create({
       data: {
         dispatchNumber,
         treasuryAccountId,
@@ -467,65 +311,333 @@ export async function executeBankOrWalletPayout(
         exchangeRate: rate,
         baseAmount,
         provider,
-        externalReferenceId,
-        status,
-        rawResponseJson,
-        idempotencyKey,
+        externalReferenceId: null,
+        status: "QUEUED",
+        rawResponseJson: JSON.stringify({ phase: "QUEUED" }),
+        idempotencyKey: idempotencyKey.trim(),
         costCenterId,
-        journalEntryId: journalEntry.id,
         executedById: validUserId,
         executedByName: actor.userName,
+      },
+    });
+
+    return {
+      queuedId: queued.id,
+      dispatchNumber,
+      provider,
+      providerMeta,
+      isSandbox: treasury.isSandbox,
+      gatewayMerchantId: treasury.gatewayMerchantId,
+      gatewayEndpointUrl: treasury.gatewayEndpointUrl,
+      gatewayCredentialsEnc: treasury.gatewayCredentialsEnc,
+      treasuryAccountId: treasury.id,
+      treasuryGlAccountId: treasury.accountId,
+      trCur,
+      trRate,
+      rate,
+      feeAmount,
+      totalDebited,
+      baseAmount,
+      baseFeeAmount,
+      baseTotalDebited,
+      amountInTrCurr,
+      totalInTrCurr,
+      dailyUsed,
+      validUserId,
+      pvAlreadyPosted,
+      existingPvJournalEntryId: existingPv?.journalEntryId ?? null,
+    };
+  });
+
+  // =========================================================================
+  // PHASE 2 (OUTSIDE DB TX): Execute external bank/wallet HTTP call safely
+  // =========================================================================
+  let externalReferenceId: string;
+  let status: "EXECUTED" | "PENDING_OTP" | "FAILED" = "EXECUTED";
+  let rawResponseJson = "";
+
+  if (prep.isSandbox) {
+    const randSuffix = Math.floor(1000 + Math.random() * 9000);
+    const timeSlice = Date.now().toString().slice(-6);
+    externalReferenceId = `${prep.providerMeta.prefix}-SBX-${timeSlice}-${randSuffix}`;
+    status = "EXECUTED";
+    rawResponseJson = JSON.stringify({
+      mode: "SANDBOX_SIMULATOR",
+      provider: prep.provider,
+      externalReferenceId,
+      merchantId: prep.gatewayMerchantId || "SBX_MERCHANT_DEFAULT",
+      beneficiary: beneficiaryName,
+      accountOrPhone: beneficiaryAccountOrPhone,
+      amount,
+      feeAmount: prep.feeAmount,
+      currency: currencyCode,
+      executedAt: new Date().toISOString(),
+    });
+  } else if (prep.provider === "MANUAL") {
+    const timeSlice = Date.now().toString().slice(-6);
+    externalReferenceId = `MAN-${timeSlice}-${Math.floor(1000 + Math.random() * 9000)}`;
+    status = "EXECUTED";
+    rawResponseJson = JSON.stringify({ mode: "MANUAL", externalReferenceId });
+  } else {
+    try {
+      const apiHeaders: Record<string, string> = {
+        "Content-Type": "application/json",
+        "X-Merchant-Id": prep.gatewayMerchantId || "",
+      };
+      if (prep.gatewayCredentialsEnc) {
+        const decryptedCred = decryptGatewayCredentials(prep.gatewayCredentialsEnc, getActiveTenantId());
+        if (decryptedCred) {
+          apiHeaders["Authorization"] = `Bearer ${decryptedCred}`;
+        }
+      }
+      const res = await safeOutboundFetch(
+        prep.gatewayEndpointUrl!,
+        {
+          method: "POST",
+          headers: apiHeaders,
+          body: JSON.stringify({
+            action: "PAYOUT",
+            provider: prep.provider,
+            sourceVoucherType,
+            sourceVoucherId,
+            beneficiaryName,
+            beneficiaryAccountOrPhone,
+            amount,
+            currencyCode,
+            idempotencyKey,
+          }),
+        },
+        { timeoutMs: 10000 }
+      );
+      const data = await res.json();
+      externalReferenceId = data.referenceId || data.transactionId || `${prep.providerMeta.prefix}-LIVE-${Date.now()}`;
+      status = res.ok ? "EXECUTED" : "FAILED";
+      rawResponseJson = JSON.stringify(data);
+    } catch (apiErr: unknown) {
+      externalReferenceId = `${prep.providerMeta.prefix}-ERR-${Date.now()}`;
+      status = "FAILED";
+      const errMsg = apiErr instanceof Error ? apiErr.message : "Gateway API timeout";
+      rawResponseJson = JSON.stringify({ error: errMsg });
+    }
+  }
+
+  if (status === "FAILED") {
+    await prisma.bankPaymentDispatch.update({
+      where: { id: prep.queuedId },
+      data: {
+        status: "FAILED",
+        externalReferenceId,
+        rawResponseJson,
+      },
+    });
+    throw new Error(`GATEWAY_DISPATCH_FAILED: فشل تنفيذ التحويل عبر ${prep.providerMeta.ar}: ${rawResponseJson}`);
+  }
+
+  // =========================================================================
+  // PHASE 3 (DB TX 2): Commit GL posting (no PAYMENT_VOUCHER double-post!)
+  // & update treasury balances + audit log atomically
+  // =========================================================================
+  return await prisma.$transaction(async (tx) => {
+    const treasury = await tx.treasuryAccount.findUniqueOrThrow({
+      where: { id: prep.treasuryAccountId },
+    });
+    const settingsRow = await tx.systemSettings.findUnique({ where: { id: "default" } });
+    const controlAccounts = parseAccountingSettings(settingsRow).controlAccounts;
+    const feeAccountCode = controlAccounts.bankFeeAccount || "531201";
+    const feeExpenseAccount = await tx.account.findUnique({ where: { code: feeAccountCode } });
+
+    let finalJournalEntryId: string | null = prep.existingPvJournalEntryId;
+
+    if (prep.pvAlreadyPosted) {
+      // QAT-CRIT-020: Principal was already posted by PaymentVoucher — only post transfer fee if > 0!
+      if (prep.feeAmount > 0 && feeExpenseAccount) {
+        const feeJe = await postJournalEntry({
+          tx,
+          date: new Date(),
+          costCenterId,
+          reference: `FEE-${externalReferenceId}`,
+          narrationAr: `عمولة تحويل بنكي آلي (${prep.providerMeta.ar}) - سند ${sourceVoucherId}`,
+          narrationEn: `Bank Gateway Transfer Fee (${prep.providerMeta.en}) - ${sourceVoucherId}`,
+          sourceType: "BANK_GATEWAY_PAYOUT",
+          sourceId: sourceVoucherId,
+          createdById: prep.validUserId,
+          status: "POSTED",
+          lines: [
+            {
+              accountId: feeExpenseAccount.id,
+              debit: prep.feeAmount,
+              currency: currencyCode,
+              exchangeRate: prep.rate,
+              costCenterId,
+              memo: `عمولة تحويل بنكي (${prep.providerMeta.ar}) - ${beneficiaryName}`,
+            },
+            {
+              accountId: prep.treasuryGlAccountId,
+              credit: prep.feeAmount,
+              currency: currencyCode,
+              exchangeRate: prep.rate,
+              costCenterId,
+              memo: `خصم عمولة تحويل بنكي - ${externalReferenceId}`,
+            },
+          ],
+        });
+        finalJournalEntryId = feeJe.id;
+      }
+      const feeInTrCurr = dDiv(prep.baseFeeAmount, prep.trRate, 4);
+      await tx.treasuryAccount.update({
+        where: { id: treasuryAccountId },
+        data: {
+          balance: dSub(Number(treasury.balance), feeInTrCurr, 4),
+          balanceYER: dSub(Number(treasury.balanceYER), prep.baseFeeAmount, 4),
+          dailyUsedAmount: dAdd(prep.dailyUsed, prep.amountInTrCurr, 4),
+          lastDailyResetDate: todayStr,
+        },
+      });
+    } else {
+      let targetDebitAccountId: string | undefined;
+      if (sourceVoucherType === "WORKER_WAGE") {
+        const wageRow = await tx.workerWageEntry.findUnique({
+          where: { id: sourceVoucherId },
+          include: { worker: { select: { accountId: true } } },
+        });
+        if (wageRow?.worker?.accountId) {
+          targetDebitAccountId = wageRow.worker.accountId;
+        } else {
+          const workerAccount = await tx.account.findFirst({
+            where: { code: { startsWith: "212190" }, isPostable: true },
+          });
+          targetDebitAccountId = workerAccount?.id;
+        }
+      } else if (sourceVoucherType === "VENDOR_BILL") {
+        const billRow = await tx.vendorBill.findFirst({
+          where: { OR: [{ id: sourceVoucherId }, { billNumber: sourceVoucherId }] },
+          include: { vendor: { select: { accountId: true } } },
+        });
+        if (billRow?.vendor?.accountId) {
+          targetDebitAccountId = billRow.vendor.accountId;
+        }
+      } else if (sourceVoucherType === "PAYMENT_VOUCHER") {
+        const pvRow = await tx.paymentVoucher.findFirst({
+          where: { OR: [{ id: sourceVoucherId }, { voucherNumber: sourceVoucherId }] },
+          include: { vendor: { select: { accountId: true } } },
+        });
+        if (pvRow?.vendor?.accountId) {
+          targetDebitAccountId = pvRow.vendor.accountId;
+        } else {
+          const vendorAccount = await tx.account.findFirst({
+            where: { code: { startsWith: "211190" }, isPostable: true },
+          });
+          targetDebitAccountId = vendorAccount?.id;
+        }
+      }
+
+      if (!targetDebitAccountId) {
+        const fallbackCode =
+          sourceVoucherType === "WORKER_WAGE"
+            ? "212101"
+            : sourceVoucherType === "VENDOR_BILL" || sourceVoucherType === "PAYMENT_VOUCHER"
+              ? controlAccounts.apAccount || "211101"
+              : controlAccounts.operatingExpenseAccount || "524101";
+        const fallbackAcc = await tx.account.findUnique({ where: { code: fallbackCode } });
+        targetDebitAccountId = fallbackAcc?.id ?? prep.treasuryGlAccountId;
+      }
+
+      const jeLines = [
+        {
+          accountId: prep.treasuryGlAccountId,
+          credit: prep.totalDebited,
+          currency: currencyCode,
+          exchangeRate: prep.rate,
+          costCenterId,
+          memo: `صرف بنكي/محفظة (${prep.providerMeta.ar}) للمستفيد: ${beneficiaryName} - مرجع: ${externalReferenceId}`,
+        },
+        {
+          accountId: targetDebitAccountId,
+          debit: amount,
+          currency: currencyCode,
+          exchangeRate: prep.rate,
+          costCenterId,
+          memo: `حوالة مصرفية (${prep.providerMeta.ar}) إلى ${beneficiaryName} (${beneficiaryAccountOrPhone})`,
+        },
+        ...(prep.feeAmount > 0 && feeExpenseAccount
+          ? [
+            {
+              accountId: feeExpenseAccount.id,
+              debit: prep.feeAmount,
+              currency: currencyCode,
+              exchangeRate: prep.rate,
+              costCenterId,
+              memo: `عمولة تحويل بنكي (${prep.providerMeta.ar}) - ${beneficiaryName}`,
+            },
+          ]
+          : []),
+      ];
+
+      const journalEntry = await postJournalEntry({
+        tx,
+        date: new Date(),
+        costCenterId,
+        reference: externalReferenceId,
+        narrationAr: `تحويل بنكي آلي (${prep.providerMeta.ar}) - سند ${sourceVoucherType} #${sourceVoucherId}`,
+        narrationEn: `Automated Bank Transfer (${prep.providerMeta.en}) - Voucher ${sourceVoucherType} #${sourceVoucherId}`,
+        sourceType: "BANK_GATEWAY_PAYOUT",
+        sourceId: sourceVoucherId,
+        createdById: prep.validUserId,
+        status: "POSTED",
+        lines: jeLines,
+      });
+      finalJournalEntryId = journalEntry.id;
+
+      await tx.treasuryAccount.update({
+        where: { id: treasuryAccountId },
+        data: {
+          balance: dSub(Number(treasury.balance), prep.totalInTrCurr, 4),
+          balanceYER: dSub(Number(treasury.balanceYER), prep.baseTotalDebited, 4),
+          dailyUsedAmount: dAdd(prep.dailyUsed, prep.amountInTrCurr, 4),
+          lastDailyResetDate: todayStr,
+        },
+      });
+    }
+
+    const dispatch = await tx.bankPaymentDispatch.update({
+      where: { id: prep.queuedId },
+      data: {
+        status,
+        externalReferenceId,
+        rawResponseJson,
+        journalEntryId: finalJournalEntryId,
         executedAt: new Date(),
       },
     });
 
-    // 8. Update Treasury Account Balances & Daily Counter
-    const trCur = (treasury.currency || "YER").toUpperCase();
-    const trRateRow = trCur === "YER" ? null : await tx.currencyRate.findUnique({ where: { currencyCode: trCur } });
-    const trRate = trCur === "YER" ? 1 : Number(trRateRow?.rateToYER) || rate;
-    const balanceDec = dDiv(baseTotalDebited, trRate, 4);
-    await tx.treasuryAccount.update({
-      where: { id: treasuryAccountId },
-      data: {
-        balance: dSub(treasury.balance, balanceDec, 4),
-        balanceYER: dSub(treasury.balanceYER, baseTotalDebited, 4),
-        dailyUsedAmount: dAdd(dailyUsed, amount, 4),
-        lastDailyResetDate: todayStr,
-      },
-    });
-
-    // 9. Write Immutable Audit Log Entry
-    await tx.immutableAuditLog.create({
-      data: {
-        timestamp: new Date().toISOString(),
-        userId: actor.userId,
-        userDisplay: actor.userName,
-        userRole: "TREASURY_OFFICER",
-        actionType: "DISPATCH_EXECUTED",
-        entityReference: `BankPaymentDispatch:${dispatch.id}`,
-        details: JSON.stringify({
-          dispatchNumber,
-          provider,
-          amount,
-          feeAmount,
-          currencyCode,
-          externalReferenceId,
-          beneficiary: beneficiaryName,
-          journalEntryId: journalEntry.id,
-        }),
-        sha256Hash: `HASH-${Date.now()}-${dispatch.id}`,
-      },
+    await appendAuditLogTx(tx, {
+      userId: actor.userId,
+      userDisplay: actor.userName,
+      userRole: "TREASURY_OFFICER",
+      actionType: "DISPATCH_EXECUTED",
+      entityReference: `BankPaymentDispatch:${dispatch.id}`,
+      details: JSON.stringify({
+        dispatchNumber: prep.dispatchNumber,
+        provider: prep.provider,
+        amount,
+        feeAmount: prep.feeAmount,
+        currencyCode,
+        externalReferenceId,
+        beneficiary: beneficiaryName,
+        journalEntryId: finalJournalEntryId,
+        pvAlreadyPosted: prep.pvAlreadyPosted,
+      }),
     });
 
     return {
       ok: true,
       dispatch: dispatch as unknown as UasBankPaymentDispatch,
-      feeAmount,
-      totalDebited,
+      feeAmount: prep.feeAmount,
+      totalDebited: prep.totalDebited,
       externalReferenceId,
-      journalEntryId: journalEntry.id,
-      messageAr: `تم تنفيذ التحويل البنكي بنجاح (${externalReferenceId}) عبر ${providerMeta.ar}.`,
-      messageEn: `Bank payout successfully dispatched (${externalReferenceId}) via ${providerMeta.en}.`,
+      journalEntryId: finalJournalEntryId,
+      messageAr: `تم تنفيذ التحويل البنكي بنجاح (${externalReferenceId}) عبر ${prep.providerMeta.ar}.`,
+      messageEn: `Bank payout successfully dispatched (${externalReferenceId}) via ${prep.providerMeta.en}.`,
     };
   });
 }
@@ -539,20 +651,28 @@ export async function processInboundCollectionWebhook(
 ): Promise<{ ok: boolean; duplicate?: boolean; dispatchId?: string; message: string }> {
   const { provider, payload } = input;
 
+  const amount = Number(payload.amount);
+  if (!Number.isFinite(amount) || amount <= 0) {
+    throw new Error("INVALID_WEBHOOK_AMOUNT: Webhook amount must be a positive finite number");
+  }
+
   if (input.requireSignature || input.signatureHeader) {
     const targetTreasury = payload.treasuryAccountId
       ? await prisma.treasuryAccount.findUnique({
-          where: { id: payload.treasuryAccountId },
-          select: { gatewayCredentialsEnc: true },
-        })
+        where: { id: payload.treasuryAccountId },
+        select: { gatewayCredentialsEnc: true },
+      })
       : await prisma.treasuryAccount.findFirst({
-          where: { gatewayProvider: provider, isActive: true },
-          select: { gatewayCredentialsEnc: true },
-        });
+        where: { gatewayProvider: provider, isActive: true },
+        select: { gatewayCredentialsEnc: true },
+      });
     const secret =
       resolveSecretFromCredentialsEnc(targetTreasury?.gatewayCredentialsEnc) ||
-      process.env.UAS_WEBHOOK_SECRET ||
-      "uas-default-webhook-hmac-secret-2026";
+      (process.env.UAS_WEBHOOK_SECRET || "").trim() ||
+      null;
+    if (!secret) {
+      throw new Error("WEBHOOK_SECRET_NOT_CONFIGURED: Inbound webhook HMAC secret is not configured");
+    }
     const verified =
       (input.rawBody && verifyWebhookSignature(input.rawBody, input.signatureHeader, secret)) ||
       verifyWebhookSignature(payload as Record<string, unknown>, input.signatureHeader, secret);
@@ -578,7 +698,7 @@ export async function processInboundCollectionWebhook(
   }
 
   return await prisma.$transaction(async (tx) => {
-    // Locate or fallback Treasury Account
+    // Strictly match configured provider/account — never fall back to an unrelated active treasury.
     let treasury = payload.treasuryAccountId
       ? await tx.treasuryAccount.findUnique({ where: { id: payload.treasuryAccountId } })
       : null;
@@ -589,18 +709,12 @@ export async function processInboundCollectionWebhook(
       });
     }
     if (!treasury) {
-      treasury = await tx.treasuryAccount.findFirst({
-        where: { isActive: true },
-      });
-    }
-    if (!treasury) {
-      throw new Error("NO_ACTIVE_TREASURY_ACCOUNT_FOR_COLLECTION");
+      throw new Error("UNKNOWN_WEBHOOK_PROVIDER_TREASURY: No active treasury configured for provider");
     }
 
     const count = await tx.bankPaymentDispatch.count();
     const dispatchNumber = `DSP-${new Date().getFullYear()}-${String(count + 1).padStart(4, "0")}`;
 
-    const amount = Number(payload.amount) || 0;
     const currencyCode = (payload.currency || treasury.currencyCode || "YER").toUpperCase();
     const curRateRow =
       currencyCode === "YER"
@@ -615,9 +729,9 @@ export async function processInboundCollectionWebhook(
     // Match SalesInvoice / Customer if supplied, otherwise post to Customer Advances (213101)
     const matchedInvoice = payload.invoiceNumber
       ? await tx.salesInvoice.findFirst({
-          where: { invoiceNumber: payload.invoiceNumber },
-          include: { customer: true },
-        })
+        where: { invoiceNumber: payload.invoiceNumber },
+        include: { customer: true },
+      })
       : null;
     let matchedCustomer = matchedInvoice?.customer ?? null;
     if (!matchedCustomer && (payload.customerCode || payload.customerPhone)) {
@@ -634,41 +748,41 @@ export async function processInboundCollectionWebhook(
     const creditAccountSpec = matchedCustomer?.accountId
       ? { accountId: matchedCustomer.accountId }
       : { accountCode: "213101" };
-    const validUserId = await resolveExistingUserId(tx, "system", `Gateway Webhook (${provider})`);
+    const validUserId = await resolveExistingUserId(tx, "system");
 
     const collectionJe =
       amount > 0
         ? await postJournalEntry({
-            tx,
-            date: new Date(),
-            costCenterId: matchedInvoice?.costCenterId ?? matchedCustomer?.costCenterId ?? null,
-            reference: payload.referenceId || eventId || dispatchNumber,
-            narrationAr: `تحصيل إلكتروني وارد (${provider}) - ${matchedCustomer?.nameAr || payload.customerPhone || dispatchNumber}`,
-            narrationEn: `Inbound Collection Webhook (${provider}) - ${payload.referenceId || dispatchNumber}`,
-            sourceType: "BANK_GATEWAY_COLLECTION",
-            sourceId: matchedInvoice?.id ?? matchedCustomer?.id ?? dispatchNumber,
-            projectId: matchedInvoice?.projectId ?? null,
-            createdById: validUserId,
-            status: "POSTED",
-            lines: [
-              {
-                accountId: treasury.accountId,
-                debit: amount,
-                currency: currencyCode,
-                exchangeRate: fxRate,
-                memo: `توريد تحصيل إلكتروني إلى ${treasury.nameAr}`,
-              },
-              {
-                ...creditAccountSpec,
-                credit: amount,
-                currency: currencyCode,
-                exchangeRate: fxRate,
-                memo: matchedCustomer
-                  ? `تحصيل من العميل ${matchedCustomer.nameAr}`
-                  : `دفعة إلكترونية معلقة تحت الحساب (${provider})`,
-              },
-            ],
-          })
+          tx,
+          date: new Date(),
+          costCenterId: matchedInvoice?.costCenterId ?? matchedCustomer?.costCenterId ?? null,
+          reference: payload.referenceId || eventId || dispatchNumber,
+          narrationAr: `تحصيل إلكتروني وارد (${provider}) - ${matchedCustomer?.nameAr || payload.customerPhone || dispatchNumber}`,
+          narrationEn: `Inbound Collection Webhook (${provider}) - ${payload.referenceId || dispatchNumber}`,
+          sourceType: "BANK_GATEWAY_COLLECTION",
+          sourceId: matchedInvoice?.id ?? matchedCustomer?.id ?? dispatchNumber,
+          projectId: matchedInvoice?.projectId ?? null,
+          createdById: validUserId,
+          status: "POSTED",
+          lines: [
+            {
+              accountId: treasury.accountId,
+              debit: amount,
+              currency: currencyCode,
+              exchangeRate: fxRate,
+              memo: `توريد تحصيل إلكتروني إلى ${treasury.nameAr}`,
+            },
+            {
+              ...creditAccountSpec,
+              credit: amount,
+              currency: currencyCode,
+              exchangeRate: fxRate,
+              memo: matchedCustomer
+                ? `تحصيل من العميل ${matchedCustomer.nameAr}`
+                : `دفعة إلكترونية معلقة تحت الحساب (${provider})`,
+            },
+          ],
+        })
         : null;
 
     if (matchedInvoice && amount > 0) {
@@ -773,7 +887,7 @@ export function exportBulkBankTransferFile(input: {
 
   const wb = XLSX.utils.book_new();
   wb.Workbook = { Views: [{ RTL: true }] };
-  const ws = XLSX.utils.json_to_sheet(rows.length > 0 ? rows : [{ "الحالة": "لا توجد عناصر" }]);
+  const ws = XLSX.utils.json_to_sheet(rows.length > 0 ? sanitizeSpreadsheetRows(rows) : [{ "الحالة": "لا توجد عناصر" }]);
   ws["!views"] = [{ rightToLeft: true }];
 
   // Numeric formatting for amount column
@@ -798,11 +912,11 @@ export function exportBulkBankTransferFile(input: {
     const footer = [
       "",
       "",
-      `"توقيع وبيانات المُصدِر / Export Issuer Signature"`,
-      `"اسم المستخدم / Username","${sig.username.replace(/"/g, '""')}","الاسم / Display Name","${sig.displayName.replace(/"/g, '""')}"`,
-      `"المسمى / Title","${sig.titleAr.replace(/"/g, '""')} (${sig.titleEn})"`,
-      `"مساحة العمل / Workspace","${sig.tenantName.replace(/"/g, '""')} (${sig.tenantSlug})"`,
-      `"تاريخ ووقت التصدير / Exported At","${sig.exportedAtDisplay}"`,
+      escapeCsvCell("توقيع وبيانات المُصدِر / Export Issuer Signature"),
+      `${escapeCsvCell("اسم المستخدم / Username")},${escapeCsvCell(sig.username)},${escapeCsvCell("الاسم / Display Name")},${escapeCsvCell(sig.displayName)}`,
+      `${escapeCsvCell("المسمى / Title")},${escapeCsvCell(`${sig.titleAr} (${sig.titleEn})`)}`,
+      `${escapeCsvCell("مساحة العمل / Workspace")},${escapeCsvCell(`${sig.tenantName} (${sig.tenantSlug})`)}`,
+      `${escapeCsvCell("تاريخ ووقت التصدير / Exported At")},${escapeCsvCell(sig.exportedAtDisplay)}`,
     ].join("\n");
     const buf = Buffer.from(`\uFEFF${csvBody}\n${footer}\n`, "utf8");
     const totalAmount = items.reduce((acc, it) => acc + (Number(it.amount) || 0), 0);
@@ -823,13 +937,13 @@ export function exportBulkBankTransferFile(input: {
   XLSX.utils.book_append_sheet(wb, ws, "Payout Batch");
   XLSX.utils.book_append_sheet(
     wb,
-    XLSX.utils.json_to_sheet([
+    XLSX.utils.json_to_sheet(sanitizeSpreadsheetRows([
       { "الحقل": "اسم المستخدم / Username", "القيمة": sig.username },
       { "الحقل": "الاسم / Display Name", "القيمة": sig.displayName },
       { "الحقل": "المسمى / Title", "القيمة": `${sig.titleAr} (${sig.titleEn})` },
       { "الحقل": "مساحة العمل / Workspace", "القيمة": `${sig.tenantName} (${sig.tenantSlug})` },
       { "الحقل": "تاريخ التصدير", "القيمة": sig.exportedAtDisplay },
-    ]),
+    ])),
     "توقيع المُصدِر"
   );
   const buf = XLSX.write(wb, { bookType: "xlsx", type: "buffer" }) as Buffer;
@@ -874,11 +988,11 @@ export async function autoReconcileStatementRows(input: {
     // 1. Try matching by externalReferenceId
     let match = row.referenceId
       ? dispatches.find(
-          (d) =>
-            d.externalReferenceId &&
-            d.externalReferenceId.toLowerCase() === row.referenceId!.toLowerCase() &&
-            !matchedDispatchIds.has(d.id)
-        )
+        (d) =>
+          d.externalReferenceId &&
+          d.externalReferenceId.toLowerCase() === row.referenceId!.toLowerCase() &&
+          !matchedDispatchIds.has(d.id)
+      )
       : null;
 
     if (match) {

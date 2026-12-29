@@ -1,7 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { withTenantRoute } from "@/lib/prisma";
+import { withIdempotency } from "@/lib/idempotencyGuard";
 import { getActiveTenantId, getActiveTenantSlug } from "@/lib/tenant/tenantContext";
 import { authorizeApiAction } from "@/lib/apiHelpers";
+import {
+  signConfirmationCard,
+  verifyAndConsumeConfirmationCard,
+} from "@/lib/ai/confirmationToken";
 import { getBootstrapState } from "@/lib/serverBootstrap";
 import {
   UAS_AGENT_TOOL_SCHEMAS,
@@ -76,9 +81,10 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
 });
 
 export const POST = withTenantRoute(async function POST(req: NextRequest) {
+  return withIdempotency(req, async (r) => {
   try {
-    const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
-    const auth = await authorizeApiAction(body, req, {});
+    const body = (await r.json().catch(() => ({}))) as Record<string, unknown>;
+    const auth = await authorizeApiAction(body, r, {});
     if (!auth.ok) return auth.response;
     const actor = auth.actor;
     const lang = body.lang === "en" || body.lang === "ar" ? body.lang : undefined;
@@ -88,8 +94,31 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     );
 
     // 1. Handle explicit user confirmation click ("تأكيد وترحيل / Confirm & Execute")
+    // QAT-HIGH-023: Verify server-signed, user/tenant-bound, single-use confirmation token!
     if (body.confirmAction && typeof body.confirmAction === "object") {
       const card = body.confirmAction as ConfirmationPreviewCard;
+      const rawToken =
+        typeof body.confirmationToken === "string"
+          ? body.confirmationToken
+          : typeof (card as unknown as Record<string, unknown>).confirmationToken === "string"
+          ? String((card as unknown as Record<string, unknown>).confirmationToken)
+          : null;
+      const tokenCheck = verifyAndConsumeConfirmationCard(
+        card,
+        rawToken,
+        actor.userId || "",
+        serverTenantSlug
+      );
+      if (!tokenCheck.ok) {
+        return NextResponse.json(
+          {
+            success: false,
+            code: tokenCheck.error,
+            error: "⛔ بطاقة التأكيد غير صالحة أو منتهية أو تم استخدامها مسبقاً / Invalid or replayed confirmation card.",
+          },
+          { status: 403 }
+        );
+      }
       const execRes = await executeConfirmedAiAction({
         confirmationCard: card,
         actor,
@@ -280,9 +309,23 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       workspaceScope: `${contextEnvelope.workspaceLabel} · ${contextEnvelope.activeScreen}`,
     };
 
+    const signedConfirmationToken =
+      agentResponse.confirmationCard && actor.userId
+        ? signConfirmationCard(agentResponse.confirmationCard, actor.userId, serverTenantSlug)
+        : undefined;
+
     return NextResponse.json({
       success: true,
       ...agentResponse,
+      ...(signedConfirmationToken
+        ? {
+            confirmationToken: signedConfirmationToken,
+            confirmationCard: {
+              ...agentResponse.confirmationCard,
+              confirmationToken: signedConfirmationToken,
+            },
+          }
+        : {}),
       subagent: activeSubagent,
       subagentLabelAr: subMeta.labelAr,
       subagentLabelEn: subMeta.labelEn,
@@ -299,14 +342,14 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       ...(activeMemories.length > 0 ? { appliedMemoriesCount: activeMemories.length } : {}),
     });
   } catch (err: unknown) {
-    const errMsg = err instanceof Error ? err.message : undefined;
     console.error("POST /api/ai/agent error:", err);
     return NextResponse.json(
       {
         success: false,
-        error: errMsg || "تعذر تنفيذ طلب المساعد الذكي / Failed to process AI Copilot request",
+        error: "تعذر تنفيذ طلب المساعد الذكي / Failed to process AI Copilot request",
       },
       { status: 500 }
     );
   }
+  });
 });

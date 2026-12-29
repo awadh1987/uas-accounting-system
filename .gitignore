@@ -52,3 +52,12 @@ __pycache__/
 *.dump
 .env.*
 !.env.example
+
+# Audit sessions, remediation backups & secret/key artifacts
+COMPREHENSIVE-SYSTEM-AUDIT/
+remediation-backups/
+*.bak
+*.pem
+*.key
+*.jks
+*.keystore

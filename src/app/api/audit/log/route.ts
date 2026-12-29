@@ -1,11 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma, withTenantRoute } from "@/lib/prisma";
 import { appendAuditLogTx, getBootstrapState } from "@/lib/serverBootstrap";
-import { authorizeApiAction, jsonError } from "@/lib/apiHelpers";
+import { authorizeApiAction, forbiddenError, jsonError } from "@/lib/apiHelpers";
 
 export const GET = withTenantRoute(async function GET(req: NextRequest) {
   try {
-    const auth = await authorizeApiAction({}, req, { moduleId: "audit" });
+    const auth = await authorizeApiAction({}, req, { moduleId: "audit", action: "view" });
     if (!auth.ok) return auth.response;
 
     const diffLogs = await prisma.auditLog.findMany({
@@ -27,13 +27,17 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
 export const POST = withTenantRoute(async function POST(req: NextRequest) {
   try {
     const body = (await req.json()) as Record<string, unknown>;
-    const auth = await authorizeApiAction(body, req, {});
+    const auth = await authorizeApiAction(body, req, { moduleId: "audit", action: "create" });
     if (!auth.ok) return auth.response;
     const actor = auth.actor;
 
-    const actionType = String(body.action || "").trim();
-    const details = String(body.details || "").trim();
-    const entityReference = String(body.entityReference || "system").trim();
+    if (actor.userRole !== "SUPER_ADMIN") {
+      return forbiddenError("⛔ إضافة أحداث سجل التدقيق اليدوية محصورة بمدير النظام العام (SUPER_ADMIN)");
+    }
+
+    const actionType = String(body.action || "").trim().slice(0, 120);
+    const details = String(body.details || "").trim().slice(0, 2000);
+    const entityReference = String(body.entityReference || "system").trim().slice(0, 160);
 
     if (!actionType) {
       return jsonError("نوع الحدث مطلوب", 400);
@@ -55,4 +59,3 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     return jsonError("تعذر توثيق الحدث", 500);
   }
 });
-

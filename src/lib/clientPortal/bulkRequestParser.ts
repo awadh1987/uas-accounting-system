@@ -1,5 +1,7 @@
 import * as XLSX from "xlsx";
 import { computeSaleTotals } from "@/lib/formulas";
+import { safeReadSpreadsheetWorkbook } from "@/lib/security/safeSpreadsheetParse";
+import { sanitizeSpreadsheetRows } from "@/lib/security/csvFormulaGuard";
 import type { ClientCatalogBoardItemView } from "@/lib/clientPortal/portalTypes";
 import type { TenantFormConfig } from "@/lib/clientPortal/portalConfig";
 
@@ -349,8 +351,8 @@ export function parseBulkOrderMatrix(
       Number.isFinite(parsedPrice) && parsedPrice > 0
         ? parsedPrice
         : catalogMatch.unitPrice > 0
-        ? catalogMatch.unitPrice
-        : 0;
+          ? catalogMatch.unitPrice
+          : 0;
 
     const { totalAmount: lineTotal } = computeSaleTotals(requestedQty, unitPrice, 0);
 
@@ -441,7 +443,7 @@ export function parseBulkOrderFileBuffer(
     return parseBulkOrderText(decoded, options);
   }
 
-  const wb = XLSX.read(data, { type: data instanceof Uint8Array ? "array" : "buffer" });
+  const wb = safeReadSpreadsheetWorkbook(data instanceof Uint8Array ? data : new Uint8Array(data));
   const firstSheetName = wb.SheetNames[0];
   if (!firstSheetName) {
     return parseBulkOrderMatrix([], options);
@@ -493,7 +495,7 @@ export function buildBulkImportTemplateWorkbook(): XLSX.WorkBook {
       ملاحظات: "وحدة مخصصة",
     },
   ];
-  const ws = XLSX.utils.json_to_sheet(rows);
+  const ws = XLSX.utils.json_to_sheet(sanitizeSpreadsheetRows(rows));
   ws["!views"] = [{ rightToLeft: true }];
   XLSX.utils.book_append_sheet(wb, ws, "استيراد_أصناف_الطلب");
   return wb;

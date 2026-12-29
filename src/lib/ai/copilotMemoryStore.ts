@@ -103,7 +103,10 @@ function writeTenantMemoryFile(tenantSlug: string, entries: CopilotMemoryEntry[]
     fs.mkdirSync(/*turbopackIgnore: true*/ dir, { recursive: true });
   }
   const serialized = JSON.stringify(isolated, null, 2);
-  fs.writeFileSync(/*turbopackIgnore: true*/ filePath, serialized, "utf8");
+  // QAT-MED-010: Atomic temp-file + rename write to prevent partial/corrupted JSON under concurrency
+  const tmpPath = `${filePath}.tmp.${process.pid}.${Date.now()}`;
+  fs.writeFileSync(/*turbopackIgnore: true*/ tmpPath, serialized, "utf8");
+  fs.renameSync(/*turbopackIgnore: true*/ tmpPath, /*turbopackIgnore: true*/ filePath);
 
   // Mirror to .next/standalone/data/copilot-memory/ when running without explicit UAS_DATA_DIR
   if (!(process.env.UAS_DATA_DIR || "").trim()) {
@@ -121,12 +124,22 @@ function writeTenantMemoryFile(tenantSlug: string, entries: CopilotMemoryEntry[]
         path.resolve(standalonePath) !== path.resolve(filePath)
       ) {
         fs.mkdirSync(path.dirname(standalonePath), { recursive: true });
-        fs.writeFileSync(/*turbopackIgnore: true*/ standalonePath, serialized, "utf8");
+        const mirrorTmp = `${standalonePath}.tmp.${process.pid}.${Date.now()}`;
+        fs.writeFileSync(/*turbopackIgnore: true*/ mirrorTmp, serialized, "utf8");
+        fs.renameSync(/*turbopackIgnore: true*/ mirrorTmp, /*turbopackIgnore: true*/ standalonePath);
       }
     } catch {
       // non-fatal mirror
     }
   }
+}
+
+export function getTenantMemoryById(params: {
+  tenantSlug: string;
+  id: string;
+}): CopilotMemoryEntry | null {
+  const current = readTenantMemoryFile(params.tenantSlug);
+  return current.find((m) => m.id === params.id) ?? null;
 }
 
 export function listTenantMemories(params: {
@@ -137,7 +150,8 @@ export function listTenantMemories(params: {
   const list = readTenantMemoryFile(params.tenantSlug);
   return list.filter((e) => {
     if (!params.includeInactive && !e.active) return false;
-    if (e.scope === "user" && params.userId && e.userId && e.userId !== params.userId) {
+    // QAT-HIGH-009: Fail closed — never expose private user memories when userId is absent or mismatched
+    if (e.scope === "user" && (!params.userId || !e.userId || e.userId !== params.userId)) {
       return false;
     }
     return true;

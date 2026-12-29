@@ -9,13 +9,19 @@ import { getActiveTenantId, getTenantMetadata } from "@/lib/tenant";
 import {
   decodeDataUrlAsset,
   deleteTenantBrandAssetFile,
+  isSafeBrandingUrl,
   saveTenantBrandAssetFile,
 } from "@/lib/brandingAssets";
 
 export const dynamic = "force-dynamic";
 
-export const GET = withTenantRoute(async function GET() {
+export const GET = withTenantRoute(async function GET(req: NextRequest) {
   try {
+    const auth = await authorizeApiAction({}, req, {
+      moduleId: "system",
+      action: "view",
+    });
+    if (!auth.ok) return auth.response;
     const state = await getBootstrapState();
     return NextResponse.json({ enterpriseProfile: state.enterpriseProfile });
   } catch (error) {
@@ -35,16 +41,20 @@ function persistInlineDataUrlIfNeeded(
   if (!trimmed) return null;
   if (trimmed.startsWith("data:")) {
     const decoded = decodeDataUrlAsset(trimmed);
-    if (decoded) {
-      const saved = saveTenantBrandAssetFile({
-        tenantKey,
-        kind,
-        buffer: decoded.buffer,
-        contentType: decoded.contentType,
-        ext: decoded.ext,
-      });
-      return saved.publicUrl;
+    if (!decoded) {
+      throw new Error("INVALID_BRANDING_DATA_URL");
     }
+    const saved = saveTenantBrandAssetFile({
+      tenantKey,
+      kind,
+      buffer: decoded.buffer,
+      contentType: decoded.contentType,
+      ext: decoded.ext,
+    });
+    return saved.publicUrl;
+  }
+  if (!isSafeBrandingUrl(trimmed)) {
+    throw new Error("INVALID_BRANDING_URL");
   }
   return trimmed;
 }
@@ -136,11 +146,24 @@ async function handleUpdateBranding(req: NextRequest) {
     const rawEntLogoUrl = nullableStrOpt("enterpriseLogoCustomUrl");
     const rawFaviconUrl = nullableStrOpt("faviconUrl");
 
-    const resolvedEntLogoUrl = persistInlineDataUrlIfNeeded(rawEntLogoUrl, tenantKey, "logo");
-    const resolvedLogoUrl =
-      persistInlineDataUrlIfNeeded(rawLogoUrl, tenantKey, "logo") ??
-      (resolvedEntLogoUrl !== undefined && resolvedEntLogoUrl ? resolvedEntLogoUrl : undefined);
-    const resolvedFaviconUrl = persistInlineDataUrlIfNeeded(rawFaviconUrl, tenantKey, "favicon");
+    let resolvedEntLogoUrl: string | null | undefined;
+    let resolvedLogoUrl: string | null | undefined;
+    let resolvedFaviconUrl: string | null | undefined;
+    try {
+      resolvedEntLogoUrl = persistInlineDataUrlIfNeeded(rawEntLogoUrl, tenantKey, "logo");
+      resolvedLogoUrl =
+        persistInlineDataUrlIfNeeded(rawLogoUrl, tenantKey, "logo") ??
+        (resolvedEntLogoUrl !== undefined && resolvedEntLogoUrl ? resolvedEntLogoUrl : undefined);
+      resolvedFaviconUrl = persistInlineDataUrlIfNeeded(rawFaviconUrl, tenantKey, "favicon");
+    } catch (e) {
+      const code = e instanceof Error ? e.message : "INVALID_BRANDING_URL";
+      return jsonError(
+        code === "INVALID_BRANDING_DATA_URL"
+          ? "صورة الشعار أو الأيقونة غير صالحة أو بصيغة غير مسموحة (PNG/JPG/WEBP/GIF/ICO فقط) / Invalid branding image data URL"
+          : "رابط الشعار أو الأيقونة غير مسموح به أو يحتوي على مسار غير آمن / Unsafe or unsupported branding URL",
+        400
+      );
+    }
 
     if (rawFaviconUrl === null) {
       deleteTenantBrandAssetFile(tenantKey, "favicon");

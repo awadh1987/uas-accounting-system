@@ -8,12 +8,15 @@ import {
   type JournalLineInput,
 } from "@/lib/accounting/ledgerService";
 import { authorizeApiAction, jsonError, lockedError } from "@/lib/apiHelpers";
+import { parseSafeDate } from "@/lib/security/inputValidation";
 import { withIdempotency } from "@/lib/idempotencyGuard";
 
 export const dynamic = "force-dynamic";
 
 export const GET = withTenantRoute(async function GET(req: NextRequest) {
   try {
+    const auth = await authorizeApiAction({}, req, { moduleId: "ledger", action: "view" });
+  if (!auth.ok) return auth.response;
     const { searchParams } = new URL(req.url);
     const projectId = searchParams.get("projectId");
     const subProjectId = searchParams.get("subProjectId");
@@ -24,14 +27,25 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     const search = searchParams.get("search")?.trim();
 
     const dateFilter: { gte?: Date; lte?: Date } = {};
-    if (fromDate) dateFilter.gte = new Date(fromDate);
+    if (fromDate) {
+      const parsedFrom = parseSafeDate(fromDate);
+      if (!parsedFrom.valid) return jsonError(parsedFrom.error, 400);
+      if (parsedFrom.date) dateFilter.gte = parsedFrom.date;
+    }
     if (toDate) {
-      const end = new Date(toDate);
-      if (toDate.length <= 10) end.setUTCHours(23, 59, 59, 999);
-      dateFilter.lte = end;
+      const parsedTo = parseSafeDate(toDate);
+      if (!parsedTo.valid) return jsonError(parsedTo.error, 400);
+      if (parsedTo.date) {
+        if (toDate.length <= 10) parsedTo.date.setUTCHours(23, 59, 59, 999);
+        dateFilter.lte = parsedTo.date;
+      }
     }
 
+    const limitParam = Number.parseInt(searchParams.get("limit") || searchParams.get("pageSize") || "200", 10);
+    const take = Number.isFinite(limitParam) && limitParam > 0 ? Math.min(limitParam, 500) : 200;
+
     const entries = await prisma.journalEntry.findMany({
+      take,
       where: {
         ...(projectId && projectId !== "ALL" ? { projectId } : {}),
         ...(subProjectId && subProjectId !== "ALL"

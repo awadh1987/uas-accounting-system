@@ -1,9 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma, withTenantRoute } from "@/lib/prisma";
 import {
+  getExchangeRateToYER,
   reverseJournalEntry,
   updateSaleTransactionAtomic,
 } from "@/lib/accounting/ledgerService";
+import { dAdd, dDiv, dSub } from "@/lib/decimalMath";
 import { appendAuditLogTx, getBootstrapState, isHarvestLockedTx } from "@/lib/serverBootstrap";
 import { authorizeApiAction, jsonError, lockedError } from "@/lib/apiHelpers";
 import { syncPublishedCatalogStockTx } from "@/lib/clientPortal/catalogStockSync";
@@ -126,12 +128,8 @@ export const DELETE = withTenantRoute(async function DELETE(
         reversedJeIds.add(journalEntryId);
       };
 
-      const resolveTreasuryRate = async (currency: string) => {
-        const c = (currency || "YER").toUpperCase();
-        if (c === "YER") return 1;
-        const r = await tx.currencyRate.findUnique({ where: { currencyCode: c } });
-        return Number(r?.rateToYER) || (c === "SAR" ? 425 : c === "USD" ? 1620 : 1);
-      };
+      const resolveTreasuryRate = async (currency: string) =>
+        getExchangeRateToYER(tx, currency, rec.saleDate);
 
       // 1. Reverse and remove any linked installment vouchers first + restore their treasury balances
       const linkedInstallments = await tx.installmentVoucher.findMany({
@@ -140,7 +138,7 @@ export const DELETE = withTenantRoute(async function DELETE(
       let installmentPaidTotal = 0;
       for (const inst of linkedInstallments) {
         const instAmt = Number(inst.amountYER);
-        installmentPaidTotal += instAmt;
+        installmentPaidTotal = dAdd(installmentPaidTotal, instAmt, 4);
         if (inst.journalEntryId) {
           await reverseIfPosted(inst.journalEntryId, `عكس سند دفعة بيع ملغى: ${inst.voucherNo}`);
         }
@@ -150,16 +148,44 @@ export const DELETE = withTenantRoute(async function DELETE(
           await tx.treasuryAccount.update({
             where: { id: tr.id },
             data: {
-              balance: Number(tr.balance) - instAmt / trRate,
-              balanceYER: Number(tr.balanceYER) - instAmt,
+              balance: dSub(Number(tr.balance), dDiv(instAmt, trRate, 4), 4),
+              balanceYER: dSub(Number(tr.balanceYER), instAmt, 4),
             },
           });
         }
         await tx.installmentVoucher.delete({ where: { id: inst.id } });
       }
 
-      // 2. Reverse remaining direct cash receipt from treasury if collected at sale creation
-      const directCashPaid = Math.max(0, Number(rec.creditPaid) - installmentPaidTotal);
+      // 2. QAT-CRIT-012: Void linked SalesInvoice & ReceiptVoucher before restoring direct cash
+      if (rec.journalEntryId) {
+        const linkedInvoices = await tx.salesInvoice.findMany({
+          where: { journalEntryId: rec.journalEntryId, status: { not: "VOIDED" } },
+          select: { id: true },
+        });
+        const linkedInvIds = linkedInvoices.map((inv) => inv.id);
+        if (linkedInvIds.length > 0) {
+          const linkedReceipts = await tx.receiptVoucher.findMany({
+            where: { invoiceId: { in: linkedInvIds }, documentStatus: { not: "VOIDED" } },
+            select: { id: true, journalEntryId: true },
+          });
+          for (const rv of linkedReceipts) {
+            if (rv.journalEntryId) {
+              await reverseIfPosted(rv.journalEntryId, `عكس سند قبض بيع ملغى (${rec.customerName})`);
+            }
+            await tx.receiptVoucher.update({
+              where: { id: rv.id },
+              data: { documentStatus: "VOIDED" },
+            });
+          }
+          await tx.salesInvoice.updateMany({
+            where: { id: { in: linkedInvIds } },
+            data: { status: "VOIDED", documentStatus: "VOIDED", balanceDue: 0 },
+          });
+        }
+      }
+
+      // 3. Reverse remaining direct cash receipt from treasury if collected at sale creation
+      const directCashPaid = Math.max(0, dSub(Number(rec.creditPaid), installmentPaidTotal, 4));
       if (directCashPaid > 0.005) {
         const directTreasury = rec.treasuryAccountId
           ? await tx.treasuryAccount.findUnique({ where: { id: rec.treasuryAccountId } })
@@ -169,14 +195,14 @@ export const DELETE = withTenantRoute(async function DELETE(
           await tx.treasuryAccount.update({
             where: { id: directTreasury.id },
             data: {
-              balance: Number(directTreasury.balance) - directCashPaid / trRate,
-              balanceYER: Number(directTreasury.balanceYER) - directCashPaid,
+              balance: dSub(Number(directTreasury.balance), dDiv(directCashPaid, trRate, 4), 4),
+              balanceYER: dSub(Number(directTreasury.balanceYER), directCashPaid, 4),
             },
           });
         }
       }
 
-      // 3. Reverse primary sale journal entry and all linked sourceId journal entries
+      // 4. Reverse primary sale journal entry and all linked sourceId journal entries
       if (rec.journalEntryId) {
         await reverseIfPosted(rec.journalEntryId, `عكس وإلغاء عملية بيع (${rec.customerName})`);
       }

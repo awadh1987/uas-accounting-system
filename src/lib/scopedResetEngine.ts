@@ -274,18 +274,34 @@ export async function executeScopedReset(
     );
   }
 
-  // 3. Pre-Reset Safety Backup Snapshot
-  let preResetBackupFilename = `uas-pre-reset-${scope}-${Date.now()}.json`;
+  // QAT-CRIT-019: Block section & unit resets when any CLOSED fiscal year exists
+  if (scope === "section" || scope === "unit") {
+    const closedCount = await safeCount("fiscalYear", { status: "CLOSED" });
+    if (closedCount > 0) {
+      throw new Error(
+        `RESET_BLOCKED_CLOSED_FISCAL_YEAR: لا يمكن تنفيذ إعادة ضبط جزئية (${scope}) لوجود ${closedCount} سنة مالية مقفلة نهائياً.`
+      );
+    }
+  }
+
+  // 3. Pre-Reset Safety Backup Snapshot — MUST succeed before any destructive deletion (QAT-CRIT-019)
+  let preResetBackupFilename = "";
   try {
     const { backup, filename } = await exportFullSchemaJsonBackup();
     preResetBackupFilename = filename;
     const backupsDir = getBackupsDirectory();
-    if (fs.existsSync(backupsDir)) {
-      const fullPath = path.join(backupsDir, filename);
-      fs.writeFileSync(fullPath, JSON.stringify(backup, null, 2), "utf8");
+    fs.mkdirSync(backupsDir, { recursive: true });
+    const fullPath = path.join(backupsDir, filename);
+    fs.writeFileSync(fullPath, JSON.stringify(backup, null, 2), "utf8");
+    const stat = fs.statSync(fullPath);
+    if (!stat.isFile() || stat.size === 0) {
+      throw new Error("EMPTY_BACKUP_FILE");
     }
   } catch (backupErr) {
-    console.warn("[ScopedReset] Automatic safety backup non-fatal warning:", backupErr);
+    const reason = backupErr instanceof Error ? backupErr.message : String(backupErr);
+    throw new Error(
+      `PRE_RESET_BACKUP_FAILED: تعذر إنشاء نسخة الأمان الإلزامية قبل إعادة الضبط — تم إيقاف العملية بالكامل (${reason}).`
+    );
   }
 
   const deletedCounts: Record<string, number> = {};
@@ -296,28 +312,51 @@ export async function executeScopedReset(
       const mod = sectionModule || "sales";
 
       if (mod === "sales") {
+        // Collect explicit FK journalEntryIds before deleting sub-ledger rows (no Arabic/English substring matching!)
+        const invJeIds = (
+          await tx.salesInvoice.findMany({
+            where: { journalEntryId: { not: null } },
+            select: { journalEntryId: true, cogsJournalEntryId: true },
+          })
+        ).flatMap((r) => [r.journalEntryId, r.cogsJournalEntryId].filter((x): x is string => Boolean(x)));
+        const rcpJeIds = (
+          await tx.receiptVoucher.findMany({
+            where: { journalEntryId: { not: null } },
+            select: { journalEntryId: true },
+          })
+        ).map((r) => r.journalEntryId).filter((x): x is string => Boolean(x));
+        const saleJeIds = (
+          await tx.saleTransaction.findMany({
+            where: { journalEntryId: { not: null } },
+            select: { journalEntryId: true },
+          })
+        ).map((r) => r.journalEntryId).filter((x): x is string => Boolean(x));
+        const explicitSalesJeIds = [...new Set([...invJeIds, ...rcpJeIds, ...saleJeIds])];
+
         deletedCounts.saleTransactions = (await tx.saleTransaction.deleteMany()).count;
         deletedCounts.installmentVouchers = (await tx.installmentVoucher.deleteMany()).count;
         deletedCounts.salesInvoices = (await tx.salesInvoice.deleteMany()).count;
         deletedCounts.receiptVouchers = (await tx.receiptVoucher.deleteMany()).count;
 
-        // Clean up linked journal entries with sales origin
         const salesJes = await tx.journalEntry.findMany({
           where: {
             OR: [
-              { sourceType: "SALES_INVOICE" },
-              { sourceType: "CUSTOMER_RECEIPT" },
-              { narrationAr: { contains: "مبيعات" } },
-              { narrationEn: { contains: "Sale" } },
+              { sourceType: { in: ["SALES_INVOICE", "CUSTOMER_RECEIPT"] } },
+              ...(explicitSalesJeIds.length > 0 ? [{ id: { in: explicitSalesJeIds } }] : []),
             ],
           },
           select: { id: true },
         });
         if (salesJes.length > 0) {
           const ids = salesJes.map((j) => j.id);
-          await tx.journalEntryLine.deleteMany({ where: { journalEntryId: { in: ids } } });
+          const revJes = await tx.journalEntry.findMany({
+            where: { sourceType: "REVERSAL", sourceId: { in: ids } },
+            select: { id: true },
+          });
+          const allIds = [...new Set([...ids, ...revJes.map((r) => r.id)])];
+          await tx.journalEntryLine.deleteMany({ where: { journalEntryId: { in: allIds } } });
           deletedCounts.salesJournalEntries = (
-            await tx.journalEntry.deleteMany({ where: { id: { in: ids } } })
+            await tx.journalEntry.deleteMany({ where: { id: { in: allIds } } })
           ).count;
         }
 
@@ -325,29 +364,51 @@ export async function executeScopedReset(
           where: { formType: { in: ["sales", "customer", "invoice"] } },
         });
       } else if (mod === "procurement") {
+        const billJeIds = (
+          await tx.vendorBill.findMany({
+            where: { journalEntryId: { not: null } },
+            select: { journalEntryId: true },
+          })
+        ).map((r) => r.journalEntryId).filter((x): x is string => Boolean(x));
+        const pvJeIds = (
+          await tx.paymentVoucher.findMany({
+            where: { journalEntryId: { not: null } },
+            select: { journalEntryId: true },
+          })
+        ).map((r) => r.journalEntryId).filter((x): x is string => Boolean(x));
+        const grnJeIds = (
+          await tx.goodsReceipt.findMany({
+            where: { journalEntryId: { not: null } },
+            select: { journalEntryId: true },
+          })
+        ).map((r) => r.journalEntryId).filter((x): x is string => Boolean(x));
+        const explicitProcJeIds = [...new Set([...billJeIds, ...pvJeIds, ...grnJeIds])];
+
         deletedCounts.goodsReceipts = (await tx.goodsReceipt.deleteMany()).count;
         deletedCounts.purchaseOrderItems = (await tx.purchaseOrderItem.deleteMany()).count;
         deletedCounts.purchaseOrders = (await tx.purchaseOrder.deleteMany()).count;
         deletedCounts.vendorBills = (await tx.vendorBill.deleteMany()).count;
         deletedCounts.paymentVouchers = (await tx.paymentVoucher.deleteMany()).count;
 
-        // Clean up linked journal entries with procurement origin
         const procJes = await tx.journalEntry.findMany({
           where: {
             OR: [
-              { sourceType: "VENDOR_BILL" },
-              { sourceType: "VENDOR_PAYMENT" },
-              { narrationAr: { contains: "مشتريات" } },
-              { narrationEn: { contains: "Purchase" } },
+              { sourceType: { in: ["VENDOR_BILL", "VENDOR_PAYMENT"] } },
+              ...(explicitProcJeIds.length > 0 ? [{ id: { in: explicitProcJeIds } }] : []),
             ],
           },
           select: { id: true },
         });
         if (procJes.length > 0) {
           const ids = procJes.map((j) => j.id);
-          await tx.journalEntryLine.deleteMany({ where: { journalEntryId: { in: ids } } });
+          const revJes = await tx.journalEntry.findMany({
+            where: { sourceType: "REVERSAL", sourceId: { in: ids } },
+            select: { id: true },
+          });
+          const allIds = [...new Set([...ids, ...revJes.map((r) => r.id)])];
+          await tx.journalEntryLine.deleteMany({ where: { journalEntryId: { in: allIds } } });
           deletedCounts.procurementJournalEntries = (
-            await tx.journalEntry.deleteMany({ where: { id: { in: ids } } })
+            await tx.journalEntry.deleteMany({ where: { id: { in: allIds } } })
           ).count;
         }
 
@@ -400,26 +461,42 @@ export async function executeScopedReset(
           where: { formType: { in: ["treasury", "voucher"] } },
         });
       } else if (mod === "expenses_wages") {
+        const expDocJeIds = (
+          await tx.operatingExpense.findMany({
+            where: { journalEntryId: { not: null } },
+            select: { journalEntryId: true },
+          })
+        ).map((r) => r.journalEntryId).filter((x): x is string => Boolean(x));
+        const wageDocJeIds = (
+          await tx.workerWageEntry.findMany({
+            where: { journalEntryId: { not: null } },
+            select: { journalEntryId: true },
+          })
+        ).map((r) => r.journalEntryId).filter((x): x is string => Boolean(x));
+        const explicitExpJeIds = [...new Set([...expDocJeIds, ...wageDocJeIds])];
+
         deletedCounts.operatingExpenses = (await tx.operatingExpense.deleteMany()).count;
         deletedCounts.workerWageEntries = (await tx.workerWageEntry.deleteMany()).count;
 
         const expJes = await tx.journalEntry.findMany({
           where: {
             OR: [
-              { sourceType: "EXPENSE" },
-              { sourceType: "WORKER_ACCRUAL" },
-              { sourceType: "WORKER_PAYOUT" },
-              { narrationAr: { contains: "مصروف" } },
-              { narrationAr: { contains: "أجور" } },
+              { sourceType: { in: ["EXPENSE", "WORKER_ACCRUAL", "WORKER_PAYOUT"] } },
+              ...(explicitExpJeIds.length > 0 ? [{ id: { in: explicitExpJeIds } }] : []),
             ],
           },
           select: { id: true },
         });
         if (expJes.length > 0) {
           const ids = expJes.map((j) => j.id);
-          await tx.journalEntryLine.deleteMany({ where: { journalEntryId: { in: ids } } });
+          const revJes = await tx.journalEntry.findMany({
+            where: { sourceType: "REVERSAL", sourceId: { in: ids } },
+            select: { id: true },
+          });
+          const allIds = [...new Set([...ids, ...revJes.map((r) => r.id)])];
+          await tx.journalEntryLine.deleteMany({ where: { journalEntryId: { in: allIds } } });
           deletedCounts.expenseJournalEntries = (
-            await tx.journalEntry.deleteMany({ where: { id: { in: ids } } })
+            await tx.journalEntry.deleteMany({ where: { id: { in: allIds } } })
           ).count;
         }
 
@@ -569,6 +646,13 @@ export async function executeScopedReset(
       deletedCounts.approvalRequests = (await tx.approvalRequest.deleteMany()).count;
       deletedCounts.workspaceDrafts = (await tx.workspaceDraft.deleteMany()).count;
       deletedCounts.idempotencyRecords = (await tx.idempotencyRecord.deleteMany()).count;
+      deletedCounts.accountingPeriods = (await tx.accountingPeriod.deleteMany()).count;
+      deletedCounts.fiscalYears = (await tx.fiscalYear.deleteMany()).count;
+
+      // Clear stale period locks & document sequence counters on factory reset (QAT-CRIT-019)
+      await tx.systemSettings.updateMany({
+        data: { periodLockDate: null, documentSequencesJson: "{}" },
+      });
 
       // 2. Reset Treasury Balances
       await tx.treasuryAccount.updateMany({
@@ -665,7 +749,11 @@ export async function executeScopedReset(
 }
 
 async function safeCount(modelKey: string, where?: Record<string, unknown>): Promise<number> {
-  const delegate = (prisma as any)[modelKey];
+  const clientMap = prisma as unknown as Record<
+    string,
+    { count?: (args?: { where?: Record<string, unknown> }) => Promise<number> } | undefined
+  >;
+  const delegate = clientMap[modelKey];
   if (delegate && typeof delegate.count === "function") {
     try {
       return await delegate.count({ where });

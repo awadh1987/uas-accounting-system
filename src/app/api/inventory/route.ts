@@ -13,8 +13,10 @@ import { syncPublishedCatalogStockTx } from "@/lib/clientPortal/catalogStockSync
 
 export const dynamic = "force-dynamic";
 
-export const GET = withTenantRoute(async function GET() {
+export const GET = withTenantRoute(async function GET(req: NextRequest) {
   try {
+    const auth = await authorizeApiAction({}, req, { moduleId: "inventory", action: "view" });
+  if (!auth.ok) return auth.response;
     const state = await getBootstrapState();
     return NextResponse.json({ inventoryBatches: state.inventoryBatches });
   } catch (error) {

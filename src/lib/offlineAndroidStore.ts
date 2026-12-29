@@ -21,6 +21,7 @@ import {
 import { evaluateSaleAgainstHarvestStock } from "@/lib/harvestReconciliation";
 import { INITIAL_FALLBACK_STATE } from "@/lib/seedFallback";
 import { normalizeRole, ROLE_DEFINITIONS } from "@/lib/permissions";
+import { escapeCsvCell } from "@/lib/security/csvFormulaGuard";
 import {
   LocalStorageProfileStore,
   LocalStorageSeatStore,
@@ -2795,20 +2796,27 @@ async function handleOfflineAndroidApiRequestCore(
     const footerMeta = [
       "",
       "",
-      `"توقيع وبيانات المُصدِر / Export Signature"`,
-      `"اسم المستخدم / Username","${activeUser.replace(/"/g, '""')}"`,
-      `"المسمى / Title","مستخدم النظام المحلي / Offline Local Mode"`,
-      `"مساحة العمل / Workspace","default"`,
-      `"تاريخ ووقت التصدير / Exported At","${dateDmy} • ${timeStr}"`,
+      escapeCsvCell("توقيع وبيانات المُصدِر / Export Signature"),
+      `${escapeCsvCell("اسم المستخدم / Username")},${escapeCsvCell(activeUser)}`,
+      `${escapeCsvCell("المسمى / Title")},${escapeCsvCell("مستخدم النظام المحلي / Offline Local Mode")}`,
+      `${escapeCsvCell("مساحة العمل / Workspace")},${escapeCsvCell("default")}`,
+      `${escapeCsvCell("تاريخ ووقت التصدير / Exported At")},${escapeCsvCell(`${dateDmy} • ${timeStr}`)}`,
     ].join("\n");
     const header = "رقم التسلسل,اسم المستفيد,رقم الحساب أو المحفظة,المبلغ,العملة,المرجع,البيان\n";
     const csvContent =
       "\uFEFF" +
       header +
       rows
-        .map(
-          (r: BatchExportRow) =>
-            `"${r.serial}","${r.beneficiaryName}","${r.accountOrPhone}","${r.amount}","${r.currencyCode}","${r.reference}","${r.notes}"`
+        .map((r: BatchExportRow) =>
+          [
+            escapeCsvCell(r.serial),
+            escapeCsvCell(r.beneficiaryName),
+            escapeCsvCell(r.accountOrPhone),
+            escapeCsvCell(r.amount),
+            escapeCsvCell(r.currencyCode),
+            escapeCsvCell(r.reference),
+            escapeCsvCell(r.notes),
+          ].join(",")
         )
         .join("\n") +
       "\n" +

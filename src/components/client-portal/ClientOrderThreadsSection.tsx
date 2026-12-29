@@ -180,8 +180,15 @@ export function ClientOrderThreadsSection({
 
   useEffect(() => {
     if (!initialOrderId || compactSingleOrderId) return;
-    setSelectedKey(`order:${initialOrderId}`);
-    callbacksRef.current.onConsumedInitialOrderId?.();
+    let active = true;
+    queueMicrotask(() => {
+      if (!active) return;
+      setSelectedKey(`order:${initialOrderId}`);
+      callbacksRef.current.onConsumedInitialOrderId?.();
+    });
+    return () => {
+      active = false;
+    };
   }, [compactSingleOrderId, initialOrderId]);
 
   // Initial load on thread switch + silent background polling (preserves focus & draft text)

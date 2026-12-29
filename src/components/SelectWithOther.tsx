@@ -69,14 +69,21 @@ export function SelectWithOther({
 
   // Synchronize when value changes externally
   useEffect(() => {
-    if (isCustomFromProps) {
-      setExplicitOther(true);
-      setCustomText(value);
-    } else if (isStandardValue) {
-      setExplicitOther(false);
-    } else if (value === OTHER_VALUE_TOKEN) {
-      setExplicitOther(true);
-    }
+    let active = true;
+    queueMicrotask(() => {
+      if (!active) return;
+      if (isCustomFromProps) {
+        setExplicitOther(true);
+        setCustomText(value);
+      } else if (isStandardValue) {
+        setExplicitOther(false);
+      } else if (value === OTHER_VALUE_TOKEN) {
+        setExplicitOther(true);
+      }
+    });
+    return () => {
+      active = false;
+    };
   }, [value, isStandardValue, isCustomFromProps]);
 
   const showCustomInput = explicitOther || isCustomFromProps;

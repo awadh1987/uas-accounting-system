@@ -2,6 +2,7 @@ import * as XLSX from "xlsx";
 import { computeNetOperatingProfit } from "@/lib/formulas";
 import { reconcileHarvestInventory } from "@/lib/harvestReconciliation";
 import { exportOrShareBinaryFile } from "@/lib/nativeBridge";
+import { sanitizeSpreadsheetRows } from "@/lib/security/csvFormulaGuard";
 import {
   getActiveClientExportActor,
   resolveExportSignature,
@@ -26,7 +27,8 @@ async function saveOrShareWorkbook(wb: XLSX.WorkBook, filename: string): Promise
 }
 
 function createRtlSheet(rows: Record<string, unknown>[], numericCols: string[] = []): XLSX.WorkSheet {
-  const ws = XLSX.utils.json_to_sheet(rows.length > 0 ? rows : [{ "الحالة": "لا توجد بيانات" }]);
+  const safeRows = rows.length > 0 ? sanitizeSpreadsheetRows(rows) : [{ "الحالة": "لا توجد بيانات" }];
+  const ws = XLSX.utils.json_to_sheet(safeRows);
   ws["!views"] = [{ rightToLeft: true }];
 
   if (rows.length > 0 && numericCols.length > 0) {

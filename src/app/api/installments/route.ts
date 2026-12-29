@@ -1,14 +1,22 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma, withTenantRoute } from "@/lib/prisma";
 import { computeQrVerificationCode } from "@/lib/formulas";
-import { ensureWorkerWithAccountTx, postJournalEntry, reverseJournalEntry } from "@/lib/accounting/ledgerService";
+import {
+  ensureWorkerWithAccountTx,
+  getExchangeRateToYER,
+  postJournalEntry,
+  reverseJournalEntry,
+} from "@/lib/accounting/ledgerService";
+import { dAdd, dDiv, dSub } from "@/lib/decimalMath";
 import { appendAuditLogTx, getBootstrapState, isHarvestLockedTx } from "@/lib/serverBootstrap";
 import { authorizeApiAction, jsonError, lockedError } from "@/lib/apiHelpers";
+import { withIdempotency } from "@/lib/idempotencyGuard";
 
 export const POST = withTenantRoute(async function POST(req: NextRequest) {
+  return withIdempotency(req, async (r) => {
   try {
-    const body = (await req.json()) as Record<string, unknown>;
-    const auth = await authorizeApiAction(body, req, {
+    const body = (await r.json()) as Record<string, unknown>;
+    const auth = await authorizeApiAction(body, r, {
       moduleId: "treasury",
       action: "create",
       dateChanged: Boolean(body.date),
@@ -47,13 +55,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         ? `${baseVoucherNo}-${Date.now().toString().slice(-4)}`
         : baseVoucherNo;
 
-      const resolveTreasuryRate = async (currency: string) => {
-        const c = (currency || "YER").toUpperCase();
-        if (c === "YER") return 1;
-        const r = await tx.currencyRate.findUnique({ where: { currencyCode: c } });
-        return Number(r?.rateToYER) || (c === "SAR" ? 425 : c === "USD" ? 1620 : 1);
-      };
-      const trRate = await resolveTreasuryRate(treasury.currency);
+      const trRate = await getExchangeRateToYER(tx, treasury.currency, paymentDate);
 
       if (type === "CUSTOMER_RECEIPT") {
         const sale = await tx.saleTransaction.findUnique({
@@ -64,17 +66,42 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         if (await isHarvestLockedTx(tx, sale.projectId, sale.harvestName)) {
           return { status: "LOCKED" as const };
         }
-        const nextCredit = Number(sale.creditPaid) + amount;
-        const nextDebit = Number(sale.totalAmount) - nextCredit;
+        if (amount > dAdd(Number(sale.debitReceivable), 0.01, 4)) {
+          throw new Error(
+            `OVERPAYMENT_EXCEEDS_RECEIVABLE: المبلغ (${amount}) يتجاوز المتبقي على عملية البيع (${Number(sale.debitReceivable)}).`
+          );
+        }
+        const nextCredit = dAdd(Number(sale.creditPaid), amount, 4);
+        const nextDebit = Math.max(0, dSub(Number(sale.totalAmount), nextCredit, 4));
         await tx.saleTransaction.update({
           where: { id: sale.id },
           data: { creditPaid: nextCredit, debitReceivable: nextDebit },
         });
+        // QAT-HIGH-021: Keep linked SalesInvoice paidAmount/balanceDue/status synchronized
+        if (sale.journalEntryId) {
+          const linkedInv = await tx.salesInvoice.findFirst({
+            where: { journalEntryId: sale.journalEntryId, status: { not: "VOIDED" } },
+          });
+          if (linkedInv) {
+            const invRate = await getExchangeRateToYER(tx, linkedInv.currency, paymentDate);
+            const deltaInInv = linkedInv.currency === "YER" ? amount : dDiv(amount, invRate, 4);
+            const invNextPaid = dAdd(Number(linkedInv.paidAmount), deltaInInv, 4);
+            const invNextDue = Math.max(0, dSub(Number(linkedInv.totalAmount), invNextPaid, 4));
+            await tx.salesInvoice.update({
+              where: { id: linkedInv.id },
+              data: {
+                paidAmount: invNextPaid,
+                balanceDue: invNextDue,
+                status: invNextDue <= 0.005 ? "PAID" : "PARTIALLY_PAID",
+              },
+            });
+          }
+        }
         await tx.treasuryAccount.update({
           where: { id: treasury.id },
           data: {
-            balance: Number(treasury.balance) + amount / trRate,
-            balanceYER: Number(treasury.balanceYER) + amount,
+            balance: dAdd(Number(treasury.balance), dDiv(amount, trRate, 4), 4),
+            balanceYER: dAdd(Number(treasury.balanceYER), amount, 4),
           },
         });
         const je = await postJournalEntry({
@@ -117,8 +144,28 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         if (await isHarvestLockedTx(tx, workerEntry.projectId, workerEntry.harvestName)) {
           return { status: "LOCKED" as const };
         }
-        const nextCredit = Number(workerEntry.creditAmount) + amount;
-        const nextDebit = Number(workerEntry.totalWage) - nextCredit;
+        if (amount > dAdd(Number(workerEntry.debitBalance), 0.01, 4)) {
+          throw new Error(
+            `OVERPAYMENT_EXCEEDS_WAGE_DUE: المبلغ (${amount}) يتجاوز المستحق المتبقي للعامل (${Number(workerEntry.debitBalance)}).`
+          );
+        }
+        const dailyLimit = Number(treasury.dailyLimit || 0);
+        if (dailyLimit > 0) {
+          const amountInTrCurr = dDiv(amount, trRate, 4);
+          const dailyUsed = treasury.lastDailyResetDate === paymentDate ? Number(treasury.dailyUsedAmount || 0) : 0;
+          if (dAdd(dailyUsed, amountInTrCurr, 4) > dailyLimit + 0.01) {
+            throw new Error(`TREASURY_DAILY_LIMIT_EXCEEDED: الصرف يتجاوز الحد اليومي للخزينة (${dailyLimit}).`);
+          }
+          await tx.treasuryAccount.update({
+            where: { id: treasury.id },
+            data: {
+              dailyUsedAmount: dAdd(dailyUsed, amountInTrCurr, 4),
+              lastDailyResetDate: paymentDate,
+            },
+          });
+        }
+        const nextCredit = dAdd(Number(workerEntry.creditAmount), amount, 4);
+        const nextDebit = Math.max(0, dSub(Number(workerEntry.totalWage), nextCredit, 4));
         await tx.workerWageEntry.update({
           where: { id: workerEntry.id },
           data: { creditAmount: nextCredit, debitBalance: nextDebit },
@@ -126,8 +173,8 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         await tx.treasuryAccount.update({
           where: { id: treasury.id },
           data: {
-            balance: Number(treasury.balance) - amount / trRate,
-            balanceYER: Number(treasury.balanceYER) - amount,
+            balance: dSub(Number(treasury.balance), dDiv(amount, trRate, 4), 4),
+            balanceYER: dSub(Number(treasury.balanceYER), amount, 4),
           },
         });
         const workerRec = workerEntry.worker.accountId
@@ -211,6 +258,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     console.error("POST /api/installments error:", error);
     return jsonError("تعذر حفظ سند الدفعة", 500);
   }
+  });
 });
 
 export const DELETE = withTenantRoute(async function DELETE(req: NextRequest) {
@@ -239,25 +287,50 @@ export const DELETE = withTenantRoute(async function DELETE(req: NextRequest) {
 
       const voucherAmt = Number(voucher.amountYER);
 
-      // Revert sale balances
+      // Revert sale balances (and check harvest lock first)
       if (voucher.saleTransactionId) {
         const sale = await tx.saleTransaction.findUnique({ where: { id: voucher.saleTransactionId } });
         if (sale) {
-          const nextCredit = Math.max(0, Number(sale.creditPaid) - voucherAmt);
-          const nextDebit = Math.max(0, Number(sale.totalAmount) - nextCredit);
+          if (await isHarvestLockedTx(tx, sale.projectId, sale.harvestName)) {
+            return { status: "LOCKED" as const };
+          }
+          const nextCredit = Math.max(0, dSub(Number(sale.creditPaid), voucherAmt, 4));
+          const nextDebit = Math.max(0, dSub(Number(sale.totalAmount), nextCredit, 4));
           await tx.saleTransaction.update({
             where: { id: sale.id },
             data: { creditPaid: nextCredit, debitReceivable: nextDebit },
           });
+          if (sale.journalEntryId) {
+            const linkedInv = await tx.salesInvoice.findFirst({
+              where: { journalEntryId: sale.journalEntryId, status: { not: "VOIDED" } },
+            });
+            if (linkedInv) {
+              const invRate = await getExchangeRateToYER(tx, linkedInv.currency, voucher.paymentDate);
+              const revertInInv = linkedInv.currency === "YER" ? voucherAmt : dDiv(voucherAmt, invRate, 4);
+              const invNextPaid = Math.max(0, dSub(Number(linkedInv.paidAmount), revertInInv, 4));
+              const invNextDue = Math.max(0, dSub(Number(linkedInv.totalAmount), invNextPaid, 4));
+              await tx.salesInvoice.update({
+                where: { id: linkedInv.id },
+                data: {
+                  paidAmount: invNextPaid,
+                  balanceDue: invNextDue,
+                  status: invNextDue <= 0.005 ? "PAID" : invNextPaid > 0.005 ? "PARTIALLY_PAID" : "POSTED",
+                },
+              });
+            }
+          }
         }
       }
 
-      // Revert worker balances
+      // Revert worker balances (and check harvest lock first)
       if (voucher.workerWageEntryId) {
         const worker = await tx.workerWageEntry.findUnique({ where: { id: voucher.workerWageEntryId } });
         if (worker) {
-          const nextCredit = Math.max(0, Number(worker.creditAmount) - voucherAmt);
-          const nextDebit = Math.max(0, Number(worker.totalWage) - nextCredit);
+          if (await isHarvestLockedTx(tx, worker.projectId, worker.harvestName)) {
+            return { status: "LOCKED" as const };
+          }
+          const nextCredit = Math.max(0, dSub(Number(worker.creditAmount), voucherAmt, 4));
+          const nextDebit = Math.max(0, dSub(Number(worker.totalWage), nextCredit, 4));
           await tx.workerWageEntry.update({
             where: { id: worker.id },
             data: { creditAmount: nextCredit, debitBalance: nextDebit },
@@ -311,6 +384,7 @@ export const DELETE = withTenantRoute(async function DELETE(req: NextRequest) {
     });
 
     if (result.status === "NOT_FOUND") return jsonError("السند غير موجود", 404);
+    if (result.status === "LOCKED") return lockedError();
 
     const state = await getBootstrapState();
     return NextResponse.json({ success: true, deletedId: id, voucherNo: result.voucher.voucherNo, state });

@@ -40,6 +40,11 @@ for (const persistentSubdir of [
   "copilot-memory",
   "thread-attachments",
   "portal-thread-attachments",
+  "branding",
+  "licenses",
+  "control-panel",
+  "tenants",
+  "public",
 ]) {
   fs.mkdirSync(path.join(rootDir, "data", persistentSubdir), { recursive: true });
   mergeDirPreserveExisting(
@@ -59,8 +64,11 @@ for (const fileName of [".env.production", "tenants_registry.json"]) {
   }
 }
 
+// QAT-HIGH-031: Skip copying legacy SQLite dev.db into standalone when running on PostgreSQL
+const dbUrlEnv = (process.env.DATABASE_URL || "").trim().toLowerCase();
+const isPgMode = dbUrlEnv.startsWith("postgresql://") || dbUrlEnv.startsWith("postgres://");
 const sqliteSrc = path.join(rootDir, "prisma", "dev.db");
-if (fs.existsSync(sqliteSrc)) {
+if (!isPgMode && fs.existsSync(sqliteSrc)) {
   fs.mkdirSync(path.join(standaloneDir, "prisma"), { recursive: true });
   fs.copyFileSync(sqliteSrc, path.join(standaloneDir, "prisma", "dev.db"));
 }

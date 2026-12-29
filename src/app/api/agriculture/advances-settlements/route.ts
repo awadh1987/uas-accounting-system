@@ -6,7 +6,8 @@ import { ensureSqliteDatabaseReady } from "@/lib/sqliteBootstrap";
 import { authorizeApiAction, jsonError, lockedError } from "@/lib/apiHelpers";
 import { appendAuditLogTx } from "@/lib/serverBootstrap";
 import { withIdempotency } from "@/lib/idempotencyGuard";
-import { postJournalEntry } from "@/lib/accounting/ledgerService";
+import { getExchangeRateToYER, postJournalEntry } from "@/lib/accounting/ledgerService";
+import { dDiv, dSub } from "@/lib/decimalMath";
 import {
   AGRICULTURE_SECTOR_PROFILES,
   assertInternalSectorAccess,
@@ -398,16 +399,18 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
 
           let paymentVoucherId: string | null = null;
           if (treasury && advanceKind === "CASH") {
+            const trRate = await getExchangeRateToYER(tx, treasury.currency, new Date());
+            const foreignAmt = dDiv(amount, trRate, 4);
             const pv = await tx.paymentVoucher.create({
               data: {
                 voucherNumber: advNumber,
                 vendorId: vendor.id,
                 treasuryId: treasury.id,
-                amount,
+                amount: foreignAmt,
                 currency: treasury.currency || "YER",
                 currencyCode: treasury.currency || "YER",
-                exchangeRate: 1,
-                foreignAmount: amount,
+                exchangeRate: trRate,
+                foreignAmount: foreignAmt,
                 baseAmount: amount,
                 projectId: resolvedProject.id,
                 subProjectId: requestedSubProjectId,
@@ -428,8 +431,8 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
             await tx.treasuryAccount.update({
               where: { id: treasury.id },
               data: {
-                balance: { decrement: amount },
-                balanceYER: { decrement: amount },
+                balance: dSub(Number(treasury.balance), foreignAmt, 4),
+                balanceYER: dSub(Number(treasury.balanceYER), amount, 4),
               },
             });
           }
@@ -613,16 +616,18 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
                 ],
               });
 
+              const trRate = await getExchangeRateToYER(tx, treasury.currency, new Date());
+              const payoutForeignAmt = dDiv(requestedPayout, trRate, 4);
               const pv = await tx.paymentVoucher.create({
                 data: {
                   voucherNumber: `PV-${stlNumber}`,
                   vendorId: vendor.id,
                   treasuryId: treasury.id,
-                  amount: requestedPayout,
+                  amount: payoutForeignAmt,
                   currency: treasury.currency || "YER",
                   currencyCode: treasury.currency || "YER",
-                  exchangeRate: 1,
-                  foreignAmount: requestedPayout,
+                  exchangeRate: trRate,
+                  foreignAmount: payoutForeignAmt,
                   baseAmount: requestedPayout,
                   projectId: resolvedProject.id,
                   subProjectId: requestedSubProjectId,
@@ -637,8 +642,8 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
               await tx.treasuryAccount.update({
                 where: { id: treasury.id },
                 data: {
-                  balance: { decrement: requestedPayout },
-                  balanceYER: { decrement: requestedPayout },
+                  balance: dSub(Number(treasury.balance), payoutForeignAmt, 4),
+                  balanceYER: dSub(Number(treasury.balanceYER), requestedPayout, 4),
                 },
               });
             }

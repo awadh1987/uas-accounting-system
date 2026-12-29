@@ -65,66 +65,60 @@ type ProjectWithRelations = Prisma.ProjectGetPayload<{
   };
 }>;
 
-const SCRYPT_PREFIX = "scrypt$";
-const SCRYPT_KEYLEN = 64;
+import { hashPassword, isLegacySha256Hash, verifyPassword } from "@/lib/passwordHash";
 
-export function hashPassword(password: string, explicitSalt?: string): string {
-  const salt = explicitSalt || crypto.randomBytes(16).toString("hex");
-  const derived = crypto.scryptSync(password, salt, SCRYPT_KEYLEN).toString("hex");
-  return `${SCRYPT_PREFIX}${salt}$${derived}`;
-}
+export { hashPassword, isLegacySha256Hash, verifyPassword };
 
-export function isLegacySha256Hash(storedHash: string | null | undefined): boolean {
-  if (!storedHash || typeof storedHash !== "string") return false;
-  return /^[a-f0-9]{64}$/i.test(storedHash.trim());
-}
-
-export function verifyPassword(
-  password: string,
-  storedHash: string | null | undefined
-): boolean {
-  if (!password || !storedHash || typeof storedHash !== "string") return false;
-  const trimmed = storedHash.trim();
-  if (!trimmed) return false;
-
-  if (trimmed.startsWith(SCRYPT_PREFIX)) {
-    const parts = trimmed.split("$");
-    if (parts.length !== 3 || !parts[1] || !parts[2]) return false;
-    const [, salt, expectedHex] = parts;
-    try {
-      const derived = crypto.scryptSync(password, salt, SCRYPT_KEYLEN);
-      const expected = Buffer.from(expectedHex, "hex");
-      if (derived.length !== expected.length) return false;
-      return crypto.timingSafeEqual(derived, expected);
-    } catch {
-      return false;
-    }
-  }
-
-  if (isLegacySha256Hash(trimmed)) {
-    try {
-      const legacyDigest = crypto.createHash("sha256").update(password).digest();
-      const expected = Buffer.from(trimmed, "hex");
-      if (legacyDigest.length !== expected.length) return false;
-      return crypto.timingSafeEqual(legacyDigest, expected);
-    } catch {
-      return false;
-    }
-  }
-
-  return false;
+export interface AuditLogChainInput {
+  timestamp: string;
+  userId?: string | null;
+  userDisplay: string;
+  userRole: string;
+  actionType: string;
+  entityReference: string;
+  details: string;
 }
 
 export function generateAuditHash(payload: string): string {
-  return (
-    "UAS-" +
-    crypto
-      .createHash("sha256")
-      .update(`${payload}:${Date.now()}`)
-      .digest("hex")
-      .slice(0, 6)
-      .toUpperCase()
-  );
+  return crypto.createHash("sha256").update(payload, "utf8").digest("hex");
+}
+
+export function computeChainedAuditHash(
+  prevHash: string | null | undefined,
+  record: AuditLogChainInput,
+): string {
+  const anchor = prevHash && prevHash.trim() ? prevHash.trim() : "GENESIS";
+  const canonical = [
+    anchor,
+    record.timestamp,
+    record.userId ?? "",
+    record.userDisplay,
+    record.userRole,
+    record.actionType,
+    record.entityReference,
+    record.details,
+  ].join("|");
+  return generateAuditHash(canonical);
+}
+
+export function verifyAuditLogChain(
+  entries: Array<AuditLogChainInput & { sha256Hash: string }>,
+): { valid: boolean; brokenIndex: number | null; expectedHash?: string; actualHash?: string } {
+  let prevHash: string | null = null;
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i];
+    const expectedHash = computeChainedAuditHash(prevHash, entry);
+    if (entry.sha256Hash !== expectedHash) {
+      return {
+        valid: false,
+        brokenIndex: i,
+        expectedHash,
+        actualHash: entry.sha256Hash,
+      };
+    }
+    prevHash = entry.sha256Hash;
+  }
+  return { valid: true, brokenIndex: null };
 }
 
 export function parseAssignedProjects(
@@ -173,9 +167,19 @@ export async function appendAuditLogTx(
   },
 ): Promise<ImmutableAuditLog> {
   const timestamp = formatAuditTimestamp(new Date());
-  const sha256Hash = generateAuditHash(
-    `${timestamp}|${input.userDisplay}|${input.actionType}|${input.entityReference}|${input.details}`,
-  );
+  const prev = await tx.immutableAuditLog.findFirst({
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    select: { sha256Hash: true },
+  });
+  const sha256Hash = computeChainedAuditHash(prev?.sha256Hash ?? null, {
+    timestamp,
+    userId: input.userId ?? null,
+    userDisplay: input.userDisplay,
+    userRole: input.userRole,
+    actionType: input.actionType,
+    entityReference: input.entityReference,
+    details: input.details,
+  });
   return tx.immutableAuditLog.create({
     data: {
       timestamp,

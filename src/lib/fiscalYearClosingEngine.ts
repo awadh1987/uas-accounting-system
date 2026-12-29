@@ -14,6 +14,7 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { DEFAULT_CONTROL_ACCOUNTS, parseAccountingSettings } from "@/lib/accountingSettings";
+import { dAdd, dDiv, dMul, dSub, round4Decimal } from "@/lib/decimalMath";
 
 type Db = Prisma.TransactionClient | typeof prisma;
 
@@ -21,7 +22,7 @@ export type FiscalYearStatus = "OPEN" | "CLOSING_IN_PROGRESS" | "CLOSED";
 export type JournalEntryType = "NORMAL" | "OPENING" | "ADJUSTMENT" | "YEAR_END_CLOSING";
 
 export interface FiscalYearPrecheckItem {
-  key: "pendingDocuments" | "trialBalance" | "fxSpotRates" | "retainedEarnings";
+  key: "pendingDocuments" | "trialBalance" | "fxSpotRates" | "retainedEarnings" | "openPeriods";
   titleAr: string;
   titleEn: string;
   passed: boolean;
@@ -66,7 +67,7 @@ function toNum(v: Prisma.Decimal | number | string | null | undefined): number {
 }
 
 function round4(n: number): number {
-  return Math.round((n + Number.EPSILON) * 10000) / 10000;
+  return round4Decimal(n);
 }
 
 function lineBaseDebit(l: {
@@ -263,18 +264,43 @@ export async function runFiscalYearPrecheck(
   const dateRange = { gte: fy.startDate, lte: fy.endDate };
 
   // 1. Pending / Draft documents in closing year
-  const [pendingEntries, pendingInvoices, pendingBills, pendingDrafts] = await Promise.all([
+  const [pendingEntries, pendingInvoices, pendingBills, pendingDrafts, openPeriodsCount] = await Promise.all([
     client.journalEntry.count({
-      where: { date: dateRange, status: { in: ["DRAFT", "PENDING_APPROVAL"] } },
+      where: {
+        date: dateRange,
+        OR: [
+          { status: { in: ["DRAFT", "PENDING_APPROVAL"] } },
+          { documentStatus: { in: ["DRAFT", "PENDING_APPROVAL"] } },
+        ],
+      },
     }),
     client.salesInvoice.count({
-      where: { date: dateRange, status: { in: ["DRAFT", "PENDING_APPROVAL"] } },
+      where: {
+        date: dateRange,
+        OR: [
+          { status: { in: ["DRAFT", "PENDING_APPROVAL"] } },
+          { documentStatus: { in: ["DRAFT", "PENDING_APPROVAL"] } },
+        ],
+      },
     }),
     client.vendorBill.count({
-      where: { date: dateRange, status: { in: ["DRAFT", "PENDING_APPROVAL"] } },
+      where: {
+        date: dateRange,
+        OR: [
+          { status: { in: ["DRAFT", "PENDING_APPROVAL"] } },
+          { documentStatus: { in: ["DRAFT", "PENDING_APPROVAL"] } },
+        ],
+      },
     }),
     client.workspaceDraft.count({
       where: { createdAt: dateRange, status: { in: ["ACTIVE_DRAFT", "SUBMITTED_FOR_APPROVAL"] } },
+    }),
+    client.accountingPeriod.count({
+      where: {
+        status: "OPEN",
+        startDate: { lte: fy.endDate },
+        endDate: { gte: fy.startDate },
+      },
     }),
   ]);
   const totalPending = pendingEntries + pendingInvoices + pendingBills + pendingDrafts;
@@ -318,16 +344,16 @@ export async function runFiscalYearPrecheck(
     const crFor = lineForeignCredit(l);
     const cur = lineCurrency(l);
 
-    totalBaseDebit = round4(totalBaseDebit + drBase);
-    totalBaseCredit = round4(totalBaseCredit + crBase);
+    totalBaseDebit = dAdd(totalBaseDebit, drBase, 4);
+    totalBaseCredit = dAdd(totalBaseCredit, crBase, 4);
 
     if (cur !== "YER") fxCurrenciesSet.add(cur);
 
     if (l.account.type === "REVENUE") {
-      totalRevenueBase = round4(totalRevenueBase + (crBase - drBase));
+      totalRevenueBase = dAdd(totalRevenueBase, dSub(crBase, drBase, 4), 4);
       pnlKeys.add(`${l.accountId}::${l.costCenterId ?? ""}`);
     } else if (l.account.type === "EXPENSE") {
-      totalExpensesBase = round4(totalExpensesBase + (drBase - crBase));
+      totalExpensesBase = dAdd(totalExpensesBase, dSub(drBase, crBase, 4), 4);
       pnlKeys.add(`${l.accountId}::${l.costCenterId ?? ""}`);
     } else if (l.account.type === "ASSET" || l.account.type === "LIABILITY" || l.account.type === "EQUITY") {
       const key = `${l.accountId}::${cur}::${l.costCenterId ?? ""}`;
@@ -341,8 +367,8 @@ export async function runFiscalYearPrecheck(
         netBase: 0,
         netForeign: 0,
       };
-      existing.netBase = round4(existing.netBase + (drBase - crBase));
-      existing.netForeign = round4(existing.netForeign + (drFor - crFor));
+      existing.netBase = dAdd(existing.netBase, dSub(drBase, crBase, 4), 4);
+      existing.netForeign = dAdd(existing.netForeign, dSub(drFor, crFor, 4), 4);
       bsBalances.set(key, existing);
     }
   }
@@ -383,13 +409,22 @@ export async function runFiscalYearPrecheck(
   // Include Net Profit / Loss in Equity preview
   totalEquityBase = round4(totalEquityBase + netProfitLossBase);
 
-  const stockBalances = await client.stockBalance.findMany({ where: { qtyOnHandBase: { gt: 0 } } });
-  const totalInventoryValuationBase = round4(
-    stockBalances.reduce(
-      (sum, sb) => sum + Number(sb.qtyOnHandBase) * Number(sb.avgUnitCostBase),
-      0
-    )
+  const [stockBalances, openLots] = await Promise.all([
+    client.stockBalance.findMany({ where: { qtyOnHandBase: { gt: 0 } } }),
+    client.inventoryLot.findMany({
+      where: { currentQuantity: { gt: 0 } },
+      select: { itemId: true, currentQuantity: true, unitCost: true },
+    }),
+  ]);
+  const lottedItems = new Set(openLots.map((l) => l.itemId).filter((id): id is string => Boolean(id)));
+  const lotsVal = openLots.reduce(
+    (sum, l) => dAdd(sum, dMul(Number(l.currentQuantity), Number(l.unitCost), 4), 4),
+    0
   );
+  const unlottedSbVal = stockBalances
+    .filter((sb) => !lottedItems.has(sb.itemId))
+    .reduce((sum, sb) => dAdd(sum, dMul(Number(sb.qtyOnHandBase), Number(sb.avgUnitCostBase), 4), 4), 0);
+  const totalInventoryValuationBase = round4(dAdd(lotsVal, unlottedSbVal, 4));
 
   const nextFy = computeNextFiscalYearDates(fy.endDate);
 
@@ -452,9 +487,27 @@ export async function runFiscalYearPrecheck(
         ? `Mapped to ${reAccount!.code} — ${reAccount!.nameEn}.`
         : `Retained Earnings account (${reCode}) is missing or non-postable.`,
     },
+    {
+      key: "openPeriods",
+      titleAr: "إغلاق الفترات المحاسبية الشهرية للسنة المالية",
+      titleEn: "Monthly accounting periods soft/hard closed",
+      passed: openPeriodsCount === 0,
+      count: openPeriodsCount,
+      detailsAr:
+        openPeriodsCount === 0
+          ? "لا توجد فترات محاسبية مفتوحة ضمن هذه السنة المالية."
+          : `يوجد ${openPeriodsCount} فترة محاسبية مفتوحة وسيتم إقفالها نهائياً عند الإغلاق.`,
+      detailsEn:
+        openPeriodsCount === 0
+          ? "All accounting periods in this fiscal year are closed."
+          : `${openPeriodsCount} OPEN period(s) will be hard-closed during year-end closing.`,
+    },
   ];
 
-  const canClose = fy.status !== "CLOSED" && checks.every((c) => c.passed);
+  // Allow closing when only openPeriods are open (executeFiscalYearClosing hard-closes them atomically)
+  const canClose =
+    fy.status !== "CLOSED" &&
+    checks.filter((c) => c.key !== "openPeriods").every((c) => c.passed);
 
   return {
     fiscalYearId: fy.id,
@@ -649,7 +702,15 @@ export async function executeFiscalYearCloseAndRollover(
         });
       }
 
-      const closingEntryNumber = `YEC-${fy.code}-${Date.now().toString().slice(-4)}`;
+    // QAT-MED-011: Allocate YEC entry number via row-locked counter inside tx
+    const { allocateLockedSequenceTx } = await import("@/lib/accounting/ledgerService");
+    const closingEntryNumber = await allocateLockedSequenceTx(
+      tx,
+      `YEC-${fy.code}`,
+      () => tx.journalEntry.count({ where: { entryType: "YEAR_END_CLOSING" } }),
+      fy.endDate,
+      async (c) => Boolean(await tx.journalEntry.findUnique({ where: { entryNumber: c }, select: { id: true } }))
+    );
       const closingEntry = await tx.journalEntry.create({
         data: {
           entryNumber: closingEntryNumber,
@@ -680,6 +741,20 @@ export async function executeFiscalYearCloseAndRollover(
         netProfitLossBase,
         closedById: actorId,
         closedByName: actorName,
+        closedAt: new Date(),
+      },
+    });
+
+    // QAT-HIGH-020: Hard-close all AccountingPeriod rows overlapping the closed fiscal year
+    await tx.accountingPeriod.updateMany({
+      where: {
+        startDate: { lte: fy.endDate },
+        endDate: { gte: fy.startDate },
+        status: { not: "HARD_CLOSED" },
+      },
+      data: {
+        status: "HARD_CLOSED",
+        closedById: actorId,
         closedAt: new Date(),
       },
     });
@@ -719,12 +794,33 @@ export async function executeFiscalYearCloseAndRollover(
       });
     }
 
-    // Re-query ALL posted Balance Sheet lines through fy.endDate (INCLUDING the new closing entry on Retained Earnings!)
+    // QAT-HIGH-020: Cumulative Balance Sheet cutoff — anchor to latest OPENING entry for/before fy.endDate
+    // (or from epoch if no prior OPENING entry exists) so carried-forward BS balances are never dropped!
+    const fyOpeningAnchor = await tx.journalEntry.findFirst({
+      where: {
+        status: "POSTED",
+        documentStatus: "POSTED",
+        entryType: "OPENING",
+        date: { lte: fy.endDate },
+      },
+      orderBy: [{ date: "desc" }, { createdAt: "desc" }],
+      select: { id: true, date: true },
+    });
     const bsLines = await tx.journalEntryLine.findMany({
       where: {
         journalEntry: {
           status: "POSTED",
-          date: dateRange,
+          documentStatus: "POSTED",
+          date: fyOpeningAnchor
+            ? { gte: fyOpeningAnchor.date, lte: fy.endDate }
+            : { lte: fy.endDate },
+          ...(fyOpeningAnchor
+            ? {
+                NOT: {
+                  AND: [{ entryType: "OPENING" }, { id: { not: fyOpeningAnchor.id } }],
+                },
+              }
+            : {}),
         },
         account: {
           type: { in: ["ASSET", "LIABILITY", "EQUITY"] },
@@ -758,8 +854,8 @@ export async function executeFiscalYearCloseAndRollover(
         netBase: 0,
         netForeign: 0,
       };
-      grp.netBase = round4(grp.netBase + (lineBaseDebit(l) - lineBaseCredit(l)));
-      grp.netForeign = round4(grp.netForeign + (lineForeignDebit(l) - lineForeignCredit(l)));
+      grp.netBase = dAdd(grp.netBase, dSub(lineBaseDebit(l), lineBaseCredit(l), 4), 4);
+      grp.netForeign = dAdd(grp.netForeign, dSub(lineForeignDebit(l), lineForeignCredit(l), 4), 4);
       bsGrouped.set(key, grp);
     }
 
@@ -797,16 +893,16 @@ export async function executeFiscalYearCloseAndRollover(
           ? baseAmt
           : Math.abs(grp.netForeign) >= 0.0001
           ? round4(Math.abs(grp.netForeign))
-          : round4(baseAmt / spotRate);
-      const effectiveRate = foreignAmt > 0 ? round4(baseAmt / foreignAmt) : spotRate;
+          : round4(dDiv(baseAmt, spotRate, 4));
+      const effectiveRate = foreignAmt > 0 ? round4(dDiv(baseAmt, foreignAmt, 4)) : spotRate;
 
       const drFor = isDebit ? foreignAmt : 0;
       const crFor = isDebit ? 0 : foreignAmt;
       const drBase = isDebit ? baseAmt : 0;
       const crBase = isDebit ? 0 : baseAmt;
 
-      openTotalBaseDr = round4(openTotalBaseDr + drBase);
-      openTotalBaseCr = round4(openTotalBaseCr + crBase);
+      openTotalBaseDr = dAdd(openTotalBaseDr, drBase, 4);
+      openTotalBaseCr = dAdd(openTotalBaseCr, crBase, 4);
 
       openingLinesData.push({
         accountId: grp.accountId,

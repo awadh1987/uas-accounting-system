@@ -2,6 +2,7 @@ import crypto from "crypto";
 import dns from "dns/promises";
 import net from "net";
 import { NextResponse } from "next/server";
+import { safeOutboundFetch, validateOutboundUrl } from "@/lib/security/safeOutboundFetch";
 import { prisma } from "@/lib/prisma";
 import { appendAuditLogTx } from "@/lib/serverBootstrap";
 import { getActiveTenantSlug } from "@/lib/tenant";
@@ -25,7 +26,10 @@ const STRICT_FQDN_RE = /^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)
 export function enforceWorkspaceIsolation(actor: { userRole?: string | null; role?: string | null }): NextResponse | null {
   const slug = (getActiveTenantSlug() || "default").trim().toLowerCase();
   const roleUpper = String(actor.userRole || actor.role || "").trim().toUpperCase();
-  if (slug === "default" || slug === "_platform" || roleUpper === "SUPER_ADMIN" || roleUpper === "PLATFORM_SUPER_ADMIN") {
+  // QAT-MED-005: Block root/platform-level super admins from mutating isolated tenant webhooks/domains,
+  // while allowing tenant-scoped SUPER_ADMIN operating inside their own non-platform workspace.
+  const isPlatformRoot = slug === "default" || slug === "_platform";
+  if (roleUpper === "PLATFORM_SUPER_ADMIN" || (isPlatformRoot && roleUpper === "SUPER_ADMIN")) {
     return NextResponse.json(
       {
         error:
@@ -48,75 +52,16 @@ export function generateWebhookSecret(): string {
   return `whsec_${crypto.randomBytes(24).toString("hex")}`;
 }
 
-function isForbiddenIpv4(ip: string): boolean {
-  const parts = ip.split(".").map((p) => Number(p));
-  if (parts.length !== 4 || parts.some((n) => Number.isNaN(n) || n < 0 || n > 255)) return true;
-  const [a, b] = parts;
-  if (a === 0 || a === 10 || a === 127) return true;
-  if (a === 169 && b === 254) return true;
-  if (a === 172 && b >= 16 && b <= 31) return true;
-  if (a === 192 && b === 168) return true;
-  if (a === 100 && b >= 64 && b <= 127) return true;
-  if (a >= 224) return true;
-  return false;
-}
-
-function isForbiddenIp(rawIp: string): boolean {
-  const clean = rawIp.trim().toLowerCase().replace(/^\[|\]$/g, "").split("%")[0];
-  const ver = net.isIP(clean);
-  if (ver === 4) return isForbiddenIpv4(clean);
-  if (ver === 6) {
-    if (clean === "::1" || clean === "::") return true;
-    if (clean.startsWith("fe80:") || clean.startsWith("fc") || clean.startsWith("fd") || clean.startsWith("ff")) return true;
-    if (clean.startsWith("::ffff:")) return isForbiddenIpv4(clean.slice(7));
-  }
-  return false;
-}
-
 export async function validateWebhookTargetUrl(rawUrl: string): Promise<{ ok: true; url: string } | { ok: false; error: string }> {
-  const trimmed = String(rawUrl || "").trim();
-  if (!trimmed || trimmed.length > 512) {
-    return { ok: false, error: "يرجى إدخال رابط ويب هوك صالح / Valid webhook URL is required." };
+  // QAT-HIGH-006: Delegate to strict DNS-resolved, HTTPS-enforced, fail-closed SSRF validator
+  const check = await validateOutboundUrl(rawUrl, {
+    allowHttpInDev: process.env.NODE_ENV !== "production",
+    resolveDns: true,
+  });
+  if (!check.ok) {
+    return { ok: false, error: check.error };
   }
-  let parsed: URL;
-  try {
-    parsed = new URL(trimmed);
-  } catch {
-    return { ok: false, error: "تنسيق الرابط غير صالح / Invalid URL format." };
-  }
-  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
-    return { ok: false, error: "يجب استخدام https:// / Webhook URL must use https://." };
-  }
-  const host = parsed.hostname.trim().toLowerCase().replace(/\.$/, "");
-  if (
-    !host ||
-    host === "localhost" ||
-    host === "localhost.localdomain" ||
-    host === "metadata.google.internal" ||
-    host.endsWith(".localhost") ||
-    host.endsWith(".local") ||
-    host.endsWith(".internal") ||
-    host.endsWith(".home.arpa")
-  ) {
-    return { ok: false, error: "حماية SSRF: يتم رفض روابط localhost والشبكات الخاصة / SSRF guardrail: localhost and private hosts are rejected." };
-  }
-  if (net.isIP(host)) {
-    if (isForbiddenIp(host)) {
-      return { ok: false, error: "حماية SSRF: يتم رفض عناوين IP الخاصة أو المحلية / SSRF guardrail: private/loopback IP targets are rejected." };
-    }
-    return { ok: true, url: trimmed };
-  }
-  try {
-    const records = await dns.lookup(host, { all: true });
-    for (const rec of records) {
-      if (isForbiddenIp(rec.address)) {
-        return { ok: false, error: "حماية SSRF: النطاق يشير إلى عنوان IP خاص / SSRF guardrail: hostname resolves to a private/loopback IP." };
-      }
-    }
-  } catch {
-    // Allow unresolvable external hostnames at save time; dispatch re-validates
-  }
-  return { ok: true, url: trimmed };
+  return { ok: true, url: check.url };
 }
 
 export function validateCustomDomainHostname(raw: string): { ok: true; domain: string } | { ok: false; error: string } {
@@ -292,19 +237,23 @@ export async function dispatchSignedWebhook(params: {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 8000);
   try {
-    const res = await fetch(check.url, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json; charset=utf-8",
-        "User-Agent": "QatWorld-Webhook-Dispatcher/1.0",
-        "X-Platform-Signature": `t=${ts},v1=${sig}`,
-        "X-Platform-Timestamp": ts,
-        "X-Platform-Delivery-Id": params.deliveryId,
-        "X-Platform-Event": params.eventType,
+    const res = await safeOutboundFetch(
+      check.url,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json; charset=utf-8",
+          "User-Agent": "QatWorld-Webhook-Dispatcher/1.0",
+          "X-Platform-Signature": `t=${ts},v1=${sig}`,
+          "X-Platform-Timestamp": ts,
+          "X-Platform-Delivery-Id": params.deliveryId,
+          "X-Platform-Event": params.eventType,
+        },
+        body,
+        signal: controller.signal,
       },
-      body,
-      signal: controller.signal,
-    });
+      { timeoutMs: 8000, allowHttpInDev: process.env.NODE_ENV !== "production" }
+    );
     const latencyMs = Date.now() - t0;
     const ok = res.status >= 200 && res.status < 300;
     return {
@@ -350,10 +299,14 @@ export async function verifyDomainDnsLive(domain: string, expectedToken: string)
   } catch {
     txtMatched = false;
   }
-  const verified = resolvedIps.length > 0 || txtMatched;
+  // QAT-MED-005: Require TXT ownership proof AND matching platform IP (when configured)
+  const ipMatched = !SERVER_IP_HINT || resolvedIps.includes(SERVER_IP_HINT);
+  const verified = txtMatched && ipMatched;
   const note = verified
-    ? `DNS verified for ${domain} (${resolvedIps.slice(0, 2).join(", ") || "TXT matched"}). SSL certificate is pending manual Nginx/Certbot reload.`
-    : `Pending DNS propagation for ${domain}. Point CNAME to ${PRIMARY_DOMAIN} or add the TXT verification record.`;
+    ? `DNS ownership and routing verified for ${domain} (${resolvedIps.slice(0, 2).join(", ")}). SSL certificate is pending manual Nginx/Certbot reload.`
+    : !txtMatched
+      ? `Pending TXT verification for ${domain}. Add the required TXT ownership record before linking.`
+      : `TXT matched, but A/CNAME does not resolve to ${SERVER_IP_HINT} for ${domain}.`;
   return { verified, resolvedIps, txtMatched, note };
 }
 

@@ -6,7 +6,8 @@ import {
   listNotifications,
   markAllNotificationsRead,
 } from "@/lib/notifications/notificationService";
-import { authorizeApiAction, jsonError } from "@/lib/apiHelpers";
+import { authorizeApiAction, forbiddenError, jsonError } from "@/lib/apiHelpers";
+import { clampPageLimit } from "@/lib/security/inputValidation";
 import type { NotificationChannelId, NotificationEventType, NotificationSeverity } from "@/types/uas";
 
 export const dynamic = "force-dynamic";
@@ -21,8 +22,10 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     const unreadOnly = searchParams.get("unreadOnly") === "true";
     const channel = searchParams.get("channel") || undefined;
     const severity = searchParams.get("severity") || undefined;
-    const recipientUserId = searchParams.get("userId") || undefined;
-    const limit = Number(searchParams.get("limit") || 60);
+    const isAdmin = auth.actor.userRole === "SUPER_ADMIN";
+    const requestedUserId = searchParams.get("userId") || undefined;
+    const recipientUserId = isAdmin ? requestedUserId : auth.actor.userId || undefined;
+    const limit = clampPageLimit(searchParams.get("limit"), 60, 200);
 
     const result = await listNotifications({
       unreadOnly,
@@ -50,10 +53,16 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     if (!auth.ok) return auth.response;
     const actor = auth.actor;
 
+    if (actor.userRole === "EXTERNAL_AUDITOR") {
+      return forbiddenError("⛔ صلاحيتك للقراءة فقط ولا يمكن تعديل أو إنشاء الإشعارات");
+    }
+
+    const isAdmin = actor.userRole === "SUPER_ADMIN";
+
     if (body.action === "mark_all_read") {
-      const updatedCount = await markAllNotificationsRead(
-        typeof body.userId === "string" ? body.userId : undefined
-      );
+      const targetUserId =
+        isAdmin && typeof body.userId === "string" ? body.userId : actor.userId || undefined;
+      const updatedCount = await markAllNotificationsRead(targetUserId);
       return NextResponse.json({ success: true, updatedCount });
     }
 

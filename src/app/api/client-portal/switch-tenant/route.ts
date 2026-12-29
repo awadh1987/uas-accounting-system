@@ -52,22 +52,41 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     const targetTenantId = targetMeta?.tenantId || "default";
     const resolvedTargetSlug = targetMeta?.slug || targetSlug;
     const joinIfMissing = Boolean(body.joinIfMissing);
+    const verifiedGlobalClientId = (auth.account.globalClientId || "").trim();
+    if (!verifiedGlobalClientId) {
+      return jsonError(
+        "لا يمكن التبديل بين المنشآت بدون هوية عالمية موثقة / Verified global client identity required",
+        403
+      );
+    }
     const phone = auth.account.normalizedPhone || auth.account.phone;
     const email = auth.account.normalizedEmail || auth.account.email;
 
     const switched = await runWithTenant(targetMeta?.slug || targetTenantId, async () => {
       await ensurePortalSchemaReady(resolvedTargetSlug);
-      let targetAcc =
-        (await findClientAccountByIdentifier(phone, resolvedTargetSlug)) ||
-        (await findClientAccountByIdentifier(email, resolvedTargetSlug));
+      // Match strictly on immutable verified globalClientId — never mutable email/phone across tenants.
+      let targetAcc = await prisma.clientPortalAccount.findFirst({
+        where: {
+          tenantSlug: resolvedTargetSlug,
+          globalClientId: verifiedGlobalClientId,
+        },
+      });
 
       if (!targetAcc && joinIfMissing) {
+        const existingConflict =
+          (await findClientAccountByIdentifier(phone, resolvedTargetSlug)) ||
+          (await findClientAccountByIdentifier(email, resolvedTargetSlug));
+        if (existingConflict && existingConflict.globalClientId !== verifiedGlobalClientId) {
+          throw new Error("يوجد حساب آخر مرتبط بهذه البيانات في المنشأة المستهدفة");
+        }
+        // QAT-MED-016: Pass preHashedPassword atomically — never create with a placeholder password.
         await registerClientPortalAccount({
           fullName: auth.account.fullName,
           tradeName: auth.account.tradeName || undefined,
           phone,
           email,
-          password: "GLOBAL_IDENTITY_SWITCH",
+          password: "",
+          preHashedPassword: auth.account.passwordHash,
           clientType: auth.account.clientType,
           preferredPickup: auth.account.preferredPickup,
           portalUrl: `${resolveTenantCloudUrl(resolvedTargetSlug)}/portal`,
@@ -76,24 +95,29 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
           tenantName: targetMeta?.nameAr || targetMeta?.companyName,
           skipGlobalPasswordCheck: true,
         });
-        targetAcc = await findClientAccountByIdentifier(phone, resolvedTargetSlug);
-        if (targetAcc) {
-          targetAcc = await prisma.clientPortalAccount.update({
-            where: { id: targetAcc.id },
-            data: { passwordHash: auth.account.passwordHash },
-          });
-        }
+        targetAcc = await prisma.clientPortalAccount.findFirst({
+          where: {
+            tenantSlug: resolvedTargetSlug,
+            globalClientId: verifiedGlobalClientId,
+          },
+        });
       }
 
       if (!targetAcc) {
         return { notFound: true as const };
       }
 
+      if (targetAcc.globalClientId !== verifiedGlobalClientId) {
+        throw new Error("عدم تطابق الهوية العالمية للحساب المستهدف");
+      }
       if (targetAcc.status === "REJECTED") {
         throw new Error(targetAcc.rejectedReason || "تم رفض هذا الحساب في المنشأة المستهدفة");
       }
       if (targetAcc.status === "SUSPENDED") {
         throw new Error("تم تعليق هذا الحساب في المنشأة المستهدفة");
+      }
+      if (targetAcc.status === "ARCHIVED" || Boolean(targetAcc.archivedAt)) {
+        throw new Error("تم أرشفة هذا الحساب في المنشأة المستهدفة");
       }
 
       let creditLimit = 0;

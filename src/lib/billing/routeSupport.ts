@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { SubscriptionError } from "./subscriptionService";
 import { SuperadminValidationError } from "@/lib/licensing/superadminLicenseService";
 
+import { extractTrustedClientIp } from "@/lib/rateLimit";
+
 export const NO_STORE = { "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0" };
 
 export function billingJson(body: unknown, status = 200) {
@@ -38,5 +40,5 @@ export function rateLimited(key: string, max: number, windowMs: number): boolean
 }
 
 export function clientIp(req: Request): string {
-  return (req.headers.get("x-forwarded-for") || "").split(",")[0]?.trim() || "unknown";
+  return extractTrustedClientIp(req);
 }

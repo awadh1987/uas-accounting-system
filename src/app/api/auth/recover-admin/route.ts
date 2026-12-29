@@ -12,6 +12,7 @@ import {
 } from "@/lib/licensing/verifier";
 import { appendAuditLogTx, hashPassword } from "@/lib/serverBootstrap";
 import { jsonError } from "@/lib/apiHelpers";
+import { extractTrustedClientIp } from "@/lib/rateLimit";
 
 export const dynamic = "force-dynamic";
 
@@ -69,10 +70,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
   try {
     await ensureSqliteDatabaseReady();
 
-    const clientIp =
-      req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
-      req.headers.get("x-real-ip") ||
-      "127.0.0.1";
+    const clientIp = extractTrustedClientIp(req);
 
     // 1. Rate Limit Check
     const rateCheck = checkRateLimit(clientIp);
@@ -174,28 +172,36 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       );
     }
 
-    // 4. Confirm License Matches Installed License
+    // 4. Confirm License Matches Installed License (QAT-MED-007: fail closed when no license installed)
     const installed = loadInstalledLicense();
-    if (installed.license) {
-      if (installed.license.license_id !== licenseObj.license_id) {
-        recordFailedAttempt(clientIp);
-        return NextResponse.json(
-          {
-            error: `ملف الترخيص المقدم (${licenseObj.license_id}) لا يطابق الترخيص المثبت حالياً على النظام (${installed.license.license_id}).`,
-            code: "LICENSE_ID_MISMATCH",
-          },
-          { status: 403 }
-        );
-      }
+    if (!installed.license) {
+      recordFailedAttempt(clientIp);
+      return NextResponse.json(
+        {
+          error: "لا يوجد ترخيص مثبت على النظام حالياً. لا يمكن استعادة حساب المدير بهذه الطريقة.",
+          code: "NO_INSTALLED_LICENSE",
+        },
+        { status: 403 }
+      );
+    }
+    if (installed.license.license_id !== licenseObj.license_id) {
+      recordFailedAttempt(clientIp);
+      return NextResponse.json(
+        {
+          error: "ملف الترخيص المقدم لا يطابق الترخيص المثبت حالياً على النظام.",
+          code: "LICENSE_ID_MISMATCH",
+        },
+        { status: 403 }
+      );
     }
 
-    // 5. Confirm Company Name Matches License
+    // 5. Confirm Company Name Matches License (without leaking expected company name)
     const licenseCompany = licenseObj.company_name || "";
     if (!companyNamesMatch(companyName, licenseCompany)) {
       recordFailedAttempt(clientIp);
       return NextResponse.json(
         {
-          error: `اسم المنشأة المدخل (${companyName}) لا يطابق اسم المنشأة المعتمد في الترخيص الرقمي (${licenseCompany}).`,
+          error: "اسم المنشأة المدخل لا يطابق اسم المنشأة المعتمد في الترخيص الرقمي.",
           code: "COMPANY_NAME_MISMATCH",
         },
         { status: 403 }

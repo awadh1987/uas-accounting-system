@@ -6,6 +6,7 @@ import { getActiveTenantId, getTenantMetadata } from "@/lib/tenant";
 import {
   decodeDataUrlAsset,
   deleteTenantBrandAssetFile,
+  hasValidRasterImageMagic,
   normalizeAssetMimeType,
   saveTenantBrandAssetFile,
   type TenantBrandAssetKind,
@@ -60,7 +61,14 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
 
     if (!assetBuffer || !mimeInfo) {
       return jsonError(
-        "ملف الشعار أو الأيقونة غير صالح أو يتجاوز الحد المسموح (1 ميجابايت) / Invalid or oversized image file (max 1MB)",
+        "ملف الشعار أو الأيقونة غير صالح أو بصيغة غير مسموحة (يسمح بـ PNG/JPG/WEBP/GIF/ICO فقط بحد أقصى 1 ميجابايت) / Invalid or unsupported image file (raster PNG/JPG/WEBP/GIF/ICO max 1MB; SVG disallowed)",
+        400
+      );
+    }
+
+    if (!hasValidRasterImageMagic(assetBuffer, mimeInfo.ext)) {
+      return jsonError(
+        "محتوى الملف لا يطابق نوع الصورة المسموح / File magic bytes do not match allowed raster image format",
         400
       );
     }
@@ -82,16 +90,16 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       const patch =
         kind === "favicon"
           ? {
-              isConfigured: true,
-              faviconUrl: savedFile.publicUrl,
-            }
+            isConfigured: true,
+            faviconUrl: savedFile.publicUrl,
+          }
           : {
-              isConfigured: true,
-              logoUrl: savedFile.publicUrl,
-              enterpriseLogoCustomUrl: savedFile.publicUrl,
-              enterpriseLogoStyle: "custom",
-              showEnterpriseLogo: true,
-            };
+            isConfigured: true,
+            logoUrl: savedFile.publicUrl,
+            enterpriseLogoCustomUrl: savedFile.publicUrl,
+            enterpriseLogoStyle: "custom",
+            showEnterpriseLogo: true,
+          };
 
       const profile = await tx.enterpriseProfile.upsert({
         where: { id: "default" },
@@ -154,13 +162,13 @@ export const DELETE = withTenantRoute(async function DELETE(req: NextRequest) {
         kind === "favicon"
           ? { faviconUrl: null }
           : kind === "logo"
-          ? {
+            ? {
               logoUrl: "/uas-logo.png",
               enterpriseLogoCustomUrl: null,
               enterpriseLogoStyle: "agri-leaf",
               showEnterpriseLogo: false,
             }
-          : {
+            : {
               logoUrl: "/uas-logo.png",
               faviconUrl: null,
               enterpriseLogoCustomUrl: null,

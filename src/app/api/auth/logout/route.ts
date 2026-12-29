@@ -4,6 +4,9 @@ import { appendAuditLogTx } from "@/lib/serverBootstrap";
 import { normalizeRole } from "@/lib/permissions";
 import { clearSessionCookies } from "@/lib/authSession";
 import { resolveVerifiedActor } from "@/lib/apiHelpers";
+import { recordUserSessionRevocation } from "@/lib/controlPanel/governanceStore";
+import { getActiveTenantId } from "@/lib/tenant";
+import { extractTrustedClientIp } from "@/lib/rateLimit";
 
 export const POST = withTenantRoute(async function POST(req: NextRequest) {
   let body: Record<string, unknown> = {};
@@ -15,16 +18,17 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
 
   try {
     const actor = await resolveVerifiedActor(body, req);
-    const targetUserId =
-      actor.authenticated && actor.userId
-        ? actor.userId
-        : String(body.actorId || body.userId || "").trim();
+    if (actor.authenticated && actor.sessionVerified && actor.userId) {
+      const targetUserId = actor.userId;
+      const activeTenantId = getActiveTenantId();
+      const ipAddress = extractTrustedClientIp(req);
 
-    if (targetUserId) {
-      const ipAddress =
-        req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
-        req.headers.get("x-real-ip") ||
-        null;
+      recordUserSessionRevocation(activeTenantId, targetUserId, {
+        revokedBeforeMs: Date.now(),
+        blockSignIn: false,
+        reason: "USER_LOGOUT",
+        updatedBy: actor.userDisplay,
+      });
 
       const user = await prisma.user.findUnique({
         where: { id: targetUserId },
@@ -76,4 +80,3 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
   clearSessionCookies(res);
   return res;
 });
-

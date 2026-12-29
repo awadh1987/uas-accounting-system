@@ -452,7 +452,70 @@ async function applySafeEntityMutation(
     }
   }
 
-  return providedId || `sync-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  if (entityType === "OperatingExpense" && op === "UPDATE" && providedId) {
+    const qty = payload.qty !== undefined || payload.quantity !== undefined ? Number(payload.qty ?? payload.quantity) || 1 : undefined;
+    const unitPrice = payload.unitPrice !== undefined ? Number(payload.unitPrice) || 0 : undefined;
+    const existing = await tx.operatingExpense.findUnique({ where: { id: providedId } });
+    if (!existing) throw new Error(`SYNC_ENTITY_NOT_FOUND:${entityType}:${providedId}`);
+    const nextQty = qty ?? Number(existing.quantity);
+    const nextUnitPrice = unitPrice ?? Number(existing.unitPrice);
+    const updated = await tx.operatingExpense.update({
+      where: { id: providedId },
+      data: {
+        ...(qty !== undefined ? { quantity: nextQty } : {}),
+        ...(unitPrice !== undefined ? { unitPrice: nextUnitPrice } : {}),
+        ...(qty !== undefined || unitPrice !== undefined ? { totalAmount: computeOperatingExpenseTotal(nextQty, nextUnitPrice) } : {}),
+        ...(payload.notes !== undefined ? { notes: String(payload.notes) } : {}),
+        ...(payload.category !== undefined ? { category: String(payload.category) } : {}),
+      },
+    });
+    return updated.id;
+  }
+
+  if (entityType === "WorkerWageEntry" && op === "UPDATE" && providedId) {
+    const existing = await tx.workerWageEntry.findUnique({ where: { id: providedId } });
+    if (!existing) throw new Error(`SYNC_ENTITY_NOT_FOUND:${entityType}:${providedId}`);
+    const dailyWage = payload.dailyWage !== undefined ? Number(payload.dailyWage) || 0 : Number(existing.dailyWage);
+    const daysWorked = payload.daysWorked !== undefined || payload.days !== undefined ? Number(payload.daysWorked ?? payload.days) || 1 : Number(existing.daysWorked);
+    const creditAmount = payload.creditAmount !== undefined || payload.credit !== undefined ? Number(payload.creditAmount ?? payload.credit) || 0 : Number(existing.creditAmount);
+    const { totalWage, debitBalance } = computeWorkerWageTotals(dailyWage, daysWorked, creditAmount);
+    const updated = await tx.workerWageEntry.update({
+      where: { id: providedId },
+      data: {
+        dailyWage,
+        daysWorked,
+        totalWage,
+        creditAmount,
+        debitBalance,
+        ...(payload.notes !== undefined ? { notes: String(payload.notes) } : {}),
+      },
+    });
+    return updated.id;
+  }
+
+  if (entityType === "SaleTransaction" && op === "UPDATE" && providedId) {
+    const existing = await tx.saleTransaction.findUnique({ where: { id: providedId } });
+    if (!existing) throw new Error(`SYNC_ENTITY_NOT_FOUND:${entityType}:${providedId}`);
+    const bundlesCount = payload.bundlesCount !== undefined || payload.bundles !== undefined ? Math.max(0, Math.round(Number(payload.bundlesCount ?? payload.bundles) || 0)) : existing.bundlesCount;
+    const unitPrice = payload.unitPrice !== undefined || payload.price !== undefined ? Number(payload.unitPrice ?? payload.price) || 0 : Number(existing.unitPrice);
+    const creditPaid = payload.creditPaid !== undefined || payload.credit !== undefined ? Number(payload.creditPaid ?? payload.credit) || 0 : Number(existing.creditPaid);
+    const { totalAmount, debitReceivable } = computeSaleTotals(bundlesCount, unitPrice, creditPaid);
+    const updated = await tx.saleTransaction.update({
+      where: { id: providedId },
+      data: {
+        bundlesCount,
+        unitPrice,
+        totalAmount,
+        creditPaid,
+        debitReceivable,
+        ...(payload.notes !== undefined ? { notes: String(payload.notes) } : {}),
+      },
+    });
+    return updated.id;
+  }
+
+  // QAT-HIGH-024: Never silently drop unsupported entity types or operations as "APPLIED"
+  throw new Error(`UNSUPPORTED_SYNC_MUTATION:${entityType}:${op}`);
 }
 
 export async function pushClientMutations(input: {
@@ -473,6 +536,21 @@ export async function pushClientMutations(input: {
 }> {
   const deviceId = input.deviceId?.trim() || null;
   const clientCursor = Math.max(0, Math.floor(Number(input.clientCursor) || 0));
+
+  // QAT-HIGH-024: Enforce batch cap of 100 mutations per push request
+  if (!Array.isArray(input.mutations) || input.mutations.length > 100) {
+    return {
+      ok: false,
+      status: 400,
+      code: "SYNC_BATCH_LIMIT_EXCEEDED",
+      error: "الحد الأقصى لدفعة المزامنة هو 100 عملية في الطلب الواحد / Max 100 mutations per sync push.",
+      results: [],
+      appliedCount: 0,
+      duplicateCount: 0,
+      conflictCount: 0,
+      latestCursor: clientCursor,
+    };
+  }
 
   if (deviceId) {
     const dev = await prisma.tenantDevice.findUnique({ where: { deviceId } });

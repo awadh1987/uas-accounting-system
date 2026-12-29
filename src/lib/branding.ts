@@ -53,16 +53,33 @@ export function isDefaultUasAssetUrl(rawUrl?: string | null): boolean {
   return DEFAULT_UAS_ASSET_PATHS.has(withoutQuery);
 }
 
+export function isSafeBrandAssetUrl(rawUrl?: string | null): boolean {
+  const clean = (rawUrl || "").trim();
+  if (!clean) return false;
+  if (clean.startsWith("/") && !clean.startsWith("//")) return true;
+  if (/^data:image\/(png|jpeg|jpg|webp|gif|x-icon|vnd\.microsoft\.icon);base64,/i.test(clean)) {
+    return true;
+  }
+  try {
+    const parsed = new URL(clean);
+    if (parsed.protocol !== "https:") return false;
+    const host = parsed.hostname.toLowerCase();
+    return host === "qat.world" || host.endsWith(".qat.world");
+  } catch {
+    return false;
+  }
+}
+
 export function resolveCustomLogoUrl(
   profile?: Partial<UasEnterpriseProfile> | null
 ): string | null {
   if (!profile) return null;
   const entCustom = (profile.enterpriseLogoCustomUrl || "").trim();
-  if (entCustom && !isDefaultUasAssetUrl(entCustom)) {
+  if (entCustom && !isDefaultUasAssetUrl(entCustom) && isSafeBrandAssetUrl(entCustom)) {
     return entCustom;
   }
   const logoUrl = (profile.logoUrl || "").trim();
-  if (logoUrl && !isDefaultUasAssetUrl(logoUrl)) {
+  if (logoUrl && !isDefaultUasAssetUrl(logoUrl) && isSafeBrandAssetUrl(logoUrl)) {
     return logoUrl;
   }
   return null;
@@ -73,7 +90,7 @@ export function resolveCustomFaviconUrl(
 ): string | null {
   if (!profile) return null;
   const fav = (profile.faviconUrl || "").trim();
-  if (fav && !isDefaultUasAssetUrl(fav)) {
+  if (fav && !isDefaultUasAssetUrl(fav) && isSafeBrandAssetUrl(fav)) {
     return fav;
   }
   return null;

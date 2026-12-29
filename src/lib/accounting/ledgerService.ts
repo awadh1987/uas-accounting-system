@@ -35,6 +35,8 @@ import {
 } from "@/lib/multiCurrencyEngine";
 import { dAdd, dDiv, dMul, dSub, round4Decimal, toDecimalNumber } from "@/lib/decimalMath";
 import { emitNotification } from "@/lib/notifications/notificationService";
+import { getActiveTenantId } from "@/lib/tenant/tenantContext";
+import { encryptGatewayCredentials } from "@/lib/treasury/gatewayCrypto";
 
 export type DbClient = Prisma.TransactionClient | typeof prisma;
 
@@ -194,6 +196,7 @@ export interface PostSalesInvoiceInput {
   revenueAccountId?: string | null;
   revenueAccountCode?: string | null;
   customAccount?: CustomAccountInput | null;
+  skipRestock?: boolean;
   sequenceNumber?: string | null;
   dailyBatchLabel?: string | null;
   salesOfficerId?: string | null;
@@ -255,9 +258,28 @@ async function runAtomic<T>(
   return prisma.$transaction(fn);
 }
 
-async function getExchangeRateToYER(client: DbClient, currency: string): Promise<number> {
+export async function getExchangeRateToYER(
+  client: DbClient,
+  currency: string,
+  asOfDate?: Date | string
+): Promise<number> {
   const code = (currency || "YER").toUpperCase();
   if (code === "YER") return 1;
+  if (asOfDate) {
+    const parsedDate = asOfDate instanceof Date ? asOfDate : new Date(asOfDate);
+    if (!Number.isNaN(parsedDate.getTime())) {
+      const endOfDay = new Date(parsedDate.getTime());
+      if (typeof asOfDate === "string" && asOfDate.length <= 10) {
+        endOfDay.setUTCHours(23, 59, 59, 999);
+      }
+      const hist = await client.exchangeRate.findFirst({
+        where: { currencyCode: code, rateDate: { lte: endOfDay } },
+        orderBy: [{ rateDate: "desc" }, { createdAt: "desc" }],
+        select: { midRate: true },
+      });
+      if (hist && toNum(hist.midRate) > 0) return toNum(hist.midRate);
+    }
+  }
   const row = await client.currencyRate.findUnique({ where: { currencyCode: code } });
   if (row && toNum(row.rateToYER) > 0) return toNum(row.rateToYER);
   if (code === "SAR") return 425;
@@ -333,6 +355,68 @@ async function documentCodeExists(
   return Boolean(await client.goodsReceipt.findUnique({ where: { grnNumber: candidate }, select: { id: true } }));
 }
 
+export async function allocateLockedSequenceTx(
+  client: DbClient,
+  prefix: string,
+  fallbackCountFn: () => Promise<number>,
+  docDate?: Date,
+  existsFn?: (candidate: string) => Promise<boolean>
+): Promise<string> {
+  const year = (docDate || new Date()).getFullYear();
+  await client.systemSettings.upsert({
+    where: { id: "default" },
+    update: { updatedAt: new Date() },
+    create: { id: "default" },
+  });
+  try {
+    await client.$executeRaw`SELECT id FROM "SystemSettings" WHERE id = 'default' FOR UPDATE`;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "";
+    if (!/syntax error|near "FOR"|SQLITE/i.test(msg)) {
+      // Non-SQLite lock failure should only be ignored if dialect is SQLite
+      if (process.env.DATABASE_URL?.startsWith("postgres")) throw err;
+    }
+  }
+  const settingsRow = await client.systemSettings.findUnique({ where: { id: "default" } });
+  let map: Record<string, number> = {};
+  if (settingsRow?.documentSequencesJson) {
+    try {
+      const parsed = JSON.parse(settingsRow.documentSequencesJson) as Record<string, unknown>;
+      for (const [k, v] of Object.entries(parsed)) {
+        if (typeof v === "number" && Number.isFinite(v)) map[k] = v;
+      }
+    } catch {
+      map = {};
+    }
+  }
+  const key = `${prefix}_${year}`;
+  let nextVal = Math.max(Number(map[key] || 0), await fallbackCountFn()) + 1;
+  let candidate = `${prefix}-${year}-${String(nextVal).padStart(5, "0")}`;
+  let guard = 0;
+  while (existsFn && (await existsFn(candidate)) && guard < 200) {
+    nextVal++;
+    candidate = `${prefix}-${year}-${String(nextVal).padStart(5, "0")}`;
+    guard++;
+  }
+  if (existsFn && (await existsFn(candidate))) {
+    candidate = `${prefix}-${year}-${String(nextVal).padStart(5, "0")}-${crypto.randomUUID().slice(0, 4).toUpperCase()}`;
+  }
+  let rawJsonObj: Record<string, unknown> = {};
+  if (settingsRow?.documentSequencesJson) {
+    try {
+      rawJsonObj = JSON.parse(settingsRow.documentSequencesJson) as Record<string, unknown>;
+    } catch {
+      rawJsonObj = {};
+    }
+  }
+  rawJsonObj[key] = nextVal;
+  await client.systemSettings.update({
+    where: { id: "default" },
+    data: { documentSequencesJson: JSON.stringify(rawJsonObj) },
+  });
+  return candidate;
+}
+
 async function nextSequenceCode(
   client: DbClient,
   model: "journalEntry" | "vendorBill" | "paymentVoucher" | "salesInvoice" | "receiptVoucher" | "purchaseOrder" | "goodsReceipt",
@@ -357,6 +441,14 @@ async function nextSequenceCode(
       update: { updatedAt: new Date() },
       create: { id: "default" },
     });
+    try {
+      await client.$executeRaw`SELECT id FROM "SystemSettings" WHERE id = 'default' FOR UPDATE`;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "";
+      if (!/syntax error|near "FOR"|SQLITE/i.test(msg) && process.env.DATABASE_URL?.startsWith("postgres")) {
+        throw err;
+      }
+    }
     const settingsRow = await client.systemSettings.findUnique({ where: { id: "default" } });
     let sequences = parseAccountingSettings(settingsRow).documentSequences;
     let allocated = generateNextDocumentNumber(seqKey, sequences, year);
@@ -383,19 +475,16 @@ async function nextSequenceCode(
     return allocated.documentNumber;
   }
 
-  let count = 0;
-  if (model === "purchaseOrder") count = await client.purchaseOrder.count();
-  else if (model === "goodsReceipt") count = await client.goodsReceipt.count();
-
-  let seq = count + 1;
-  let candidate = `${prefix}-${year}-${String(seq).padStart(5, "0")}`;
-  let guard = 0;
-  while ((await documentCodeExists(client, model, candidate)) && guard < 100) {
-    seq++;
-    candidate = `${prefix}-${year}-${String(seq).padStart(5, "0")}`;
-    guard++;
-  }
-  return candidate;
+  return allocateLockedSequenceTx(
+    client,
+    prefix,
+    async () =>
+      model === "purchaseOrder"
+        ? client.purchaseOrder.count()
+        : client.goodsReceipt.count(),
+    docDate,
+    (candidate) => documentCodeExists(client, model, candidate)
+  );
 }
 
 async function resolveActorId(client: DbClient, requestedUserId?: string): Promise<string> {
@@ -738,7 +827,7 @@ export async function postJournalEntry(input: PostJournalEntryInput) {
           ? 1
           : line.exchangeRate && line.exchangeRate > 0
           ? line.exchangeRate
-          : await getExchangeRateToYER(tx, currency);
+          : await getExchangeRateToYER(tx, currency, entryDate);
 
       const foreignDebit =
         line.foreignDebit !== undefined ? round4(Number(line.foreignDebit) || 0) : debit;
@@ -973,6 +1062,8 @@ export async function reverseJournalEntry(input: {
   journalEntryId: string;
   createdById?: string;
   reason?: string;
+  reversalDate?: Date | string;
+  allowLockedAdjustment?: boolean;
   tx?: Prisma.TransactionClient;
 }) {
   return runAtomic(input.tx, async (tx) => {
@@ -981,13 +1072,41 @@ export async function reverseJournalEntry(input: {
       include: { lines: true },
     });
     if (!original) throw new Error("JOURNAL_NOT_FOUND");
-    if (original.status === "VOIDED" || original.isReversed) {
+    if (original.status === "VOIDED") {
       throw new Error("JOURNAL_ALREADY_VOIDED");
     }
+    if (original.isReversed) {
+      throw new Error("JOURNAL_ALREADY_REVERSED");
+    }
 
+    // Never force-promote DRAFT / PENDING_APPROVAL entries to POSTED or post counter-JEs for unposted entries.
+    if (original.status === "DRAFT" || original.status === "PENDING_APPROVAL") {
+      const voided = await tx.journalEntry.update({
+        where: { id: original.id },
+        data: {
+          status: "VOIDED",
+          documentStatus: "VOIDED",
+          narrationEn: `${original.narrationEn || ""}${input.reason ? ` [VOIDED: ${input.reason}]` : " [VOIDED]"}`.trim(),
+        },
+        include: { lines: true },
+      });
+      const actorId = await resolveActorId(tx, input.createdById);
+      await tx.auditLog.create({
+        data: {
+          userId: actorId,
+          action: "VOID",
+          entity: "JournalEntry",
+          entityId: original.id,
+          details: { previousStatus: original.status, reason: input.reason || "", mode: "DIRECT_VOID_UNPOSTED" },
+        },
+      });
+      return voided;
+    }
+
+    const revDate = input.reversalDate ? new Date(input.reversalDate) : new Date();
     const reversal = await postJournalEntry({
       tx,
-      date: new Date(),
+      date: revDate,
       reference: `REV-${original.entryNumber}`,
       narrationAr: `قيد عكسي لإلغاء القيد ${original.entryNumber}${input.reason ? `: ${input.reason}` : ""}`,
       narrationEn: `Reversal of ${original.entryNumber}${input.reason ? `: ${input.reason}` : ""}`,
@@ -997,7 +1116,7 @@ export async function reverseJournalEntry(input: {
       subProjectId: original.subProjectId,
       createdById: input.createdById,
       status: "POSTED",
-      allowLockedAdjustment: true,
+      allowLockedAdjustment: Boolean(input.allowLockedAdjustment),
       lines: original.lines.map((l) => ({
         accountId: l.accountId,
         debit: toNum(l.credit),
@@ -1069,8 +1188,16 @@ export async function postVendorBill(input: PostVendorBillInput) {
 
     const billType = input.billType || "BILL";
     const currency = (input.currency || "YER").toUpperCase();
-    const rate = await getExchangeRateToYER(tx, currency);
     const billDate = input.date ? new Date(input.date) : new Date();
+    const rate = await getExchangeRateToYER(tx, currency, billDate);
+    if (input.originalBillId) {
+      const origBill = await tx.vendorBill.findUnique({ where: { id: input.originalBillId } });
+      if (!origBill) throw new Error("ORIGINAL_BILL_NOT_FOUND");
+      if (origBill.vendorId !== vendor.id) throw new Error("ORIGINAL_BILL_VENDOR_MISMATCH");
+      if (origBill.status === "VOIDED" || origBill.documentStatus === "VOIDED") {
+        throw new Error("ORIGINAL_BILL_VOIDED");
+      }
+    }
     const billNumber = await nextSequenceCode(tx, "vendorBill", "BILL", billDate);
     const controlAccounts = await getControlAccountsTx(tx);
 
@@ -1206,7 +1333,7 @@ export async function postVendorBill(input: PostVendorBillInput) {
         subProjectId: input.subProjectId ?? null,
       });
     } else {
-      // Purchase Credit Note: DR Vendor Payable, CR Expense/Inventory & Input VAT
+      // Purchase Credit Note: DR Vendor Payable + DR WHT Payable, CR Expense/Inventory & Input VAT
       jeLines.push({
         accountId: vendor.accountId,
         debit: payableToVendor,
@@ -1216,6 +1343,17 @@ export async function postVendorBill(input: PostVendorBillInput) {
         projectId: project.id,
         subProjectId: input.subProjectId ?? null,
       });
+      if (whtAmount > 0.005) {
+        jeLines.push({
+          accountCode: controlAccounts.whtPayableAccount || "214201",
+          debit: whtAmount,
+          currency,
+          exchangeRate: rate,
+          memo: `عكس ضريبة استقطاع من المنبع - ${billNumber}`,
+          projectId: project.id,
+          subProjectId: input.subProjectId ?? null,
+        });
+      }
       jeLines.push({
         accountId: debitAccount.id,
         credit: netAmount,
@@ -1416,12 +1554,12 @@ export async function postVendorPayment(input: PostVendorPaymentInput) {
     const transferFee = Math.max(0, round4(Number(input.transferFee) || 0));
 
     const currency = (input.currency || treasury.currency || "YER").toUpperCase();
-    const rate = await getExchangeRateToYER(tx, currency);
+    const payDate = input.date ? new Date(input.date) : new Date();
+    const rate = await getExchangeRateToYER(tx, currency, payDate);
     const amountYER = dMul(amount, rate, 4);
     const feeYER = dMul(transferFee, rate, 4);
     const totalOut = dAdd(amount, transferFee, 4);
     const totalOutYER = dAdd(amountYER, feeYER, 4);
-    const payDate = input.date ? new Date(input.date) : new Date();
     const voucherNumber = await nextSequenceCode(tx, "paymentVoucher", "PV", payDate);
     const controlAccounts = await getControlAccountsTx(tx);
 
@@ -1451,13 +1589,29 @@ export async function postVendorPayment(input: PostVendorPaymentInput) {
       for (const alloc of allocList) {
         const bill = await tx.vendorBill.findUnique({ where: { id: alloc.billId } });
         if (!bill) throw new Error(`BILL_NOT_FOUND:${alloc.billId}`);
+        if (bill.vendorId !== vendor.id) {
+          throw new Error(`BILL_VENDOR_MISMATCH: الفاتورة (${bill.billNumber}) لا تخص المورد المحدد.`);
+        }
+        if (
+          bill.status === "VOIDED" ||
+          bill.documentStatus === "VOIDED" ||
+          bill.status === "DRAFT" ||
+          bill.status === "PENDING_APPROVAL"
+        ) {
+          throw new Error(`BILL_NOT_POSTED_FOR_PAYMENT: الفاتورة (${bill.billNumber}) غير معتمدة أو ملغاة (${bill.status}).`);
+        }
         projectId = projectId || bill.projectId;
         subProjectId = subProjectId || bill.subProjectId;
         acquisitionCycleId = acquisitionCycleId || bill.acquisitionCycleId;
         const bCurr = (bill.currency || "YER").toUpperCase();
-        const currentBillSpotRate = await getExchangeRateToYER(tx, bCurr);
+        const currentBillSpotRate = await getExchangeRateToYER(tx, bCurr, payDate);
         const allocBase = dMul(Number(alloc.amount), rate, 4);
         const amountInBillCurr = currency === bCurr ? Number(alloc.amount) : dDiv(allocBase, currentBillSpotRate, 4);
+        if (amountInBillCurr > dAdd(bill.balanceDue, 0.01, 4)) {
+          throw new Error(
+            `OVERPAYMENT_EXCEEDS_BILL_BALANCE: مبلغ التخصيص (${amountInBillCurr}) يتجاوز الرصيد المتبقي على الفاتورة ${bill.billNumber} (${toNum(bill.balanceDue)}).`
+          );
+        }
 
         if (!primaryProcessed) {
           linkedBillCurrency = bCurr;
@@ -1488,7 +1642,7 @@ export async function postVendorPayment(input: PostVendorPaymentInput) {
       }
     }
 
-    const treasuryRate = await getExchangeRateToYER(tx, treasury.currency);
+    const treasuryRate = await getExchangeRateToYER(tx, treasury.currency, payDate);
     const totalOutInTreasuryCurr = dDiv(totalOutYER, treasuryRate, 4);
     await tx.treasuryAccount.update({
       where: { id: treasury.id },
@@ -1501,7 +1655,7 @@ export async function postVendorPayment(input: PostVendorPaymentInput) {
     const apEffectiveSettlementRate =
       settledBillForeignAmt > 0 ? dDiv(amountYER, settledBillForeignAmt, 6) : rate;
     const realizedFx =
-      input.billId && linkedBillCurrency !== "YER" && Math.abs(apEffectiveSettlementRate - bookedBillRate) > 0.0001
+      allocList.length > 0 && linkedBillCurrency !== "YER" && Math.abs(apEffectiveSettlementRate - bookedBillRate) > 0.0001
         ? computeRealizedFxGainLoss({
             foreignAmount: settledBillForeignAmt,
             bookedRate: bookedBillRate,
@@ -1702,8 +1856,16 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
     if (rawAmount <= 0) throw new Error("INVALID_INVOICE_AMOUNT");
 
     const currency = (input.currency || "YER").toUpperCase();
-    const rate = await getExchangeRateToYER(tx, currency);
     const invDate = input.date ? new Date(input.date) : new Date();
+    const rate = await getExchangeRateToYER(tx, currency, invDate);
+    if (input.originalInvoiceId) {
+      const origInv = await tx.salesInvoice.findUnique({ where: { id: input.originalInvoiceId } });
+      if (!origInv) throw new Error("ORIGINAL_INVOICE_NOT_FOUND");
+      if (origInv.customerId !== customer.id) throw new Error("ORIGINAL_INVOICE_CUSTOMER_MISMATCH");
+      if (origInv.status === "VOIDED" || origInv.documentStatus === "VOIDED") {
+        throw new Error("ORIGINAL_INVOICE_VOIDED");
+      }
+    }
     const controlAccounts = await getControlAccountsTx(tx);
 
     // Line-level / doc-level tax computation (VAT Output & WHT)
@@ -1859,7 +2021,7 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
         });
       }
     } else {
-      // Sales Credit Note: DR Sales Returns (411401) + DR VAT Payable, CR Customer AR
+      // Sales Credit Note: DR Sales Returns (411401) + DR VAT Payable, CR Customer AR + CR WHT Receivable
       invLines.push({
         accountId: revenueAccount.id,
         debit: netAmount,
@@ -1877,6 +2039,18 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
           currency,
           exchangeRate: rate,
           memo: `عكس ضريبة مخرجات - ${invoiceNumber}`,
+          projectId: project.id,
+          subProjectId: input.subProjectId ?? null,
+          harvestCycleId: input.harvestCycleId ?? null,
+        });
+      }
+      if (whtAmount > 0.005) {
+        invLines.push({
+          accountCode: controlAccounts.taxReceivableAccount || "114301",
+          credit: whtAmount,
+          currency,
+          exchangeRate: rate,
+          memo: `عكس ضريبة مستقطعة من العميل - ${invoiceNumber}`,
           projectId: project.id,
           subProjectId: input.subProjectId ?? null,
           harvestCycleId: input.harvestCycleId ?? null,
@@ -1993,6 +2167,100 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
           lines: cogsGlLines,
         });
         cogsJournalEntryId = cogsJe.id;
+      }
+    } else if (isCreditNote && !input.skipRestock && preparedItems.some((it) => Boolean(it.itemId))) {
+      // QAT-HIGH-018: Restock returned items on sales credit notes & reverse COGS (DR Inventory / CR COGS)
+      const defaultWh = await tx.warehouse.findFirst({ orderBy: { isDefault: "desc" } });
+      const restockGlLines: JournalLineInput[] = [];
+
+      for (const it of preparedItems) {
+        if (!it.itemId) continue;
+        const itemRec = await tx.inventoryItem.findUnique({
+          where: { id: it.itemId },
+          include: { conversions: true },
+        });
+        if (!itemRec || itemRec.itemType === "SERVICE") continue;
+        const targetWhId = it.warehouseId || itemRec.defaultWarehouseId || defaultWh?.id;
+        if (!targetWhId) continue;
+
+        let factor = 1;
+        if (it.unitId && it.unitId !== itemRec.baseUnitId) {
+          const conv = itemRec.conversions.find((c) => c.unitId === it.unitId);
+          if (conv && Number(conv.factorToBase) > 0) factor = Number(conv.factorToBase);
+        }
+        const qtyBase = convertToBaseQty(it.quantity, factor);
+        const stockBal = await tx.stockBalance.findUnique({
+          where: { itemId_warehouseId: { itemId: itemRec.id, warehouseId: targetWhId } },
+          select: { avgUnitCostBase: true },
+        });
+        const unitCostBase =
+          toNum(stockBal?.avgUnitCostBase) > 0
+            ? toNum(stockBal?.avgUnitCostBase)
+            : toNum(itemRec.purchasePrice);
+        await recordStockLayerInTx(tx, {
+          itemId: itemRec.id,
+          warehouseId: targetWhId,
+          enteredQty: it.quantity,
+          enteredUnitId: it.unitId || itemRec.baseUnitId,
+          factorToBase: factor,
+          qtyBase,
+          unitCostBase,
+          movementType: "ADJUSTMENT_IN",
+          referenceType: "SALES_CREDIT_NOTE",
+          referenceId: invoiceNumber,
+          projectId: project.id,
+          costCenterId,
+          date: invDate,
+          notes: `مرتجع مبيعات - ${invoiceNumber}`,
+          postGl: false,
+        });
+        const returnCost = dMul(qtyBase, unitCostBase, 4);
+        it.costOfGoodsSold = returnCost;
+
+        if (returnCost > 0.005) {
+          restockGlLines.push({
+            ...(itemRec.inventoryAccountId
+              ? { accountId: itemRec.inventoryAccountId }
+              : {
+                  accountCode:
+                    itemRec.itemType === "CONSUMABLE"
+                      ? controlAccounts.inventoryInputsAccount || "113201"
+                      : controlAccounts.inventoryAssetAccount || "113101",
+                }),
+            debit: returnCost,
+            projectId: project.id,
+            subProjectId: input.subProjectId ?? null,
+            memo: `إعادة مخزون مرتجع مبيعات ${itemRec.nameAr} (${invoiceNumber})`,
+          });
+          restockGlLines.push({
+            ...(itemRec.cogsAccountId
+              ? { accountId: itemRec.cogsAccountId }
+              : { accountCode: controlAccounts.cogsInventoryAccount || controlAccounts.cogsAccount || "512201" }),
+            credit: returnCost,
+            projectId: project.id,
+            subProjectId: input.subProjectId ?? null,
+            memo: `عكس تكلفة مبيعات ${itemRec.nameAr} (${invoiceNumber})`,
+          });
+        }
+      }
+
+      if (restockGlLines.length >= 2) {
+        const restockJe = await postJournalEntry({
+          tx,
+          date: invDate,
+          costCenterId,
+          reference: `COGS-REV-${invoiceNumber}`,
+          narrationAr: `عكس تكلفة مبيعات لمرتجع المخزون - ${invoiceNumber}`,
+          narrationEn: `Inventory Return COGS Reversal - ${invoiceNumber}`,
+          sourceType: "SALES_INVOICE",
+          projectId: project.id,
+          subProjectId: input.subProjectId ?? null,
+          createdById: input.createdById,
+          status: "POSTED",
+          skipApprovalCheck: true,
+          lines: restockGlLines,
+        });
+        cogsJournalEntryId = restockJe.id;
       }
     }
 
@@ -2116,9 +2384,9 @@ export async function postCustomerReceipt(input: PostCustomerReceiptInput) {
     if (amount <= 0) throw new Error("INVALID_RECEIPT_AMOUNT");
 
     const currency = (input.currency || treasury.currency || "YER").toUpperCase();
-    const rate = await getExchangeRateToYER(tx, currency);
-    const amountYER = dMul(amount, rate, 4);
     const rcpDate = input.date ? new Date(input.date) : new Date();
+    const rate = await getExchangeRateToYER(tx, currency, rcpDate);
+    const amountYER = dMul(amount, rate, 4);
     const voucherNumber = await nextSequenceCode(tx, "receiptVoucher", "RV", rcpDate);
     const controlAccounts = await getControlAccountsTx(tx);
 
@@ -2148,13 +2416,29 @@ export async function postCustomerReceipt(input: PostCustomerReceiptInput) {
       for (const alloc of allocList) {
         const inv = await tx.salesInvoice.findUnique({ where: { id: alloc.invoiceId } });
         if (!inv) throw new Error(`INVOICE_NOT_FOUND:${alloc.invoiceId}`);
+        if (inv.customerId !== customer.id) {
+          throw new Error(`INVOICE_CUSTOMER_MISMATCH: الفاتورة (${inv.invoiceNumber}) لا تخص العميل المحدد.`);
+        }
+        if (
+          inv.status === "VOIDED" ||
+          inv.documentStatus === "VOIDED" ||
+          inv.status === "DRAFT" ||
+          inv.status === "PENDING_APPROVAL"
+        ) {
+          throw new Error(`INVOICE_NOT_POSTED_FOR_RECEIPT: الفاتورة (${inv.invoiceNumber}) غير معتمدة أو ملغاة (${inv.status}).`);
+        }
         projectId = projectId || inv.projectId;
         subProjectId = subProjectId || inv.subProjectId;
         harvestCycleId = harvestCycleId || inv.harvestCycleId;
         const iCurr = (inv.currency || "YER").toUpperCase();
-        const currentInvSpotRate = await getExchangeRateToYER(tx, iCurr);
+        const currentInvSpotRate = await getExchangeRateToYER(tx, iCurr, rcpDate);
         const allocBase = dMul(Number(alloc.amount), rate, 4);
         const amountInInvCurr = currency === iCurr ? Number(alloc.amount) : dDiv(allocBase, currentInvSpotRate, 4);
+        if (amountInInvCurr > dAdd(inv.balanceDue, 0.01, 4)) {
+          throw new Error(
+            `OVERRECEIPT_EXCEEDS_INVOICE_BALANCE: مبلغ التخصيص (${amountInInvCurr}) يتجاوز الرصيد المتبقي على الفاتورة ${inv.invoiceNumber} (${toNum(inv.balanceDue)}).`
+          );
+        }
 
         if (!primaryProcessed) {
           linkedInvCurrency = iCurr;
@@ -2185,7 +2469,7 @@ export async function postCustomerReceipt(input: PostCustomerReceiptInput) {
       }
     }
 
-    const treasuryRate = await getExchangeRateToYER(tx, treasury.currency);
+    const treasuryRate = await getExchangeRateToYER(tx, treasury.currency, rcpDate);
     const amountInTreasuryCurr = dDiv(amountYER, treasuryRate, 4);
     await tx.treasuryAccount.update({
       where: { id: treasury.id },
@@ -2198,7 +2482,7 @@ export async function postCustomerReceipt(input: PostCustomerReceiptInput) {
     const arEffectiveSettlementRate =
       settledInvForeignAmt > 0 ? dDiv(amountYER, settledInvForeignAmt, 6) : rate;
     const realizedFx =
-      input.invoiceId && linkedInvCurrency !== "YER" && Math.abs(arEffectiveSettlementRate - bookedInvRate) > 0.0001
+      allocList.length > 0 && linkedInvCurrency !== "YER" && Math.abs(arEffectiveSettlementRate - bookedInvRate) > 0.0001
         ? computeRealizedFxGainLoss({
             foreignAmount: settledInvForeignAmt,
             bookedRate: bookedInvRate,
@@ -3510,7 +3794,7 @@ export async function createTreasuryAccount(input: CreateTreasuryAccountInput) {
         gatewayProvider: input.gatewayProvider?.trim() || "MANUAL",
         gatewayMerchantId: input.gatewayMerchantId?.trim() || null,
         gatewayEndpointUrl: input.gatewayEndpointUrl?.trim() || null,
-        gatewayCredentialsEnc: input.gatewayCredentialsEnc?.trim() || null,
+        gatewayCredentialsEnc: encryptGatewayCredentials(input.gatewayCredentialsEnc, getActiveTenantId()),
         isSandbox: input.isSandbox !== undefined ? Boolean(input.isSandbox) : true,
       },
       include: { account: true },
@@ -3646,7 +3930,9 @@ export async function updateTreasuryAccount(input: UpdateTreasuryAccountInput) {
         ...(input.gatewayProvider !== undefined ? { gatewayProvider: input.gatewayProvider.trim() } : {}),
         ...(input.gatewayMerchantId !== undefined ? { gatewayMerchantId: input.gatewayMerchantId.trim() || null } : {}),
         ...(input.gatewayEndpointUrl !== undefined ? { gatewayEndpointUrl: input.gatewayEndpointUrl.trim() || null } : {}),
-        ...(input.gatewayCredentialsEnc !== undefined ? { gatewayCredentialsEnc: input.gatewayCredentialsEnc.trim() || null } : {}),
+        ...(input.gatewayCredentialsEnc !== undefined
+          ? { gatewayCredentialsEnc: encryptGatewayCredentials(input.gatewayCredentialsEnc, getActiveTenantId()) }
+          : {}),
         ...(input.isSandbox !== undefined ? { isSandbox: Boolean(input.isSandbox) } : {}),
       },
       include: { account: true },
@@ -4207,11 +4493,11 @@ export async function updateJournalEntry(input: {
         const rate =
           line.exchangeRate && line.exchangeRate > 0
             ? line.exchangeRate
-            : await getExchangeRateToYER(tx, currency);
-        const debitBase = round4(debit * rate);
-        const creditBase = round4(credit * rate);
-        totalDebitBase = round4(totalDebitBase + debitBase);
-        totalCreditBase = round4(totalCreditBase + creditBase);
+            : await getExchangeRateToYER(tx, currency, nextDate);
+        const debitBase = dMul(debit, rate, 4);
+        const creditBase = dMul(credit, rate, 4);
+        totalDebitBase = dAdd(totalDebitBase, debitBase, 4);
+        totalCreditBase = dAdd(totalCreditBase, creditBase, 4);
 
         const resolvedCostCenterId = resolveLineCostCenter({
           line: line.costCenterId,
@@ -4724,7 +5010,54 @@ export async function updateSaleTransactionAtomic(input: {
 
     let nextJournalEntryId = existing.journalEntryId;
     if (financialChanged) {
+      // QAT-CRIT-012: Void linked SalesInvoice/ReceiptVoucher and reverse old direct cash before re-posting
+      const linkedInstallments = await tx.installmentVoucher.findMany({
+        where: { saleTransactionId: existing.id },
+        select: { amountYER: true },
+      });
+      const installmentPaidTotal = linkedInstallments.reduce(
+        (sum, inst) => dAdd(sum, toNum(inst.amountYER), 4),
+        0
+      );
+      const oldDirectCash = Math.max(0, dSub(toNum(existing.creditPaid), installmentPaidTotal, 4));
+
       if (existing.journalEntryId) {
+        const linkedInvoices = await tx.salesInvoice.findMany({
+          where: { journalEntryId: existing.journalEntryId, status: { not: "VOIDED" } },
+          select: { id: true },
+        });
+        const linkedInvIds = linkedInvoices.map((i) => i.id);
+        if (linkedInvIds.length > 0) {
+          const linkedReceipts = await tx.receiptVoucher.findMany({
+            where: { invoiceId: { in: linkedInvIds }, documentStatus: { not: "VOIDED" } },
+            select: { id: true, journalEntryId: true },
+          });
+          for (const rv of linkedReceipts) {
+            if (rv.journalEntryId) {
+              const rJe = await tx.journalEntry.findUnique({
+                where: { id: rv.journalEntryId },
+                select: { status: true, isReversed: true },
+              });
+              if (rJe && rJe.status !== "VOIDED" && !rJe.isReversed) {
+                await reverseJournalEntry({
+                  tx,
+                  journalEntryId: rv.journalEntryId,
+                  createdById: input.createdById,
+                  reason: `إلغاء سند قبض مرتبط بتعديل عملية بيع (${existing.customerName})`,
+                });
+              }
+            }
+            await tx.receiptVoucher.update({
+              where: { id: rv.id },
+              data: { documentStatus: "VOIDED" },
+            });
+          }
+          await tx.salesInvoice.updateMany({
+            where: { id: { in: linkedInvIds } },
+            data: { status: "VOIDED", documentStatus: "VOIDED", balanceDue: 0 },
+          });
+        }
+
         const oldJe = await tx.journalEntry.findUnique({
           where: { id: existing.journalEntryId },
           select: { status: true, isReversed: true },
@@ -4735,6 +5068,22 @@ export async function updateSaleTransactionAtomic(input: {
             journalEntryId: existing.journalEntryId,
             createdById: input.createdById,
             reason: `تعديل عملية بيع (${existing.customerName})`,
+          });
+        }
+      }
+
+      if (oldDirectCash > 0.005) {
+        const oldTreasury = existing.treasuryAccountId
+          ? await tx.treasuryAccount.findUnique({ where: { id: existing.treasuryAccountId } })
+          : await tx.treasuryAccount.findFirst({ where: { isDefaultReceipts: true } });
+        if (oldTreasury) {
+          const oldTrRate = await getExchangeRateToYER(tx, oldTreasury.currency, existing.saleDate);
+          await tx.treasuryAccount.update({
+            where: { id: oldTreasury.id },
+            data: {
+              balance: dSub(oldTreasury.balance, dDiv(oldDirectCash, oldTrRate, 4), 4),
+              balanceYER: dSub(oldTreasury.balanceYER, oldDirectCash, 4),
+            },
           });
         }
       }
@@ -4760,7 +5109,8 @@ export async function updateSaleTransactionAtomic(input: {
         });
         nextJournalEntryId = invRes.journalEntry.id;
 
-        if (nextCredit > 0) {
+        const newDirectCash = Math.max(0, dSub(nextCredit, installmentPaidTotal, 4));
+        if (newDirectCash > 0.005) {
           await postCustomerReceipt({
             tx,
             customerId: customer.id,
@@ -4768,7 +5118,7 @@ export async function updateSaleTransactionAtomic(input: {
             projectId: nextProjectId,
             subProjectId: nextSubProjectId,
             treasuryId: nextTreasuryId,
-            amount: nextCredit,
+            amount: newDirectCash,
             currency: "YER",
             date: new Date(`${nextDate}T10:05:00Z`),
             notes: `تحصيل معدل عند البيع (${nextVoucherNo})`,

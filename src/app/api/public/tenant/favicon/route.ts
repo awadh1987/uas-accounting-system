@@ -12,6 +12,11 @@ import {
 
 export const dynamic = "force-dynamic";
 
+const ASSET_SECURITY_HEADERS: Record<string, string> = {
+  "X-Content-Type-Options": "nosniff",
+  "Content-Security-Policy": "default-src 'none'; sandbox",
+};
+
 function serveFallbackUasFavicon(headers: Record<string, string>) {
   const candidates = ["favicon-32x32.png", "favicon.ico", "uas-logo.png"];
   for (const rel of candidates) {
@@ -24,12 +29,13 @@ function serveFallbackUasFavicon(headers: Record<string, string>) {
         headers: {
           "Content-Type": contentType,
           "Cache-Control": "public, max-age=60, must-revalidate",
+          ...ASSET_SECURITY_HEADERS,
           ...headers,
         },
       });
     }
   }
-  return new NextResponse(null, { status: 404, headers });
+  return new NextResponse(null, { status: 404, headers: { ...ASSET_SECURITY_HEADERS, ...headers } });
 }
 
 function tryServeUrlOrFile(
@@ -48,6 +54,7 @@ function tryServeUrlOrFile(
         headers: {
           "Content-Type": decoded.contentType,
           "Cache-Control": "public, max-age=60, must-revalidate",
+          ...ASSET_SECURITY_HEADERS,
           ...headers,
         },
       });
@@ -56,20 +63,17 @@ function tryServeUrlOrFile(
 
   if (urlValue.startsWith("/api/public/tenant/")) {
     const file = readTenantBrandAssetFile(tenantKey, diskKind);
-    if (file) {
+    if (file && file.contentType !== "image/svg+xml" && file.ext !== "svg") {
       return new NextResponse(new Uint8Array(file.buffer), {
         status: 200,
         headers: {
           "Content-Type": file.contentType,
           "Cache-Control": "public, max-age=60, must-revalidate",
+          ...ASSET_SECURITY_HEADERS,
           ...headers,
         },
       });
     }
-  }
-
-  if (/^https?:\/\//i.test(urlValue)) {
-    return NextResponse.redirect(urlValue, 302);
   }
 
   if (urlValue.startsWith("/")) {
@@ -78,20 +82,21 @@ function tryServeUrlOrFile(
       const buf = fs.readFileSync(pubPath);
       const ext = pubPath.split(".").pop()?.toLowerCase() || "";
       const contentType =
-        ext === "svg"
-          ? "image/svg+xml"
-          : ext === "ico"
+        ext === "ico"
           ? "image/x-icon"
           : ext === "webp"
           ? "image/webp"
           : ext === "jpg" || ext === "jpeg"
           ? "image/jpeg"
+          : ext === "gif"
+          ? "image/gif"
           : "image/png";
       return new NextResponse(buf, {
         status: 200,
         headers: {
           "Content-Type": contentType,
           "Cache-Control": "public, max-age=60, must-revalidate",
+          ...ASSET_SECURITY_HEADERS,
           ...headers,
         },
       });
@@ -125,18 +130,19 @@ export async function GET(req: NextRequest) {
     const customLogo = resolveCustomLogoUrl(profile);
     if (customLogo) {
       const fromDisk = readTenantBrandAssetFile(tenantKey, "favicon") || readTenantBrandAssetFile(tenantKey, "logo");
-      if (fromDisk) {
+      if (fromDisk && fromDisk.contentType !== "image/svg+xml" && fromDisk.ext !== "svg") {
         return new NextResponse(new Uint8Array(fromDisk.buffer), {
           status: 200,
           headers: {
             "Content-Type": fromDisk.contentType,
             "Cache-Control": "public, max-age=60, must-revalidate",
+            ...ASSET_SECURITY_HEADERS,
             ...tenantHeaders,
           },
         });
       }
-      const derived = tryServeUrlOrFile(customLogo, tenantKey, "logo", tenantHeaders);
-      if (derived) return derived;
+      const fromUrl = tryServeUrlOrFile(customLogo, tenantKey, "logo", tenantHeaders);
+      if (fromUrl) return fromUrl;
     }
 
     return serveFallbackUasFavicon(tenantHeaders);

@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { withTenantRoute } from "@/lib/prisma";
+import { authorizeApiAction } from "@/lib/apiHelpers";
+import { checkSlidingWindowRateLimit, extractTrustedClientIp } from "@/lib/rateLimit";
 import { getActiveTenantId } from "@/lib/tenant/tenantContext";
 import { UAS_SUPPORT_CHAPTERS } from "@/lib/uasSupportKnowledge";
 import {
@@ -16,7 +18,21 @@ export const dynamic = "force-dynamic";
 
 export const GET = withTenantRoute(async function GET(req: NextRequest) {
   try {
-    const liveDiagnostics = await collectServerSupportDiagnostics();
+    // QAT-HIGH-009: Require authentication on /api/support/chat & redact sensitive diagnostics for non-SUPER_ADMIN
+    const auth = await authorizeApiAction({}, req, { action: "view" });
+    if (!auth.ok) return auth.response;
+
+    const rawDiagnostics = await collectServerSupportDiagnostics();
+    const liveDiagnostics =
+      auth.actor.userRole === "SUPER_ADMIN"
+        ? rawDiagnostics
+        : {
+            ...rawDiagnostics,
+            license_id: undefined,
+            request_code: undefined,
+            lan_url: undefined,
+            cloud_url: undefined,
+          };
     const q = (req.nextUrl?.searchParams.get("q") || "").trim();
     const langParam = req.nextUrl?.searchParams.get("lang");
     const lang = langParam === "en" || langParam === "ar" ? langParam : undefined;
@@ -51,6 +67,21 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
 export const POST = withTenantRoute(async function POST(req: NextRequest) {
   try {
     const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+    const auth = await authorizeApiAction(body, req, { action: "view" });
+    if (!auth.ok) return auth.response;
+
+    const rl = checkSlidingWindowRateLimit(
+      `support-chat:${auth.actor.userId || extractTrustedClientIp(req)}`,
+      20,
+      15 * 60 * 1000
+    );
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { success: false, error: "تم تجاوز الحد المسموح للاستفسارات مؤقتاً / Rate limit exceeded" },
+        { status: 429 }
+      );
+    }
+
     const query = String(body.query ?? body.message ?? body.prompt ?? "").trim();
     const lang = body.lang === "en" || body.lang === "ar" ? body.lang : undefined;
     const clientDiag =
@@ -71,6 +102,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     const tenantSlug = normalizeMemoryTenantSlug(getActiveTenantId());
     const activeMemories = retrieveServerCopilotMemories({
       tenantSlug,
+      userId: auth.actor.userId ?? undefined,
       query,
       limit: 5,
     });

@@ -18,7 +18,10 @@ export function proxy(request: NextRequest) {
       }
     );
   }
-  const corsHeaders = isApiRoute ? buildCorsHeaders(request.headers.get("origin")) : {};
+  const forwardedHost = request.headers.get("x-forwarded-host") || request.headers.get("host");
+  const corsHeaders = isApiRoute
+    ? buildCorsHeaders(request.headers.get("origin"), forwardedHost)
+    : {};
   const resolvedSlug =
     extractSubdomainSlugFromHost(request.headers.get("x-forwarded-host")) ||
     extractSubdomainSlugFromHost(request.headers.get("host"));
@@ -28,10 +31,22 @@ export function proxy(request: NextRequest) {
   }
 
   const requestHeaders = new Headers(request.headers);
+  // Always strip spoofable client-supplied internal auth/identity headers.
+  requestHeaders.delete("x-uas-resolved-tenant");
+  requestHeaders.delete("x-uas-user-id");
+  requestHeaders.delete("x-uas-role");
+  requestHeaders.delete("x-uas-user-display");
+  requestHeaders.delete("x-uas-session-tenant");
+
   if (resolvedSlug) {
     // Authoritatively bind subdomain slug from Host/X-Forwarded-Host so spoofed client headers cannot override it.
     requestHeaders.set("x-uas-resolved-tenant", resolvedSlug);
     requestHeaders.set("x-uas-tenant-id", resolvedSlug);
+  } else {
+    // On apex host, strip tenant-override headers so external callers cannot redirect requests to another tenant DB.
+    requestHeaders.delete("x-uas-tenant-id");
+    requestHeaders.delete("x-tenant-id");
+    requestHeaders.delete("x-uas-company-id");
   }
 
   const response = NextResponse.next({

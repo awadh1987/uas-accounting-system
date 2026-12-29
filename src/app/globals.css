@@ -6,6 +6,7 @@
   --bg-primary: #f2f8f5;
   --bg-elevated: #e6f4ec;
   --bg-card: #ffffff;
+  --surface-slate-abyss: #0b1120;
   --surface-slate-deep: #0f172a;
   --surface-slate-elevated: #1e293b;
   --text-primary: #0f172a;
@@ -132,6 +133,7 @@ body.theme-light {
   --bg-primary: #f2f8f5;
   --bg-elevated: #e8f4ee;
   --bg-card: #ffffff;
+  --surface-slate-abyss: #0b1120;
   --surface-slate-deep: #0f172a;
   --surface-slate-elevated: #1e293b;
   --text-primary: #0f172a;
@@ -163,6 +165,7 @@ body.theme-emerald {
   --bg-primary: #eef7f3;
   --bg-elevated: #e2f4ec;
   --bg-card: #ffffff;
+  --surface-slate-abyss: #0b1120;
   --surface-slate-deep: #0f172a;
   --surface-slate-elevated: #1e293b;
   --text-primary: #0f172a;
@@ -889,4 +892,10 @@ body.mobile-simulator-active #erpAppFrame {
   .sm-modal-pop {
     animation: none !important;
   }
+}
+
+/* QAT-MED-018: WCAG 2.1 accessible keyboard focus indicator */
+:where(button, a, input, select, textarea, [role="button"], [tabindex]:not([tabindex="-1"])):focus-visible {
+  outline: 2px solid #10b981;
+  outline-offset: 2px;
 }

@@ -100,8 +100,15 @@ export function MultiCurrencyFxPanel({
   }, []);
 
   useEffect(() => {
-    loadCurrencies();
-    loadRevaluationPreview();
+    let active = true;
+    queueMicrotask(() => {
+      if (!active) return;
+      loadCurrencies();
+      loadRevaluationPreview();
+    });
+    return () => {
+      active = false;
+    };
   }, [loadCurrencies, loadRevaluationPreview]);
 
   async function handleSaveCurrencyOrRate(e: React.FormEvent) {

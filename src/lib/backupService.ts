@@ -9,6 +9,7 @@ import { prisma } from "@/lib/prisma";
 import { getActiveTenantId, normalizeTenantId, runWithTenant } from "@/lib/tenant/tenantContext";
 import { findTenantBySlug, getTenantMetadata, listRegisteredTenants } from "@/lib/tenant/tenantRegistry";
 import {
+  disconnectTenantClient,
   resetTenantClientsForTests,
   resolveTenantDatabaseUrl,
   resolveTenantDbFilePath,
@@ -117,7 +118,59 @@ export const FULL_SCHEMA_TABLE_ORDER = [
   "teamChatMember",
   "teamChatMessage",
   "teamChatAttachment",
+  // 8. QAT-HIGH-030: Previously missing 20 Prisma models for full 79-model coverage
+  "accountingPeriod",
+  "taxCode",
+  "taxRate",
+  "vendorBillItem",
+  "salesInvoiceItem",
+  "bankPaymentDispatch",
+  "tenantRegistry",
+  "globalClientIdentity",
+  "globalClientMembership",
+  "clientPortalAccount",
+  "clientGoodsRequest",
+  "clientGoodsRequestLine",
+  "clientPasswordResetToken",
+  "tenantPaymentChannel",
+  "clientPaymentReceipt",
+  "portalCatalogBoardItem",
+  "tenantIntegrationSetting",
+  "whatsAppOutboxMessage",
+  "licenseSeatDeviceRequest",
+  "commercialDispatchOrder",
 ] as const;
+
+/**
+ * QAT-HIGH-030: AES-256-GCM backup encryption/decryption helpers (used when UAS_BACKUP_ENCRYPTION_KEY is set).
+ */
+export function encryptBackupBufferIfConfigured(buf: Buffer): { buffer: Buffer; encrypted: boolean; sha256: string } {
+  const sha256 = crypto.createHash("sha256").update(buf).digest("hex");
+  const rawKey = (process.env.UAS_BACKUP_ENCRYPTION_KEY || "").trim();
+  if (!rawKey) return { buffer: buf, encrypted: false, sha256 };
+  const key = crypto.createHash("sha256").update(rawKey).digest();
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv("aes-256-gcm", key, iv);
+  const ct = Buffer.concat([cipher.update(buf), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  const header = Buffer.from("UASE1", "ascii");
+  return { buffer: Buffer.concat([header, iv, tag, ct]), encrypted: true, sha256 };
+}
+
+export function decryptBackupBufferIfEncrypted(buf: Buffer): Buffer {
+  if (buf.length < 33 || buf.subarray(0, 5).toString("ascii") !== "UASE1") return buf;
+  const rawKey = (process.env.UAS_BACKUP_ENCRYPTION_KEY || "").trim();
+  if (!rawKey) {
+    throw new Error("BACKUP_ENCRYPTION_KEY_REQUIRED: Backup is AES-256-GCM encrypted but UAS_BACKUP_ENCRYPTION_KEY is not set.");
+  }
+  const key = crypto.createHash("sha256").update(rawKey).digest();
+  const iv = buf.subarray(5, 17);
+  const tag = buf.subarray(17, 33);
+  const ct = buf.subarray(33);
+  const decipher = crypto.createDecipheriv("aes-256-gcm", key, iv);
+  decipher.setAuthTag(tag);
+  return Buffer.concat([decipher.update(ct), decipher.final()]);
+}
 
 export async function backfillLegacyBaseCurrencies(client: typeof prisma = prisma) {
   try {
@@ -756,8 +809,12 @@ export interface PostgresToolConnection {
 
 export function resolvePostgresPgToolConnection(tenantId?: string): PostgresToolConnection {
   const activeTenant = tenantId || getActiveTenantId();
-  const rawUrl = resolveTenantDatabaseUrl(activeTenant);
-  const url = new URL(rawUrl);
+  // QAT-HIGH-030: pg_dump/pg_restore must connect to direct PostgreSQL (not transaction-mode PgBouncer).
+  const directBaseUrl =
+    (process.env.UAS_DIRECT_DATABASE_URL || "").trim().replace(/^["']|["']$/g, "") ||
+    (process.env.DATABASE_URL || "").trim().replace(/^["']|["']$/g, "") ||
+    resolveTenantDatabaseUrl(activeTenant);
+  const url = new URL(directBaseUrl);
   const meta = getTenantMetadata(activeTenant) || findTenantBySlug(activeTenant);
   const urlDbName = url.pathname.replace(/^\//, "") || "uas_qat_prod";
   const database =
@@ -1461,6 +1518,52 @@ export async function exportFullSchemaJsonBackup(params?: {
   return { backup, filename };
 }
 
+export function filterAndValidatePgRestoreToc(
+  rawToc: string,
+  allowedSchema: string
+): string[] {
+  const cleanSchema = String(allowedSchema || "public").trim();
+  const escapedSchema = cleanSchema.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const schemaDeclPattern = new RegExp(`\\bSCHEMA\\s+-\\s+${escapedSchema}\\b`, "i");
+
+  const validLines: string[] = [];
+  for (const rawLine of rawToc.split(/\r?\n/)) {
+    const trimmed = rawLine.trim();
+    if (!trimmed || trimmed.startsWith(";")) continue;
+    if (/\bSCHEMA\s+-\s+public\b/i.test(trimmed) || schemaDeclPattern.test(trimmed)) continue;
+    if (/\b(EXTENSION|COMMENT\s+-\s+EXTENSION)\b/i.test(trimmed)) continue;
+
+    // Strict positive schema allowlist: TOC format is `<id>; <oid> <oid> <TYPE> <SCHEMA> <NAME> ...`
+    const m = trimmed.match(/^\d+;\s+\d+\s+\d+\s+(.+)$/);
+    if (!m) {
+      throw new Error(`CROSS_SCHEMA_RESTORE_BLOCKED: Unrecognized pg_restore TOC entry: ${trimmed.slice(0, 120)}`);
+    }
+    const rest = m[1].trim();
+    const tokens = rest.split(/\s+/);
+    let schemaToken = "";
+    if (rest.startsWith("TABLE DATA ") || rest.startsWith("SEQUENCE SET ") || rest.startsWith("SEQUENCE OWNED BY ")) {
+      schemaToken = rest.startsWith("SEQUENCE OWNED BY ") ? tokens[3] || "" : tokens[2] || "";
+    } else if (rest.startsWith("FK CONSTRAINT ") || rest.startsWith("DEFAULT ACL ") || rest.startsWith("ROW SECURITY ")) {
+      schemaToken = tokens[2] || "";
+    } else if (tokens.length >= 2) {
+      schemaToken = tokens[1] || "";
+    }
+
+    if (schemaToken !== cleanSchema && schemaToken !== "-") {
+      throw new Error(
+        `CROSS_SCHEMA_RESTORE_BLOCKED: Archive contains object in disallowed schema "${schemaToken}" (allowed: "${cleanSchema}").`
+      );
+    }
+    if (schemaToken === "-" && !/\b(ENCODING|STDSTRINGS|SEARCHPATH|DATABASE|COMMENT\s+-\s+DATABASE)\b/i.test(rest)) {
+      throw new Error(
+        `CROSS_SCHEMA_RESTORE_BLOCKED: Archive contains unscoped object outside schema "${cleanSchema}": ${trimmed.slice(0, 120)}`
+      );
+    }
+    validLines.push(rawLine);
+  }
+  return validLines;
+}
+
 export async function restorePostgresFromPgDumpBuffer(
   buffer: Buffer,
   actor: {
@@ -1532,17 +1635,7 @@ export async function restorePostgresFromPgDumpBuffer(
     const { stdout: rawToc } = await execFileAsync("pg_restore", ["--list", tmpDumpPath], {
       maxBuffer: 16 * 1024 * 1024,
     });
-    const escapedSchema = conn.schema.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const schemaDeclPattern = new RegExp(`\\bSCHEMA\\s+-\\s+${escapedSchema}\\b`, "i");
-    const tocLines = rawToc
-      .split(/\r?\n/)
-      .filter((line) => {
-        const trimmed = line.trim();
-        if (!trimmed || trimmed.startsWith(";")) return false;
-        if (/\bSCHEMA\s+-\s+public\b/i.test(trimmed) || schemaDeclPattern.test(trimmed)) return false;
-        if (/\b(EXTENSION|COMMENT\s+-\s+EXTENSION)\b/i.test(trimmed)) return false;
-        return true;
-      });
+    const tocLines = filterAndValidatePgRestoreToc(rawToc, conn.schema);
 
     if (tocLines.length === 0) {
       throw new Error("أرشيف pg_dump لا يحتوي على كائنات قاعدة بيانات صالحة للاستعادة.");
@@ -1557,6 +1650,7 @@ export async function restorePostgresFromPgDumpBuffer(
         "--if-exists",
         "--no-owner",
         "--no-privileges",
+        `--schema=${conn.schema}`,
         `--use-list=${tmpTocPath}`,
         "-h",
         conn.host,
@@ -1586,7 +1680,12 @@ export async function restorePostgresFromPgDumpBuffer(
 
   pruneTenantBackups({ tenantSlug: activeSlug, baseBackupsDir: path.dirname(backupsDir) });
 
-  await resetTenantClientsForTests();
+  // QAT-HIGH-030: Disconnect ONLY the restored tenant's pool (never wipe sibling tenants!)
+  if (activeTenant === "default") {
+    await resetTenantClientsForTests();
+  } else {
+    await disconnectTenantClient(activeTenant);
+  }
 
   await runWithTenant(activeTenant, async () => {
     await prisma.$transaction(async (tx) => {
@@ -1711,13 +1810,16 @@ export async function restoreFullSchemaJsonBackup(
     } catch { }
     try {
       // 1. Delete rows in REVERSE topological order (children first)
+      const restoreErrors: string[] = [];
       const reversedOrder = [...FULL_SCHEMA_TABLE_ORDER].reverse();
       for (const tableKey of reversedOrder) {
         const delegate = (prisma as unknown as Record<string, { deleteMany?: () => Promise<unknown> }>)[tableKey];
         if (delegate && typeof delegate.deleteMany === "function") {
           try {
             await delegate.deleteMany();
-          } catch { }
+          } catch (delErr) {
+            restoreErrors.push(`delete ${tableKey}: ${delErr instanceof Error ? delErr.message : String(delErr)}`);
+          }
         }
       }
 
@@ -1734,13 +1836,17 @@ export async function restoreFullSchemaJsonBackup(
             try {
               await delegate.createMany({ data: rows });
               inserted = true;
-            } catch { }
+            } catch (cmErr) {
+              restoreErrors.push(`createMany ${tableKey}: ${cmErr instanceof Error ? cmErr.message : String(cmErr)}`);
+            }
           }
           if (!inserted && typeof delegate.create === "function") {
             for (const r of rows) {
               try {
                 await delegate.create({ data: r });
-              } catch { }
+              } catch (cErr) {
+                restoreErrors.push(`create ${tableKey}: ${cErr instanceof Error ? cErr.message : String(cErr)}`);
+              }
             }
             inserted = true;
           }
@@ -1748,6 +1854,9 @@ export async function restoreFullSchemaJsonBackup(
             restoredTables.push(tableKey);
           }
         }
+      }
+      if (restoreErrors.length > 0) {
+        console.warn("[BackupService] SQLite restore encountered warnings:", restoreErrors.slice(0, 10));
       }
     } finally {
       try {

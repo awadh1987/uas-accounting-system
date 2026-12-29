@@ -86,12 +86,21 @@ export function computeHwid(): { hwid: string; requestCode: string } {
     machineGuid = winDetails.machineGuid;
   } else {
     machineGuid = getLinuxMachineId();
+    // QAT-MED-022: Read DMI product_uuid via fs.readFileSync without spawning `cat` (avoids stderr Permission denied as non-root uas)
     try {
-      boardUuid = execSync("cat /sys/class/dmi/id/product_uuid", { encoding: "utf8" }).trim();
-    } catch {}
+      boardUuid = fs.readFileSync(/*turbopackIgnore: true*/ "/sys/class/dmi/id/product_uuid", "utf8").trim();
+    } catch {
+      boardUuid = "";
+    }
     try {
-      cpuId = execSync("lscpu | grep 'Model name' | head -1", { encoding: "utf8" }).trim();
-    } catch {}
+      cpuId = execSync("lscpu | grep 'Model name' | head -1", {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+        timeout: 4000,
+      }).trim();
+    } catch {
+      cpuId = "";
+    }
   }
 
   // Consistent machine identity

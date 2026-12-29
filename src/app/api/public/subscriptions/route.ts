@@ -39,9 +39,7 @@ export async function POST(req: NextRequest) {
     }
     const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
     const str = (v: unknown) => (typeof v === "string" ? v : "");
-    const rawAmount = body.payment_amount ?? body.amount;
-    const paymentAmount =
-      typeof rawAmount === "number" && Number.isFinite(rawAmount) && rawAmount > 0 ? rawAmount : undefined;
+    // QAT-HIGH-005: Never accept client-supplied payment_amount / amount; pricing is strictly server-derived.
     const rawSectors =
       body.selected_sectors !== undefined
         ? body.selected_sectors
@@ -71,7 +69,6 @@ export async function POST(req: NextRequest) {
       adminEmail: str(body.adminEmail) || str(body.email),
       adminName: str(body.adminName) || str(body.owner_name),
       adminPassword: str(body.adminPassword) || str(body.password),
-      paymentAmount,
       selectedSectors,
     });
     let current = result.order;

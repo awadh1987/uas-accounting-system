@@ -972,23 +972,40 @@ export async function downloadUasDocumentHtml(
   const enrichedSpec = await prepareSpecWithEmbeddedLogo(spec);
   const html = buildUasPrintHtml(enrichedSpec);
   const filename = `${buildUasPrintJobTitle(enrichedSpec)}.html`;
+  let url = "";
+  let a: HTMLAnchorElement | null = null;
   try {
     const blob = new Blob(["\ufeff", html], { type: "text/html;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
+    url = URL.createObjectURL(blob);
+    a = document.createElement("a");
     a.href = url;
     a.download = filename;
     document.body.appendChild(a);
     a.click();
-    setTimeout(() => {
-      a.remove();
-      URL.revokeObjectURL(url);
-    }, 1000);
     return { ok: true, filename };
   } catch {
     return { ok: false, filename };
+  } finally {
+    const anchorToRemove = a;
+    const urlToRevoke = url;
+    setTimeout(() => {
+      try {
+        anchorToRemove?.remove();
+      } catch {
+        // ignore
+      }
+      if (urlToRevoke) {
+        try {
+          URL.revokeObjectURL(urlToRevoke);
+        } catch {
+          // ignore
+        }
+      }
+    }, 1000);
   }
 }
+
+let activeNativePrintCleanupTimer: ReturnType<typeof setTimeout> | null = null;
 
 /**
  * Dispatches the clean light-mode document to the native print / Save-as-PDF spooler
@@ -1006,6 +1023,10 @@ export async function printUasDocument(spec: UasPrintDocumentSpec): Promise<{ ok
   // Android Capacitor APK: inject an isolated light-mode print portal so Android PrintManager
   // captures ONLY the pure light-mode accounting document (never dark UI or AI Copilot).
   if (isCapacitorNative()) {
+    if (activeNativePrintCleanupTimer) {
+      clearTimeout(activeNativePrintCleanupTimer);
+      activeNativePrintCleanupTimer = null;
+    }
     const portalId = "uas-clean-print-portal";
     const styleId = "uas-clean-print-portal-style";
     document.getElementById(portalId)?.remove();
@@ -1030,17 +1051,19 @@ export async function printUasDocument(spec: UasPrintDocumentSpec): Promise<{ ok
     document.body.appendChild(portal);
 
     const res = await triggerNativePrint({ title: jobTitle });
-    setTimeout(() => {
+    activeNativePrintCleanupTimer = setTimeout(() => {
       document.getElementById(portalId)?.remove();
       document.getElementById(styleId)?.remove();
+      activeNativePrintCleanupTimer = null;
     }, 2500);
     return { ok: res.ok, method: res.method };
   }
 
-  // Windows Desktop (UAS.exe) & Web (qat.world): isolated hidden iframe print
+  // Windows Desktop (UAS.exe) & Web (qat.world): isolated hidden sandboxed iframe print
   return new Promise((resolve) => {
     const iframe = document.createElement("iframe");
     iframe.setAttribute("aria-hidden", "true");
+    iframe.setAttribute("sandbox", "allow-modals allow-same-origin");
     iframe.style.position = "fixed";
     iframe.style.right = "-9999px";
     iframe.style.bottom = "0";
@@ -1064,16 +1087,27 @@ export async function printUasDocument(spec: UasPrintDocumentSpec): Promise<{ ok
     const prevTitle = document.title;
     document.title = jobTitle;
 
+    let cleaned = false;
+    let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
     const cleanup = () => {
+      if (cleaned) return;
+      cleaned = true;
+      if (fallbackTimer) clearTimeout(fallbackTimer);
       document.title = prevTitle;
       setTimeout(() => iframe.remove(), 600);
     };
+
+    try {
+      win.addEventListener("afterprint", cleanup, { once: true });
+    } catch {
+      // ignore if browser blocks listener
+    }
 
     setTimeout(() => {
       try {
         win.focus();
         win.print();
-        cleanup();
+        fallbackTimer = setTimeout(cleanup, 1500);
         resolve({ ok: true, method: "isolated_iframe_print" });
       } catch {
         cleanup();

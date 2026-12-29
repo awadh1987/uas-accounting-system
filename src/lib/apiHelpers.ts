@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { defaultPrisma, prisma } from "@/lib/prisma";
 import { getActiveTenantId, normalizeTenantId } from "@/lib/tenant/tenantContext";
 import {
+  canAccessModule,
   canApprove,
   canCreate,
   canDeleteVoid,
@@ -23,6 +24,7 @@ import {
   isUserSessionRevoked,
 } from "@/lib/controlPanel/governanceStore";
 import { buildCorsHeaders, corsOptionsResponse } from "@/lib/cors";
+import { extractTrustedClientIp } from "@/lib/rateLimit";
 import type { UasUser, UserRole } from "@/types/uas";
 
 export { buildCorsHeaders, corsOptionsResponse };
@@ -78,20 +80,11 @@ const USER_AUTH_SELECT = {
   assignedProjects: true,
 } as const;
 
-function safeDecodeHeaderValue(raw?: string | null): string | undefined {
-  const trimmed = raw?.trim();
-  if (!trimmed) return undefined;
-  try {
-    return decodeURIComponent(trimmed);
-  } catch {
-    return trimmed;
-  }
-}
-
 export function extractActor(
-  body: Record<string, unknown>,
+  _body: Record<string, unknown>,
   req?: NextRequest
 ): ResolvedActor {
+  void _body;
   const session = extractSessionTokenFromRequest(req);
   if (session.payload) {
     const role = normalizeRole(session.payload.role);
@@ -106,50 +99,13 @@ export function extractActor(
       authenticated: true,
     };
   }
-  if (session.hadInvalidToken) {
-    return {
-      userId: null,
-      userDisplay: "غير مصرح",
-      userRole: "EXTERNAL_AUDITOR",
-      sessionVerified: false,
-      authenticated: false,
-      invalidToken: true,
-    };
-  }
-
-  const actor = (body?.actor as ActorPayload | undefined) || {};
-  const headerUserId = req?.headers.get("x-uas-user-id")?.trim() || undefined;
-  const headerRole = req?.headers.get("x-uas-role")?.trim() || undefined;
-  const headerDisplay = safeDecodeHeaderValue(req?.headers.get("x-uas-user-display"));
-
-  const rawBodyUserId =
-    typeof actor.userId === "string"
-      ? actor.userId.trim()
-      : typeof body?.userId === "string"
-        ? body.userId.trim()
-        : undefined;
-
-  const userId = rawBodyUserId || headerUserId || null;
-  const rawClaimedRole =
-    actor.userRole ||
-    actor.role ||
-    (typeof body?.userRole === "string" ? body.userRole : undefined) ||
-    headerRole ||
-    undefined;
-
-  const claimedRole = rawClaimedRole ? normalizeRole(rawClaimedRole) : undefined;
-  const userRole: UserRole = userId && claimedRole ? claimedRole : "EXTERNAL_AUDITOR";
-
   return {
-    userId,
-    userDisplay:
-      actor.userDisplay ||
-      headerDisplay ||
-      (userId ? `مستخدم (${userId})` : "غير مصرح"),
-    userRole,
-    claimedRole,
+    userId: null,
+    userDisplay: "غير مصرح",
+    userRole: "EXTERNAL_AUDITOR",
     sessionVerified: false,
     authenticated: false,
+    invalidToken: session.hadInvalidToken,
   };
 }
 
@@ -158,7 +114,7 @@ export async function resolveVerifiedActor(
   req?: NextRequest
 ): Promise<ResolvedActor> {
   const actor = extractActor(body, req);
-  if (actor.invalidToken || !actor.userId) {
+  if (!actor.sessionVerified || actor.invalidToken || !actor.userId) {
     return {
       userId: null,
       userDisplay: actor.userDisplay || "غير مصرح",
@@ -526,7 +482,7 @@ export async function authorizeApiAction(
     };
   }
 
-  if (!actor.authenticated || !actor.userId || !actor.user) {
+  if (!actor.authenticated || !actor.sessionVerified || !actor.userId || !actor.user) {
     return {
       ok: false,
       response: unauthorizedError(),
@@ -567,8 +523,7 @@ export async function authorizeApiAction(
     try {
       const runtimeConfig = getRuntimeConfig();
       const seatToken = req.headers.get("x-uas-seat-token") || undefined;
-      const clientIp =
-        req.headers.get("x-forwarded-for") || req.headers.get("x-real-ip") || "local";
+      const clientIp = extractTrustedClientIp(req) || "local";
       const deviceName = req.headers.get("x-uas-device-name") || undefined;
       const guard = await checkLicenseAndClock(runtimeConfig.mode, seatToken, clientIp, deviceName);
       if (!guard.allowed) {
@@ -600,6 +555,14 @@ export async function authorizeApiAction(
   }
 
   const target = actor.user;
+
+  // QAT-HIGH-008: Enforce module-level RBAC for ALL actions including "view" and omitted action
+  if (check.moduleId && !canAccessModule(target, check.moduleId)) {
+    return {
+      ok: false,
+      response: forbiddenError("⛔ ليس لديك صلاحية الوصول إلى هذا القسم"),
+    };
+  }
 
   if (check.action && check.action !== "view" && isReadOnly(target)) {
     return {

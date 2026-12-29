@@ -42,6 +42,7 @@ import type { VisionSourceAttachment } from "./copilotVisionTypes";
 import {
   canCreate,
   canLockPeriod,
+  canManageTreasury,
   canPostLedger,
   isReadOnly,
   normalizeRole,
@@ -329,6 +330,18 @@ export async function executeConfirmedAiAction(input: {
         summaryEn: `⛔ RBAC Blocked: Cleanup of dummy/test projects requires SUPER_ADMIN or PROJECT_MANAGER (role: ${role}).`,
       };
     }
+  } else if (op === "TREASURY_TRANSFER") {
+    // QAT-HIGH-023: Enforce canManageTreasury (NOT canCreate on "treasury") to block privilege escalation
+    if (!canManageTreasury(targetUser)) {
+      return {
+        ok: false,
+        status: 403,
+        code: "RBAC_FORBIDDEN",
+        executed_by_ai: false,
+        summaryAr: `⛔ غير مصرح: التحويل بين الخزائن محصور بالإدارة المالية (دورك: ${role}).`,
+        summaryEn: `⛔ RBAC Blocked: Treasury transfers require treasury management permission (role: ${role}).`,
+      };
+    }
   } else if (op === "TOGGLE_PERIOD_LOCK") {
     if (!canLockPeriod(targetUser)) {
       return {
@@ -349,6 +362,50 @@ export async function executeConfirmedAiAction(input: {
       summaryAr: `⛔ غير مصرح: دورك الحالي (${role}) لا يملك صلاحية الترحيل في قسم (${requiredModule}).`,
       summaryEn: `⛔ RBAC Blocked: Role (${role}) does not have create permission in '${requiredModule}'.`,
     };
+  }
+
+  // QAT-HIGH-023: Enforce closed fiscal year lock BEFORE ALL financial AI action branches
+  const financialWriteOps = new Set([
+    "RECORD_SALE",
+    "RECORD_EXPENSE",
+    "RECORD_WORKER_WAGE",
+    "TREASURY_TRANSFER",
+  ]);
+  if (financialWriteOps.has(op)) {
+    const p = confirmationCard.executionPayload || {};
+    const actionDateStr = String(p.date || confirmationCard.date || new Date().toISOString().slice(0, 10));
+    const parsedActionDate = new Date(actionDateStr);
+    if (!Number.isNaN(parsedActionDate.getTime())) {
+      try {
+        await assertDateNotInClosedFiscalYear(prisma, parsedActionDate);
+      } catch {
+        return {
+          ok: false,
+          status: 400,
+          code: "FISCAL_YEAR_CLOSED",
+          executed_by_ai: false,
+          summaryAr: `⛔ لا يمكن ترحيل العملية: السنة المالية لتاريخ (${actionDateStr}) مغلقة ومقفلة بالكامل.`,
+          summaryEn: `⛔ Transaction blocked: Fiscal year for date (${actionDateStr}) is closed and locked.`,
+        };
+      }
+    }
+    const estAmount = Number(
+      p.amount ?? p.totalAmount ?? confirmationCard.totalDebit ?? (Number(p.bundles || 0) * Number(p.price || 0))
+    );
+    const earlyRule = await findMatchingApprovalRule(
+      { module: requiredModule.toUpperCase(), actionType: op === "TREASURY_TRANSFER" ? "TREASURY_TRANSFER" : "GL_POSTING", amountBase: estAmount },
+      prisma
+    );
+    if (earlyRule) {
+      return {
+        ok: false,
+        status: 403,
+        code: "APPROVAL_REQUIRED",
+        executed_by_ai: false,
+        summaryAr: `⏳ تتطلب هذه العملية (${op}) اعتماداً إدارياً مسبقاً حسب سياسة الصلاحيات (${earlyRule.requiredRole}). يرجى إرسالها عبر الشاشة المالية للمراجعة.`,
+        summaryEn: `⏳ Approval required for ${op} under rule (${earlyRule.requiredRole}). Submit via the accounting screen for review.`,
+      };
+    }
   }
 
   // 0. Master & Operational AI Actions (Create Customer, Create Vendor, Create Project, Export Client Report)

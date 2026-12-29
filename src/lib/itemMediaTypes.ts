@@ -53,7 +53,7 @@ export function isSafeItemMediaUrl(raw: unknown): string | null {
   if (!trimmed) return null;
   if (
     trimmed.startsWith("/api/public/item-image/") ||
-    trimmed.startsWith("/api/v1/media/") ||
+    trimmed.startsWith("/api/items/") ||
     /^https?:\/\/[^\s"'<>]+$/i.test(trimmed)
   ) {
     return trimmed.slice(0, 600);
@@ -127,8 +127,8 @@ export function normalizeMediaGallery(raw: unknown): ItemMediaEntry[] {
         : undefined;
     const originalSizeBytes =
       typeof rec.originalSizeBytes === "number" &&
-      Number.isFinite(rec.originalSizeBytes) &&
-      rec.originalSizeBytes >= 0
+        Number.isFinite(rec.originalSizeBytes) &&
+        rec.originalSizeBytes >= 0
         ? Math.floor(rec.originalSizeBytes)
         : undefined;
     const compressionProfile =
@@ -336,9 +336,9 @@ export function formatCompressionSummary(meta: {
       : "";
   const savingsPct =
     meta.originalSizeBytes &&
-    meta.sizeBytes &&
-    meta.originalSizeBytes > meta.sizeBytes &&
-    meta.originalSizeBytes > 0
+      meta.sizeBytes &&
+      meta.originalSizeBytes > meta.sizeBytes &&
+      meta.originalSizeBytes > 0
       ? Math.round(((meta.originalSizeBytes - meta.sizeBytes) / meta.originalSizeBytes) * 100)
       : null;
   const tier =

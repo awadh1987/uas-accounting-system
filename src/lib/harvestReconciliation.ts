@@ -304,6 +304,23 @@ export function evaluateSaleAgainstHarvestStock(params: {
   });
 
   if (relevantBatches.length === 0) {
+    // QAT-MED-012: If the same project+harvest already tracks OTHER grades/batches,
+    // selling an untracked grade must block (available = 0) instead of bypassing stock guard!
+    const harvestHasAnyBatches = params.batches.some(
+      (b) =>
+        b.projectId === params.projectId &&
+        normalizeReconciliationText(b.harvest) === targetHarvest
+    );
+    if (harvestHasAnyBatches) {
+      const reqBundles = Math.max(0, Math.round(Number(params.requestedBundles) || 0));
+      return {
+        hasTrackedBatches: true,
+        availableBundles: 0,
+        requestedBundles: reqBundles,
+        shortageBundles: reqBundles,
+        withinStock: reqBundles === 0,
+      };
+    }
     return {
       hasTrackedBatches: false,
       availableBundles: 0,

@@ -11,8 +11,10 @@ import {
 } from "@/lib/accountingSettings";
 import {
   createHierarchicalAccount,
+  getExchangeRateToYER,
   postJournalEntry,
 } from "@/lib/accounting/ledgerService";
+import { dAdd, dMul, dSub } from "@/lib/decimalMath";
 import {
   computeUnrealizedFxRevaluation,
   type FxOpenPosition,
@@ -20,8 +22,31 @@ import {
 
 export const dynamic = "force-dynamic";
 
-async function collectOpenFxPositions(spotRatesOverride?: Record<string, number>): Promise<FxOpenPosition[]> {
-  const lines = await prisma.journalEntryLine.findMany({
+type FxDbClient = typeof prisma | Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
+
+async function collectOpenFxPositions(
+  client: FxDbClient,
+  revalDate: Date,
+  spotRatesOverride?: Record<string, number>
+): Promise<FxOpenPosition[]> {
+  // QAT-CRIT-018: Anchor FX revaluation to the latest POSTED OPENING entry on or before revalDate
+  // and filter date <= revalDate to prevent 2x double-counting across rolled-over fiscal years.
+  const latestOpening = await client.journalEntry.findFirst({
+    where: {
+      status: "POSTED",
+      documentStatus: "POSTED",
+      entryType: "OPENING",
+      date: { lte: revalDate },
+    },
+    orderBy: [{ date: "desc" }, { createdAt: "desc" }],
+    select: { id: true, date: true },
+  });
+
+  const dateFilter = latestOpening
+    ? { gte: latestOpening.date, lte: revalDate }
+    : { lte: revalDate };
+
+  const lines = await client.journalEntryLine.findMany({
     where: {
       OR: [
         { currencyCode: { not: "YER" } },
@@ -31,22 +56,30 @@ async function collectOpenFxPositions(spotRatesOverride?: Record<string, number>
         status: "POSTED",
         documentStatus: "POSTED",
         entryType: { not: "YEAR_END_CLOSING" },
+        date: dateFilter,
+        ...(latestOpening
+          ? {
+              NOT: {
+                AND: [
+                  { entryType: "OPENING" },
+                  { id: { not: latestOpening.id } },
+                ],
+              },
+            }
+          : {}),
       },
     },
     include: { account: true },
   });
 
-  // Load latest spot rates per currency
-  const latestRates = await prisma.exchangeRate.findMany({
-    orderBy: { rateDate: "desc" },
-  });
   const spotMap: Record<string, number> = {};
-  for (const r of latestRates) {
-    if (spotMap[r.currencyCode] === undefined) spotMap[r.currencyCode] = Number(r.midRate);
+  const distinctCurrencies = new Set<string>();
+  for (const l of lines) {
+    const c = (l.currencyCode || l.currency || "YER").toUpperCase();
+    if (c !== "YER") distinctCurrencies.add(c);
   }
-  const legacyRates = await prisma.currencyRate.findMany();
-  for (const lr of legacyRates) {
-    if (spotMap[lr.currencyCode] === undefined) spotMap[lr.currencyCode] = Number(lr.rateToYER);
+  for (const cur of distinctCurrencies) {
+    spotMap[cur] = await getExchangeRateToYER(client, cur, revalDate);
   }
   if (spotRatesOverride) {
     for (const [code, val] of Object.entries(spotRatesOverride)) {
@@ -76,8 +109,8 @@ async function collectOpenFxPositions(spotRatesOverride?: Record<string, number>
     const fDebit = isBaseOnlyReval ? 0 : Number(l.foreignDebit) || Number(l.debit) || 0;
     const fCredit = isBaseOnlyReval ? 0 : Number(l.foreignCredit) || Number(l.credit) || 0;
 
-    const foreignDelta = isLiability ? fCredit - fDebit : fDebit - fCredit;
-    const baseDelta = isLiability ? bCredit - bDebit : bDebit - bCredit;
+    const foreignDelta = isLiability ? dSub(fCredit, fDebit, 4) : dSub(fDebit, fCredit, 4);
+    const baseDelta = isLiability ? dSub(bCredit, bDebit, 4) : dSub(bDebit, bCredit, 4);
 
     const existing = grouped.get(key) ?? {
       accountId: l.accountId,
@@ -89,8 +122,8 @@ async function collectOpenFxPositions(spotRatesOverride?: Record<string, number>
       bookedBaseBalance: 0,
       spotRate: spotMap[code] ?? 1,
     };
-    existing.foreignBalance += foreignDelta;
-    existing.bookedBaseBalance += baseDelta;
+    existing.foreignBalance = dAdd(existing.foreignBalance, foreignDelta, 4);
+    existing.bookedBaseBalance = dAdd(existing.bookedBaseBalance, baseDelta, 4);
     grouped.set(key, existing);
   }
 
@@ -103,16 +136,18 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     const auth = await authorizeApiAction({}, req, { moduleId: "ledger" });
     if (!auth.ok) return auth.response;
 
+    const asOfDateStr = req.nextUrl.searchParams.get("date") || new Date().toISOString().slice(0, 10);
+    const revalDate = new Date(`${asOfDateStr.slice(0, 10)}T23:59:59.999Z`);
     const settingsRow = await prisma.systemSettings.findUnique({ where: { id: "default" } });
     const settings = parseAccountingSettings(settingsRow);
-    const positions = await collectOpenFxPositions();
+    const positions = await collectOpenFxPositions(prisma, Number.isNaN(revalDate.getTime()) ? new Date() : revalDate);
     const preview = computeUnrealizedFxRevaluation(positions, {
       unrealizedFxGainAccount: settings.controlAccounts.unrealizedFxGainAccount,
       unrealizedFxLossAccount: settings.controlAccounts.unrealizedFxLossAccount,
     });
     return NextResponse.json({
       success: true,
-      asOfDate: new Date().toISOString().slice(0, 10),
+      asOfDate: asOfDateStr.slice(0, 10),
       ...preview,
     });
   } catch (error) {
@@ -151,10 +186,18 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       body.spotRates && typeof body.spotRates === "object"
         ? (body.spotRates as Record<string, number>)
         : undefined;
+    const revalDate = new Date(`${revalDateStr.slice(0, 10)}T23:59:59.999Z`);
+    const safeRevalDate = Number.isNaN(revalDate.getTime()) ? new Date() : revalDate;
 
-    const positions = Array.isArray(body.positions)
-      ? (body.positions as FxOpenPosition[])
-      : await collectOpenFxPositions(spotRatesOverride);
+    // QAT-CRIT-018: NEVER trust client-supplied body.positions; always derive positions server-side.
+    const accountIdFilter =
+      Array.isArray(body.accountIds) && body.accountIds.length > 0
+        ? new Set(body.accountIds.map((id) => String(id).trim()).filter(Boolean))
+        : null;
+    const rawPositions = await collectOpenFxPositions(prisma, safeRevalDate, spotRatesOverride);
+    const positions = accountIdFilter
+      ? rawPositions.filter((p) => accountIdFilter.has(p.accountId))
+      : rawPositions;
 
     const calc = computeUnrealizedFxRevaluation(positions, {
       unrealizedFxGainAccount: settings.controlAccounts.unrealizedFxGainAccount,
@@ -279,6 +322,21 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         createdById: actor.userId ?? undefined,
         lines: journalLines,
       });
+
+      // QAT-CRIT-018: Synchronize TreasuryAccount.balanceYER atomically for revalued foreign treasuries
+      for (const row of calc.rows) {
+        if (row.unrealizedGain === 0 && row.unrealizedLoss === 0) continue;
+        const treasuries = await tx.treasuryAccount.findMany({
+          where: { accountId: row.accountId, currency: row.currencyCode },
+          select: { id: true, balance: true },
+        });
+        for (const tr of treasuries) {
+          await tx.treasuryAccount.update({
+            where: { id: tr.id },
+            data: { balanceYER: dMul(Number(tr.balance), row.spotRate, 4) },
+          });
+        }
+      }
 
       await appendAuditLogTx(tx, {
         ...actor,

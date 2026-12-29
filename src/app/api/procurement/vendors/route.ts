@@ -14,22 +14,46 @@ import {
 
 export const dynamic = "force-dynamic";
 
-export const GET = withTenantRoute(async function GET() {
+export const GET = withTenantRoute(async function GET(req: NextRequest) {
   try {
+    const auth = await authorizeApiAction({}, req, { moduleId: "procurement", action: "view" });
+  if (!auth.ok) return auth.response;
+    const limitParam = Number.parseInt(req.nextUrl.searchParams.get("limit") || req.nextUrl.searchParams.get("pageSize") || "200", 10);
+    const take = Number.isFinite(limitParam) && limitParam > 0 ? Math.min(limitParam, 500) : 200;
     const vendors = await prisma.vendor.findMany({
+      take,
       orderBy: { code: "asc" },
       include: {
         account: { select: { id: true, code: true, nameAr: true, nameEn: true } },
-        bills: { select: { id: true, totalAmount: true, paidAmount: true, balanceDue: true, status: true } },
+        bills: {
+          select: {
+            id: true,
+            billType: true,
+            totalAmount: true,
+            paidAmount: true,
+            balanceDue: true,
+            status: true,
+            documentStatus: true,
+          },
+        },
         purchaseOrders: { select: { id: true } },
         payments: { select: { id: true, amount: true } },
       },
     });
 
     const mapped = vendors.map((v) => {
-      const totalBilled = v.bills.reduce((s, b) => s + Number(b.totalAmount), 0);
-      const totalPaid = v.bills.reduce((s, b) => s + Number(b.paidAmount), 0);
-      const totalDue = v.bills.reduce((s, b) => s + Number(b.balanceDue), 0);
+      const activeBills = v.bills.filter(
+        (b) =>
+          b.status !== "VOIDED" &&
+          b.status !== "DRAFT" &&
+          b.status !== "PENDING_APPROVAL" &&
+          b.status !== "REJECTED" &&
+          b.documentStatus !== "VOIDED"
+      );
+      const sign = (b: { billType: string }) => (b.billType === "CREDIT_NOTE" ? -1 : 1);
+      const totalBilled = activeBills.reduce((s, b) => s + sign(b) * Number(b.totalAmount), 0);
+      const totalPaid = activeBills.reduce((s, b) => s + sign(b) * Number(b.paidAmount), 0);
+      const totalDue = activeBills.reduce((s, b) => s + sign(b) * Number(b.balanceDue), 0);
       return {
         id: v.id,
         code: v.code,

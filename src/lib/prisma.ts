@@ -1,19 +1,25 @@
 import { PrismaClient } from "@prisma/client";
 import { getTenantContext } from "./tenant/tenantContext";
+import { applyPgBouncerParams, cleanEnvDatabaseUrl, isPostgresRuntime } from "./tenant/dbUrlHelper";
 
 const globalForPrisma = globalThis as unknown as {
   defaultPrisma: PrismaClient | undefined;
 };
 
-export const defaultPrisma =
-  globalForPrisma.defaultPrisma ??
-  new PrismaClient({
+function createDefaultPrismaClient(): PrismaClient {
+  const rawUrl = cleanEnvDatabaseUrl(process.env.DATABASE_URL);
+  const url = rawUrl && isPostgresRuntime() ? applyPgBouncerParams(rawUrl) : undefined;
+  return new PrismaClient({
+    ...(url ? { datasources: { db: { url } } } : {}),
     log: process.env.NODE_ENV === "development" ? ["error", "warn"] : ["error"],
   });
-
-if (process.env.NODE_ENV !== "production") {
-  globalForPrisma.defaultPrisma = defaultPrisma;
 }
+
+// QAT-HIGH-002: Cache defaultPrisma unconditionally on globalThis (including production)
+// so Next.js route chunks and standalone modules always share a single primary pool.
+export const defaultPrisma =
+  globalForPrisma.defaultPrisma ?? createDefaultPrismaClient();
+globalForPrisma.defaultPrisma = defaultPrisma;
 
 /**
  * Dynamic multi-tenant PrismaClient proxy.
@@ -22,7 +28,7 @@ if (process.env.NODE_ENV !== "production") {
  * When executed outside tenant context, transparently delegates to `defaultPrisma`.
  */
 export const prisma = new Proxy({} as PrismaClient, {
-  get(_target, prop, _receiver) {
+  get(_target, prop) {
     const tenantContext = getTenantContext();
     const activeClient = tenantContext?.prisma ?? defaultPrisma;
     const value = Reflect.get(activeClient, prop, activeClient);

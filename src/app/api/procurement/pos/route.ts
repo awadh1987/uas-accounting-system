@@ -1,6 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma, withTenantRoute } from "@/lib/prisma";
-import { postJournalEntry, recordAuditDiffTx } from "@/lib/accounting/ledgerService";
+import {
+  allocateLockedSequenceTx,
+  getExchangeRateToYER,
+  postJournalEntry,
+  recordAuditDiffTx,
+} from "@/lib/accounting/ledgerService";
+import { dMul } from "@/lib/decimalMath";
 import { parseAccountingSettings } from "@/lib/accountingSettings";
 import { recordStockLayerInTx } from "@/lib/inventoryGlBridge";
 import { convertToBaseQty } from "@/lib/multiUnitInventoryEngine";
@@ -10,11 +16,17 @@ export const dynamic = "force-dynamic";
 
 export const GET = withTenantRoute(async function GET(req: NextRequest) {
   try {
+    const auth = await authorizeApiAction({}, req, { moduleId: "procurement", action: "view" });
+  if (!auth.ok) return auth.response;
     const { searchParams } = new URL(req.url);
     const projectId = searchParams.get("projectId");
     const status = searchParams.get("status");
 
+    const limitParam = Number.parseInt(searchParams.get("limit") || searchParams.get("pageSize") || "200", 10);
+    const take = Number.isFinite(limitParam) && limitParam > 0 ? Math.min(limitParam, 500) : 200;
+
     const pos = await prisma.purchaseOrder.findMany({
+      take,
       where: {
         ...(projectId && projectId !== "ALL" ? { projectId } : {}),
         ...(status && status !== "ALL" ? { status } : {}),
@@ -110,13 +122,25 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
 
       const po = await prisma.purchaseOrder.findUnique({ where: { id: purchaseOrderId } });
       if (!po) return jsonError("أمر الشراء غير موجود", 404);
+      if (po.status === "CANCELLED" || po.status === "VOIDED") {
+        return jsonError("PO_CANCELLED: لا يمكن إنشاء سند استلام لأمر شراء ملغى.", 400);
+      }
 
       const receivedTotal = body.receivedTotal !== undefined ? Number(body.receivedTotal) : Number(po.grandTotal);
+      if (!Number.isFinite(receivedTotal) || receivedTotal <= 0) {
+        return jsonError("إجمالي الكمية المستلمة غير صالح", 400);
+      }
       const hasVariance = Math.abs(receivedTotal - Number(po.grandTotal)) > 0.01;
-      const count = await prisma.goodsReceipt.count();
-      const grnNumber = `GRN-${new Date().getFullYear()}-${String(count + 1).padStart(4, "0")}-${Date.now().toString().slice(-3)}`;
 
       const grn = await prisma.$transaction(async (tx) => {
+        const grnNumber = await allocateLockedSequenceTx(
+          tx,
+          "GRN",
+          () => tx.goodsReceipt.count(),
+          new Date(),
+          async (c) => Boolean(await tx.goodsReceipt.findUnique({ where: { grnNumber: c }, select: { id: true } }))
+        );
+        const poFxRate = await getExchangeRateToYER(tx, po.currency, new Date());
         const warehouseId = body.warehouseId ? String(body.warehouseId).trim() : null;
         const grnItems = Array.isArray(body.items) ? (body.items as Array<Record<string, unknown>>) : [];
         let grnJournalEntryId: string | null = null;
@@ -158,7 +182,8 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
               if (conv && Number(conv.factorToBase) > 0) factor = Number(conv.factorToBase);
             }
             const qtyBase = convertToBaseQty(qty, factor);
-            const unitCostBase = factor > 0 ? unitCost / factor : unitCost;
+            const rawUnitCostBase = factor > 0 ? unitCost / factor : unitCost;
+            const unitCostBase = dMul(rawUnitCostBase, poFxRate, 4);
             const resLayer = await recordStockLayerInTx(tx, {
               itemId,
               warehouseId: whId,
@@ -223,26 +248,33 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
 
     const subTotal = parsedItems.reduce((s, it) => s + it.totalPrice, 0);
     const grandTotal = subTotal + taxTotal;
-    const count = await prisma.purchaseOrder.count();
-    const poNumber = `PO-${new Date().getFullYear()}-${String(count + 1).padStart(4, "0")}-${Date.now().toString().slice(-3)}`;
 
-    const po = await prisma.purchaseOrder.create({
-      data: {
-        poNumber,
-        vendorId,
-        projectId,
-        subProjectId,
-        acquisitionCycleId: body.acquisitionCycleId ? String(body.acquisitionCycleId) : null,
-        ...(body.date ? { date: new Date(String(body.date)) } : {}),
-        status: String(body.status || "APPROVED"),
-        subTotal,
-        taxTotal,
-        grandTotal,
-        currency,
-        notes,
-        items: { create: parsedItems },
-      },
-      include: { vendor: true, project: true, subProject: true, items: true },
+    const po = await prisma.$transaction(async (tx) => {
+      const poNumber = await allocateLockedSequenceTx(
+        tx,
+        "PO",
+        () => tx.purchaseOrder.count(),
+        body.date ? new Date(String(body.date)) : new Date(),
+        async (c) => Boolean(await tx.purchaseOrder.findUnique({ where: { poNumber: c }, select: { id: true } }))
+      );
+      return tx.purchaseOrder.create({
+        data: {
+          poNumber,
+          vendorId,
+          projectId,
+          subProjectId,
+          acquisitionCycleId: body.acquisitionCycleId ? String(body.acquisitionCycleId) : null,
+          ...(body.date ? { date: new Date(String(body.date)) } : {}),
+          status: String(body.status || "APPROVED"),
+          subTotal,
+          taxTotal,
+          grandTotal,
+          currency,
+          notes,
+          items: { create: parsedItems },
+        },
+        include: { vendor: true, project: true, subProject: true, items: true },
+      });
     });
 
     return NextResponse.json({ purchaseOrder: po }, { status: 201 });
@@ -260,9 +292,32 @@ async function handlePoUpdate(req: NextRequest) {
 
     const existing = await prisma.purchaseOrder.findUnique({
       where: { id },
-      include: { items: true },
+      include: {
+        items: true,
+        goodsReceipts: { select: { id: true } },
+        bills: { where: { status: { not: "VOIDED" } }, select: { id: true } },
+      },
     });
     if (!existing) return jsonError("أمر الشراء غير موجود", 404);
+    if (existing.status === "CLOSED" || existing.status === "CANCELLED") {
+      return jsonError(`PO_IMMUTABLE: لا يمكن تعديل أمر شراء بحالة (${existing.status}).`, 400);
+    }
+    if (body.status !== undefined) {
+      const nextStatus = String(body.status).trim().toUpperCase();
+      const allowedTransitions: Record<string, string[]> = {
+        DRAFT: ["DRAFT", "PENDING_APPROVAL", "APPROVED", "CANCELLED"],
+        PENDING_APPROVAL: ["PENDING_APPROVAL", "APPROVED", "CANCELLED"],
+        APPROVED: ["APPROVED", "RECEIVED", "CLOSED", "CANCELLED"],
+        RECEIVED: ["RECEIVED", "CLOSED"],
+      };
+      const allowed = allowedTransitions[existing.status] ?? [existing.status];
+      if (!allowed.includes(nextStatus)) {
+        return jsonError(`PO_INVALID_TRANSITION: لا يمكن الانتقال من (${existing.status}) إلى (${nextStatus}).`, 400);
+      }
+      if (nextStatus === "CANCELLED" && (existing.goodsReceipts.length > 0 || existing.bills.length > 0)) {
+        return jsonError("PO_HAS_LINKED_DOCS: لا يمكن إلغاء أمر شراء مرتبط بسندات استلام أو فواتير فعالة.", 400);
+      }
+    }
 
     const dateChanged =
       body.date !== undefined &&

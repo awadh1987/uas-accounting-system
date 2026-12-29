@@ -73,8 +73,8 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         providerRaw === "CLOUD_API" || providerRaw === "CUSTOM_WEBHOOK"
           ? providerRaw
           : providerRaw === "WHATSAPP_WEB_LINK"
-          ? "WHATSAPP_WEB_LINK"
-          : undefined;
+            ? "WHATSAPP_WEB_LINK"
+            : undefined;
 
       const settings = await saveTenantWhatsAppSettings({
         tenantSlug: scope.tenantSlug,
@@ -106,7 +106,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
 
     const auth = await authorizeApiAction(body, req, {
       moduleId: "sales",
-      action: action === "APPROVE_SEND" ? "approve" : "edit",
+      action: action === "APPROVE_SEND" || action === "QUICK_SEND" ? "approve" : "edit",
     });
     if (!auth.ok) return auth.response;
 

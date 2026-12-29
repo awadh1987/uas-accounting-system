@@ -38,7 +38,13 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     const role = normalizeRole(String(body.role || "FIELD_ACCOUNTANT").trim());
     const department =
       String(body.department || "").trim() || ROLE_DEFINITIONS[role].departmentAr;
-    const password = String(body.password || "123456");
+    const password = String(body.password ?? "");
+    if (password.length < 8) {
+      return jsonError(
+        "يجب تعيين كلمة مرور لا تقل عن 8 أحرف / Password must be at least 8 characters",
+        400
+      );
+    }
     const assignedProjects = Array.isArray(body.assignedProjects)
       ? JSON.stringify(body.assignedProjects.map(String))
       : JSON.stringify(["p1", "p2", "p3"]);

@@ -1,0 +1,37 @@
+[Unit]
+Description=Unified Accounting System (UAS) Enterprise Standalone Service
+After=network.target postgresql.service pgbouncer.service
+Wants=postgresql.service pgbouncer.service
+
+[Service]
+Type=simple
+User=uas
+Group=uas
+WorkingDirectory=/var/www/uas-qat
+Environment=NODE_ENV=production
+Environment=PORT=3000
+Environment=HOSTNAME=127.0.0.1
+Environment=NEXTAUTH_URL="https://qat.world"
+Environment=APP_URL="https://qat.world"
+Environment=UAS_ROOT_DOMAIN="qat.world"
+EnvironmentFile=-/var/www/uas-qat/.env.production
+
+ExecStart=/usr/bin/node /var/www/uas-qat/.next/standalone/server.js
+Restart=always
+RestartSec=5
+TimeoutStopSec=30
+LimitNOFILE=65535
+MemoryMax=1G
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=uas-erp
+
+# Security sandboxing
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/www/uas-qat/data /var/www/uas-qat/backups /var/www/uas-qat/tenants_registry.json /var/www/uas-qat/.next/standalone/data
+
+[Install]
+WantedBy=multi-user.target

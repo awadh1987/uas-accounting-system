@@ -631,12 +631,17 @@ export function TreasuryTab({
       }
       const byteArray = new Uint8Array(byteNumbers);
       const blob = new Blob([byteArray], { type: data.mimeType });
+      const blobUrl = URL.createObjectURL(blob);
       const link = document.createElement("a");
-      link.href = URL.createObjectURL(blob);
+      link.href = blobUrl;
       link.download = data.filename;
       document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
+      try {
+        link.click();
+      } finally {
+        document.body.removeChild(link);
+        setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
+      }
 
       onToast(`✅ تم تصدير ملف التحويلات البنكية (${data.count} حركة بمبلغ ${fmtNum(data.totalAmount)} ${reconcileData.treasury.currency})`);
     } catch {

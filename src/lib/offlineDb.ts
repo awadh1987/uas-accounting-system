@@ -5,6 +5,7 @@ import type { UasBootstrapState } from "@/types/uas";
 
 export interface OfflineMutationItem {
   id?: number;
+  tenantKey?: string;
   endpoint: string;
   method: "POST" | "PATCH" | "DELETE";
   payload: Record<string, unknown>;
@@ -49,7 +50,26 @@ class UasOfflineDatabase extends Dexie {
       queue: "++id, endpoint, method, createdAt, idempotencyKey, status",
       syncMeta: "key",
     });
+    // QAT-HIGH-024: Tenant-scope IndexedDB offline queue to prevent cross-tenant replay on shared devices
+    this.version(3).stores({
+      snapshots: "key, updatedAt",
+      queue: "++id, tenantKey, endpoint, method, createdAt, idempotencyKey, status",
+      syncMeta: "key",
+    });
   }
+}
+
+export function getActiveBrowserTenantKey(explicit?: string): string {
+  if (explicit && explicit.trim()) return explicit.trim().toLowerCase();
+  if (typeof window === "undefined") return "default";
+  const host = (window.location.hostname || "").toLowerCase();
+  if (!host || host === "localhost" || host === "127.0.0.1" || host === "qat.world" || host === "www.qat.world") {
+    return "default";
+  }
+  if (host.endsWith(".qat.world")) {
+    return host.slice(0, -".qat.world".length).split(".")[0] || "default";
+  }
+  return host.replace(/[^a-z0-9.-]/g, "_");
 }
 
 let dbInstance: UasOfflineDatabase | null = null;
@@ -69,12 +89,13 @@ function generateOfflineKey(): string {
   return `off-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-export async function saveOfflineSnapshot(state: UasBootstrapState): Promise<void> {
+export async function saveOfflineSnapshot(state: UasBootstrapState, tenantKey?: string): Promise<void> {
   const db = getDb();
   if (!db) return;
+  const key = `latest:${getActiveBrowserTenantKey(tenantKey)}`;
   try {
     await db.snapshots.put({
-      key: "latest",
+      key,
       state,
       updatedAt: new Date().toISOString(),
     });
@@ -83,11 +104,12 @@ export async function saveOfflineSnapshot(state: UasBootstrapState): Promise<voi
   }
 }
 
-export async function loadOfflineSnapshot(): Promise<UasBootstrapState | null> {
+export async function loadOfflineSnapshot(tenantKey?: string): Promise<UasBootstrapState | null> {
   const db = getDb();
   if (!db) return null;
+  const key = `latest:${getActiveBrowserTenantKey(tenantKey)}`;
   try {
-    const row = await db.snapshots.get("latest");
+    const row = await db.snapshots.get(key);
     return row?.state ?? null;
   } catch (err) {
     console.warn("IndexedDB snapshot load skipped:", err);
@@ -100,26 +122,31 @@ export async function enqueueOfflineMutation(
 ): Promise<number> {
   const db = getDb();
   if (!db) return 0;
+  const tk = getActiveBrowserTenantKey(item.tenantKey);
   await db.queue.add({
     ...item,
+    tenantKey: tk,
     idempotencyKey: item.idempotencyKey || generateOfflineKey(),
     status: item.status || "QUEUED",
     createdAt: new Date().toISOString(),
   });
-  return db.queue.count();
+  return db.queue.where("tenantKey").equals(tk).count();
 }
 
-export async function getOfflineQueue(): Promise<OfflineMutationItem[]> {
+export async function getOfflineQueue(tenantKey?: string): Promise<OfflineMutationItem[]> {
   const db = getDb();
   if (!db) return [];
-  return db.queue.orderBy("id").toArray();
+  const tk = getActiveBrowserTenantKey(tenantKey);
+  const rows = await db.queue.where("tenantKey").equals(tk).sortBy("id");
+  return rows;
 }
 
-export async function getOfflineQueueCount(): Promise<number> {
+export async function getOfflineQueueCount(tenantKey?: string): Promise<number> {
   const db = getDb();
   if (!db) return 0;
+  const tk = getActiveBrowserTenantKey(tenantKey);
   try {
-    return await db.queue.count();
+    return await db.queue.where("tenantKey").equals(tk).count();
   } catch {
     return 0;
   }
@@ -140,10 +167,22 @@ export async function updateOfflineQueueItem(
   await db.queue.update(id, patch);
 }
 
-export async function clearOfflineQueue(): Promise<void> {
+export async function clearOfflineQueue(tenantKey?: string): Promise<void> {
   const db = getDb();
   if (!db) return;
-  await db.queue.clear();
+  const tk = getActiveBrowserTenantKey(tenantKey);
+  await db.queue.where("tenantKey").equals(tk).delete();
+}
+
+export async function purgeOfflineDataForTenant(tenantKey?: string): Promise<void> {
+  const db = getDb();
+  if (!db) return;
+  const tk = getActiveBrowserTenantKey(tenantKey);
+  await Promise.all([
+    db.snapshots.delete(`latest:${tk}`).catch(() => {}),
+    db.queue.where("tenantKey").equals(tk).delete().catch(() => {}),
+    db.syncMeta.delete(tk).catch(() => {}),
+  ]);
 }
 
 export async function getSyncMeta(tenantKey = "default"): Promise<OfflineSyncMetaRow> {

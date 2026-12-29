@@ -1,20 +1,46 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma, withTenantRoute } from "@/lib/prisma";
 import {
+  getExchangeRateToYER,
   postCustomerReceipt,
   postJournalEntry,
   recordAuditDiffTx,
   reverseJournalEntry,
 } from "@/lib/accounting/ledgerService";
+import { dAdd, dDiv, dMul, dSub } from "@/lib/decimalMath";
+
+function parseReceiptAllocations(
+  allocationsJson: string | null | undefined,
+  fallbackInvoiceId: string | null | undefined,
+  fallbackAmount: number
+): Array<{ invoiceId: string; amount: number }> {
+  if (allocationsJson) {
+    try {
+      const parsed = JSON.parse(allocationsJson) as Array<{ invoiceId?: string; amount?: number }>;
+      if (Array.isArray(parsed)) {
+        const clean = parsed
+          .filter((a) => a && typeof a.invoiceId === "string" && a.invoiceId.trim() && Number(a.amount) > 0)
+          .map((a) => ({ invoiceId: String(a.invoiceId).trim(), amount: Number(a.amount) }));
+        if (clean.length > 0) return clean;
+      }
+    } catch {
+      // fallback below
+    }
+  }
+  return fallbackInvoiceId ? [{ invoiceId: fallbackInvoiceId, amount: fallbackAmount }] : [];
+}
 import { authorizeApiAction, jsonError } from "@/lib/apiHelpers";
 import { ensurePortalSchemaReady } from "@/lib/clientPortal/ensurePortalSchema";
 import { createWhatsAppDraftTx } from "@/lib/whatsapp/outboxService";
 
 export const dynamic = "force-dynamic";
 
-export const GET = withTenantRoute(async function GET() {
+export const GET = withTenantRoute(async function GET(req: NextRequest) {
   try {
+    const auth = await authorizeApiAction({}, req, { moduleId: "sales", action: "view" });
+  if (!auth.ok) return auth.response;
     const receipts = await prisma.receiptVoucher.findMany({
+      take: 200,
       where: { documentStatus: { not: "VOIDED" } },
       include: {
         customer: { select: { id: true, code: true, nameAr: true, phone: true } },
@@ -133,6 +159,9 @@ async function handleReceiptUpdate(req: NextRequest) {
       include: { customer: true, treasury: true, invoice: true },
     });
     if (!existing) return jsonError("سند القبض غير موجود", 404);
+    if (existing.documentStatus === "VOIDED" || existing.documentStatus === "PENDING_APPROVAL") {
+      return jsonError("لا يمكن تعديل سند قبض ملغى أو بانتظار الاعتماد", 400);
+    }
 
     const dateChanged =
       body.date !== undefined &&
@@ -170,66 +199,107 @@ async function handleReceiptUpdate(req: NextRequest) {
       let nextJournalEntryId = existing.journalEntryId;
 
       if (financialChanged) {
-        const rateRow = await tx.currencyRate.findUnique({ where: { currencyCode: existing.currency } });
         const rcpRate =
-          existing.currency === "YER"
-            ? 1
-            : Number(rateRow?.rateToYER) || (existing.currency === "SAR" ? 425 : 1620);
-        const oldYER = Number(existing.amount) * rcpRate;
-        const oldTrRateRow = await tx.currencyRate.findUnique({
-          where: { currencyCode: existing.treasury.currency },
-        });
-        const oldTrRate =
-          existing.treasury.currency === "YER"
-            ? 1
-            : Number(oldTrRateRow?.rateToYER) || (existing.treasury.currency === "SAR" ? 425 : 1620);
+          Number(existing.exchangeRate) > 0 && existing.currency !== "YER"
+            ? Number(existing.exchangeRate)
+            : await getExchangeRateToYER(tx, existing.currency, existing.date);
+        const oldYER = dMul(Number(existing.amount), rcpRate, 4);
+        const oldTrRate = await getExchangeRateToYER(tx, existing.treasury.currency, existing.date);
 
         await tx.treasuryAccount.update({
           where: { id: existing.treasuryId },
           data: {
-            balance: Number(existing.treasury.balance) - oldYER / oldTrRate,
-            balanceYER: Number(existing.treasury.balanceYER) - oldYER,
+            balance: dSub(Number(existing.treasury.balance), dDiv(oldYER, oldTrRate, 4), 4),
+            balanceYER: dSub(Number(existing.treasury.balanceYER), oldYER, 4),
           },
         });
 
         const nextTreasury = await tx.treasuryAccount.findUnique({ where: { id: nextTreasuryId } });
         if (!nextTreasury) throw new Error("TREASURY_NOT_FOUND");
-        const nextTrRateRow = await tx.currencyRate.findUnique({
-          where: { currencyCode: nextTreasury.currency },
-        });
-        const nextTrRate =
-          nextTreasury.currency === "YER"
-            ? 1
-            : Number(nextTrRateRow?.rateToYER) || (nextTreasury.currency === "SAR" ? 425 : 1620);
-        const newYER = nextAmount * rcpRate;
+        const nextTrRate = await getExchangeRateToYER(tx, nextTreasury.currency, nextDate);
+        const newYER = dMul(nextAmount, rcpRate, 4);
 
         await tx.treasuryAccount.update({
           where: { id: nextTreasury.id },
           data: {
-            balance: Number(nextTreasury.balance) + newYER / nextTrRate,
-            balanceYER: Number(nextTreasury.balanceYER) + newYER,
+            balance: dAdd(Number(nextTreasury.balance), dDiv(newYER, nextTrRate, 4), 4),
+            balanceYER: dAdd(Number(nextTreasury.balanceYER), newYER, 4),
           },
         });
 
-        if (existing.invoiceId && existing.invoice) {
-          const invRateRow = await tx.currencyRate.findUnique({
-            where: { currencyCode: existing.invoice.currency },
-          });
-          const invRate =
-            existing.invoice.currency === "YER"
-              ? 1
-              : Number(invRateRow?.rateToYER) || (existing.invoice.currency === "SAR" ? 425 : 1620);
-          const deltaInInv = ((nextAmount - Number(existing.amount)) * rcpRate) / invRate;
-          const nextPaid = Math.max(0, Number(existing.invoice.paidAmount) + deltaInInv);
-          const nextDue = Math.max(0, Number(existing.invoice.totalAmount) - nextPaid);
-          await tx.salesInvoice.update({
-            where: { id: existing.invoice.id },
-            data: {
-              paidAmount: nextPaid,
-              balanceDue: nextDue,
-              status: nextDue <= 0.005 ? "PAID" : nextPaid > 0 ? "PARTIALLY_PAID" : "POSTED",
-            },
-          });
+        const oldAllocations = parseReceiptAllocations(
+          existing.allocationsJson,
+          existing.invoiceId,
+          Number(existing.amount)
+        );
+        if (oldAllocations.length > 0 && Math.abs(nextAmount - Number(existing.amount)) > 0.005) {
+          if (oldAllocations.length > 1 && !Array.isArray(body.allocations)) {
+            throw new Error("MULTI_ALLOCATION_UPDATE_REQUIRES_ALLOCATIONS: يرجى إرسال توزيع الفواتير المحدث.");
+          }
+          const newAllocations = Array.isArray(body.allocations)
+            ? (body.allocations as Array<{ invoiceId?: string; amount?: number }>)
+                .filter((a) => a && a.invoiceId && Number(a.amount) > 0)
+                .map((a) => ({ invoiceId: String(a.invoiceId).trim(), amount: Number(a.amount) }))
+            : [{ invoiceId: oldAllocations[0].invoiceId, amount: nextAmount }];
+
+          const newAllocSum = newAllocations.reduce((s, a) => dAdd(s, a.amount, 4), 0);
+          if (newAllocSum > dAdd(nextAmount, 0.01, 4)) {
+            throw new Error("OVER_ALLOCATION: إجمالي التوزيع يتجاوز مبلغ سند القبض الجديد.");
+          }
+
+          for (const oa of oldAllocations) {
+            const inv = await tx.salesInvoice.findUnique({ where: { id: oa.invoiceId } });
+            if (!inv) continue;
+            const invRate =
+              Number(inv.exchangeRate) > 0 && inv.currency !== "YER"
+                ? Number(inv.exchangeRate)
+                : await getExchangeRateToYER(tx, inv.currency, inv.date);
+            const revertInInv =
+              existing.currency === inv.currency
+                ? oa.amount
+                : dDiv(dMul(oa.amount, rcpRate, 4), invRate, 4);
+            const nextPaid = Math.max(0, dSub(Number(inv.paidAmount), revertInInv, 4));
+            const nextDue = Math.max(0, dSub(Number(inv.totalAmount), nextPaid, 4));
+            await tx.salesInvoice.update({
+              where: { id: inv.id },
+              data: {
+                paidAmount: nextPaid,
+                balanceDue: nextDue,
+                status: nextDue <= 0.005 ? "PAID" : nextPaid > 0.005 ? "PARTIALLY_PAID" : "POSTED",
+              },
+            });
+          }
+
+          for (const na of newAllocations) {
+            const inv = await tx.salesInvoice.findUnique({ where: { id: na.invoiceId } });
+            if (!inv) throw new Error(`INVOICE_NOT_FOUND:${na.invoiceId}`);
+            if (inv.customerId !== existing.customerId) throw new Error("INVOICE_CUSTOMER_MISMATCH");
+            if (inv.status === "VOIDED" || inv.documentStatus === "VOIDED") {
+              throw new Error("INVOICE_VOIDED");
+            }
+            const invRate =
+              Number(inv.exchangeRate) > 0 && inv.currency !== "YER"
+                ? Number(inv.exchangeRate)
+                : await getExchangeRateToYER(tx, inv.currency, inv.date);
+            const applyInInv =
+              existing.currency === inv.currency
+                ? na.amount
+                : dDiv(dMul(na.amount, rcpRate, 4), invRate, 4);
+            if (applyInInv > dAdd(Number(inv.balanceDue), 0.01, 4)) {
+              throw new Error(`OVERRECEIPT_EXCEEDS_INVOICE_BALANCE:${inv.invoiceNumber}`);
+            }
+            const nextPaid = dAdd(Number(inv.paidAmount), applyInInv, 4);
+            const nextDue = Math.max(0, dSub(Number(inv.totalAmount), nextPaid, 4));
+            await tx.salesInvoice.update({
+              where: { id: inv.id },
+              data: {
+                paidAmount: nextPaid,
+                balanceDue: nextDue,
+                status: nextDue <= 0.005 ? "PAID" : "PARTIALLY_PAID",
+              },
+            });
+          }
+          body._resolvedAllocationsJson = JSON.stringify(newAllocations);
         }
 
         if (existing.journalEntryId) {
@@ -284,6 +354,10 @@ async function handleReceiptUpdate(req: NextRequest) {
         nextJournalEntryId = newJe.id;
       }
 
+      const savedRate =
+        Number(existing.exchangeRate) > 0 && existing.currency !== "YER"
+          ? Number(existing.exchangeRate)
+          : await getExchangeRateToYER(tx, existing.currency, nextDate);
       const receipt = await tx.receiptVoucher.update({
         where: { id },
         data: {
@@ -291,8 +365,13 @@ async function handleReceiptUpdate(req: NextRequest) {
           treasuryId: nextTreasuryId,
           subProjectId: nextSubProjectId,
           amount: nextAmount,
+          foreignAmount: nextAmount,
+          baseAmount: dMul(nextAmount, savedRate, 4),
           notes: nextNotes,
           journalEntryId: nextJournalEntryId,
+          ...(typeof body._resolvedAllocationsJson === "string"
+            ? { allocationsJson: body._resolvedAllocationsJson }
+            : {}),
         },
         include: { customer: true, invoice: true, treasury: true },
       });

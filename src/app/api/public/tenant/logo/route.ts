@@ -12,6 +12,11 @@ import {
 
 export const dynamic = "force-dynamic";
 
+const ASSET_SECURITY_HEADERS: Record<string, string> = {
+  "X-Content-Type-Options": "nosniff",
+  "Content-Security-Policy": "default-src 'none'; sandbox",
+};
+
 function serveFallbackUasLogo(headers: Record<string, string>) {
   const filePath = resolvePublicFilePath("uas-logo.png");
   if (filePath) {
@@ -21,11 +26,12 @@ function serveFallbackUasLogo(headers: Record<string, string>) {
       headers: {
         "Content-Type": "image/png",
         "Cache-Control": "public, max-age=60, must-revalidate",
+        ...ASSET_SECURITY_HEADERS,
         ...headers,
       },
     });
   }
-  return new NextResponse(null, { status: 404, headers });
+  return new NextResponse(null, { status: 404, headers: { ...ASSET_SECURITY_HEADERS, ...headers } });
 }
 
 export async function GET(req: NextRequest) {
@@ -52,6 +58,7 @@ export async function GET(req: NextRequest) {
             headers: {
               "Content-Type": decoded.contentType,
               "Cache-Control": "public, max-age=60, must-revalidate",
+              ...ASSET_SECURITY_HEADERS,
               ...tenantHeaders,
             },
           });
@@ -61,19 +68,20 @@ export async function GET(req: NextRequest) {
       if (customLogo.startsWith("/api/public/tenant/")) {
         const file = readTenantBrandAssetFile(tenantKey, "logo");
         if (file) {
+          const isSvg = file.contentType === "image/svg+xml" || file.ext === "svg";
+          if (isSvg) {
+            return serveFallbackUasLogo(tenantHeaders);
+          }
           return new NextResponse(new Uint8Array(file.buffer), {
             status: 200,
             headers: {
               "Content-Type": file.contentType,
               "Cache-Control": "public, max-age=0, must-revalidate",
+              ...ASSET_SECURITY_HEADERS,
               ...tenantHeaders,
             },
           });
         }
-      }
-
-      if (/^https?:\/\//i.test(customLogo)) {
-        return NextResponse.redirect(customLogo, 302);
       }
 
       if (customLogo.startsWith("/")) {
@@ -82,18 +90,21 @@ export async function GET(req: NextRequest) {
           const buf = fs.readFileSync(pubPath);
           const ext = pubPath.split(".").pop()?.toLowerCase() || "";
           const contentType =
-            ext === "svg"
-              ? "image/svg+xml"
-              : ext === "webp"
+            ext === "webp"
               ? "image/webp"
               : ext === "jpg" || ext === "jpeg"
-              ? "image/jpeg"
-              : "image/png";
+                ? "image/jpeg"
+                : ext === "gif"
+                  ? "image/gif"
+                  : ext === "ico"
+                    ? "image/x-icon"
+                    : "image/png";
           return new NextResponse(buf, {
             status: 200,
             headers: {
               "Content-Type": contentType,
               "Cache-Control": "public, max-age=60, must-revalidate",
+              ...ASSET_SECURITY_HEADERS,
               ...tenantHeaders,
             },
           });

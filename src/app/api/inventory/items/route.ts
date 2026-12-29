@@ -75,7 +75,11 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
           : { sectorType: sectorFilter };
     }
 
+    const limitParam = Number.parseInt(req.nextUrl.searchParams.get("limit") || req.nextUrl.searchParams.get("pageSize") || "200", 10);
+    const take = Number.isFinite(limitParam) && limitParam > 0 ? Math.min(limitParam, 500) : 200;
+
     const items = await prisma.inventoryItem.findMany({
+      take,
       where: sectorWhere,
       orderBy: { createdAt: "desc" },
       include: {

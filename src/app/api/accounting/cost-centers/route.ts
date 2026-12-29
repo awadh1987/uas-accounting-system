@@ -23,8 +23,10 @@ function fail(error: unknown, fallback: string) {
   return jsonError(known ? msg : fallback, known ? 400 : 500);
 }
 
-export const GET = withTenantRoute(async function GET() {
+export const GET = withTenantRoute(async function GET(req: NextRequest) {
   try {
+    const auth = await authorizeApiAction({}, req, { moduleId: "coa", action: "view" });
+  if (!auth.ok) return auth.response;
     await ensureSqliteDatabaseReady();
     await ensure6GenerationCoaHierarchy();
     const costCenters = await listCostCenters();

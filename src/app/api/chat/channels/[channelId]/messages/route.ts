@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { withTenantRoute } from "@/lib/prisma";
 import { ensureSqliteDatabaseReady } from "@/lib/sqliteBootstrap";
 import { authorizeApiAction, jsonError } from "@/lib/apiHelpers";
+import { clampPageLimit } from "@/lib/security/inputValidation";
 import { withIdempotency } from "@/lib/idempotencyGuard";
 import { getActiveTenantSlug } from "@/lib/tenant/tenantContext";
 import {
@@ -27,7 +28,7 @@ export const GET = withTenantRoute(async function GET(
     const { channelId } = await context.params;
     const { searchParams } = new URL(req.url);
     const before = searchParams.get("before");
-    const limit = Number(searchParams.get("limit") || 50);
+    const limit = clampPageLimit(searchParams.get("limit"), 50, 200);
     const markRead = searchParams.get("markRead") !== "false";
 
     const res = await listChannelMessages({

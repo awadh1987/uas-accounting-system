@@ -4,7 +4,15 @@ import path from "node:path";
 import { PrismaClient } from "@prisma/client";
 import { STANDARD_COA_NODES } from "@/lib/accounting/coaCatalog";
 import { EMBEDDED_SQLITE_MIGRATION_SQL } from "@/lib/sqliteInitSql";
-import { hashPassword } from "@/lib/serverBootstrap";
+import { hashPassword } from "@/lib/passwordHash";
+import {
+  applyPgBouncerParams,
+  cleanEnvDatabaseUrl,
+  isPostgresRuntime,
+  replacePostgresDatabaseName,
+} from "./dbUrlHelper";
+import { defaultPrisma } from "@/lib/prisma";
+export { applyPgBouncerParams, isPostgresRuntime };
 import { ensureSqliteAdditiveSchema, isSqliteRuntime, resolveSqliteFilePath } from "@/lib/sqliteBootstrap";
 import {
   buildPostgresPortalDdlStatements,
@@ -28,18 +36,35 @@ interface CachedTenantClientEntry {
   createdAt: number;
 }
 
+// QAT-HIGH-002: Key pool cache by database URL (not tenantId) so POOLED_RLS tenants share 1 pool,
+// lower max clients default to 16, and run a periodic background idle-eviction timer.
 const tenantPrismaCache = new Map<string, CachedTenantClientEntry>();
+const tenantUrlIndex = new Map<string, string>();
 const readyTenantDbUrls = new Set<string>();
 const pendingTenantInitializations = new Map<string, Promise<PrismaClient>>();
 
 export function getMaxCachedTenantClients(): number {
-  const parsed = Number(process.env.UAS_TENANT_PRISMA_MAX_CLIENTS || 64);
-  return Number.isFinite(parsed) && parsed >= 2 ? Math.floor(parsed) : 64;
+  const parsed = Number(process.env.UAS_TENANT_PRISMA_MAX_CLIENTS || 16);
+  return Number.isFinite(parsed) && parsed >= 2 ? Math.floor(parsed) : 16;
 }
 
 export function getTenantPrismaIdleTtlMs(): number {
-  const parsed = Number(process.env.UAS_TENANT_PRISMA_IDLE_MS || 10 * 60 * 1000);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : 10 * 60 * 1000;
+  const parsed = Number(process.env.UAS_TENANT_PRISMA_IDLE_MS || 5 * 60 * 1000);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 5 * 60 * 1000;
+}
+
+const globalForEvictionTimer = globalThis as unknown as {
+  __uasTenantPoolEvictionTimer?: ReturnType<typeof setInterval>;
+};
+function ensureIdleEvictionTimerStarted(): void {
+  if (globalForEvictionTimer.__uasTenantPoolEvictionTimer) return;
+  const timer = setInterval(() => {
+    void evictTenantPrismaCacheIfNeeded().catch(() => {});
+  }, 60_000);
+  if (typeof timer === "object" && timer && "unref" in timer && typeof timer.unref === "function") {
+    timer.unref();
+  }
+  globalForEvictionTimer.__uasTenantPoolEvictionTimer = timer;
 }
 
 export function getTenantPrismaCacheStats(): {
@@ -65,12 +90,16 @@ export async function evictTenantPrismaCacheIfNeeded(preserveTenantId?: string):
   const maxClients = getMaxCachedTenantClients();
   let evicted = 0;
 
-  // 1. Idle eviction (never evict "default" or the currently requested tenant)
-  for (const [tid, entry] of Array.from(tenantPrismaCache.entries())) {
-    if (tid === "default" || tid === preserveTenantId) continue;
+  // 1. Idle eviction (never evict defaultPrisma URL or the currently requested URL)
+  const preserveUrl = preserveTenantId ? tenantUrlIndex.get(preserveTenantId) || preserveTenantId : undefined;
+  for (const [cacheKey, entry] of Array.from(tenantPrismaCache.entries())) {
+    if (entry.client === defaultPrisma || cacheKey === preserveUrl) continue;
     if (now - entry.lastUsedAt >= idleMs) {
-      tenantPrismaCache.delete(tid);
+      tenantPrismaCache.delete(cacheKey);
       readyTenantDbUrls.delete(entry.dbUrl);
+      for (const [tid, url] of tenantUrlIndex.entries()) {
+        if (url === cacheKey) tenantUrlIndex.delete(tid);
+      }
       evicted++;
       await entry.client.$disconnect().catch(() => { });
     }
@@ -79,8 +108,8 @@ export async function evictTenantPrismaCacheIfNeeded(preserveTenantId?: string):
   // 2. LRU capacity cap eviction (Map preserves insertion/access order)
   while (tenantPrismaCache.size > maxClients) {
     let victimKey: string | null = null;
-    for (const k of tenantPrismaCache.keys()) {
-      if (k !== "default" && k !== preserveTenantId) {
+    for (const [k, v] of tenantPrismaCache.entries()) {
+      if (v.client !== defaultPrisma && k !== preserveUrl) {
         victimKey = k;
         break;
       }
@@ -90,24 +119,15 @@ export async function evictTenantPrismaCacheIfNeeded(preserveTenantId?: string):
     tenantPrismaCache.delete(victimKey);
     if (victim) {
       readyTenantDbUrls.delete(victim.dbUrl);
+      for (const [tid, url] of tenantUrlIndex.entries()) {
+        if (url === victimKey) tenantUrlIndex.delete(tid);
+      }
       evicted++;
       await victim.client.$disconnect().catch(() => { });
     }
   }
 
   return evicted;
-}
-
-function cleanEnvDatabaseUrl(raw?: string | null): string {
-  return (raw || "").trim().replace(/^["']|["']$/g, "");
-}
-
-/**
- * Checks whether the active database runtime is PostgreSQL.
- */
-export function isPostgresRuntime(): boolean {
-  const url = cleanEnvDatabaseUrl(process.env.DATABASE_URL).toLowerCase();
-  return url.startsWith("postgresql://") || url.startsWith("postgres://");
 }
 
 /**
@@ -184,49 +204,6 @@ export function resolveTenantSchemaName(rawTenantId?: string | null): string {
   return tenantId.startsWith("tenant_") ? tenantId : `tenant_${tenantId}`;
 }
 
-export function applyPgBouncerParams(
-  rawUrl: string,
-  options?: { pgbouncer?: boolean; connectionLimit?: number }
-): string {
-  const usePgBouncer =
-    options?.pgbouncer === true ||
-    process.env.UAS_PGBOUNCER_ENABLED === "true" ||
-    Boolean(process.env.UAS_PGBOUNCER_URL?.trim()) ||
-    rawUrl.includes("pgbouncer=true");
-  const connLimit =
-    options?.connectionLimit ??
-    Number(process.env.UAS_PRISMA_CONNECTION_LIMIT || (usePgBouncer ? 3 : 5));
-  const poolBase = process.env.UAS_PGBOUNCER_URL?.trim() || rawUrl;
-
-  try {
-    const url = new URL(poolBase);
-    if (usePgBouncer) {
-      url.searchParams.set("pgbouncer", "true");
-    }
-    if (!url.searchParams.has("connection_limit") && Number.isFinite(connLimit) && connLimit > 0) {
-      url.searchParams.set("connection_limit", String(Math.floor(connLimit)));
-    }
-    return url.toString();
-  } catch {
-    return poolBase;
-  }
-}
-
-function replacePostgresDatabaseName(rawUrl: string, dbName: string, schemaName = "public"): string {
-  try {
-    const url = new URL(applyPgBouncerParams(rawUrl));
-    url.pathname = `/${dbName}`;
-    url.searchParams.set("schema", schemaName);
-    return url.toString();
-  } catch {
-    const [beforeQuery, query] = rawUrl.split("?");
-    const baseNoDb = beforeQuery.replace(/\/[^/]*$/, "");
-    const params = new URLSearchParams(query || "");
-    params.set("schema", schemaName);
-    return `${baseNoDb}/${dbName}?${params.toString()}`;
-  }
-}
-
 /**
  * Resolves connection URL for a tenant.
  * - SQLite: returns file:<path-to-data/tenants/<slug>.db> (or default DB for POOLED_RLS)
@@ -295,6 +272,22 @@ export async function setTenantRlsContextTx(
   );
 }
 
+export async function runWithPooledRlsTx<T>(
+  client: PrismaClient,
+  tenantSlug: string,
+  fn: (tx: QueryableClient) => Promise<T>
+): Promise<T> {
+  return client.$transaction(async (tx) => {
+    await setTenantRlsContextTx(tx as QueryableClient, tenantSlug);
+    return fn(tx as QueryableClient);
+  });
+}
+
+/**
+ * QAT-CRIT-009: Fail-closed PostgreSQL RLS statements.
+ * Removed `OR NULLIF(current_setting('app.current_tenant', true), '') IS NULL` so unset
+ * tenant context denies all rows instead of failing open!
+ */
 export function buildPooledTenantRlsStatements(
   tables: string[],
   schemaName = "public"
@@ -309,12 +302,16 @@ export function buildPooledTenantRlsStatements(
       `DROP POLICY IF EXISTS "${policyName}" ON ${fq};`,
       `CREATE POLICY "${policyName}" ON ${fq} USING (
         current_setting('app.bypass_rls', true) = 'on'
-        OR NULLIF(current_setting('app.current_tenant', true), '') IS NULL
-        OR "tenantSlug" = current_setting('app.current_tenant', true)
+        OR (
+          NULLIF(current_setting('app.current_tenant', true), '') IS NOT NULL
+          AND "tenantSlug" = current_setting('app.current_tenant', true)
+        )
       ) WITH CHECK (
         current_setting('app.bypass_rls', true) = 'on'
-        OR NULLIF(current_setting('app.current_tenant', true), '') IS NULL
-        OR "tenantSlug" = current_setting('app.current_tenant', true)
+        OR (
+          NULLIF(current_setting('app.current_tenant', true), '') IS NOT NULL
+          AND "tenantSlug" = current_setting('app.current_tenant', true)
+        )
       );`
     );
   }
@@ -1294,33 +1291,36 @@ export async function getTenantPrisma(
   rawTenantId?: string | null,
   options?: TenantInitOptions
 ): Promise<PrismaClient> {
+  ensureIdleEvictionTimerStarted();
   const tenantId = normalizeTenantId(rawTenantId);
   const tenantDbUrl = resolveTenantDatabaseUrl(tenantId);
+  const defaultRawUrl = cleanEnvDatabaseUrl(process.env.DATABASE_URL);
+  const defaultPoolUrl =
+    defaultRawUrl && isPostgresRuntime() ? applyPgBouncerParams(defaultRawUrl) : defaultRawUrl;
+  const isDefaultPool =
+    tenantId === "default" || (Boolean(defaultPoolUrl) && tenantDbUrl === defaultPoolUrl);
 
   if (!options?.forceReinitialize) {
-    const existing = tenantPrismaCache.get(tenantId);
+    const existing = tenantPrismaCache.get(tenantDbUrl);
     if (existing && existing.dbUrl === tenantDbUrl && readyTenantDbUrls.has(tenantDbUrl)) {
-      // LRU touch: update timestamp and move to end of Map
       existing.lastUsedAt = Date.now();
-      tenantPrismaCache.delete(tenantId);
-      tenantPrismaCache.set(tenantId, existing);
+      tenantPrismaCache.delete(tenantDbUrl);
+      tenantPrismaCache.set(tenantDbUrl, existing);
+      tenantUrlIndex.set(tenantId, tenantDbUrl);
       return existing.client;
     }
-    if (existing && existing.dbUrl !== tenantDbUrl) {
-      tenantPrismaCache.delete(tenantId);
-      readyTenantDbUrls.delete(existing.dbUrl);
-      await existing.client.$disconnect().catch(() => { });
-    }
   } else {
-    const stale = tenantPrismaCache.get(tenantId);
+    const stale = tenantPrismaCache.get(tenantDbUrl);
     if (stale) {
-      tenantPrismaCache.delete(tenantId);
+      tenantPrismaCache.delete(tenantDbUrl);
       readyTenantDbUrls.delete(tenantDbUrl);
-      await stale.client.$disconnect().catch(() => { });
+      if (stale.client !== defaultPrisma) {
+        await stale.client.$disconnect().catch(() => { });
+      }
     }
   }
 
-  const inflight = pendingTenantInitializations.get(tenantId);
+  const inflight = pendingTenantInitializations.get(tenantDbUrl);
   if (inflight) {
     return inflight;
   }
@@ -1339,14 +1339,17 @@ export async function getTenantPrisma(
       await ensurePostgresDatabaseExists(cleanEnvDatabaseUrl(process.env.DATABASE_URL), meta.postgresDb);
     }
 
-    const client = new PrismaClient({
-      datasources: {
-        db: {
-          url: tenantDbUrl,
-        },
-      },
-      log: process.env.NODE_ENV === "development" ? ["error", "warn"] : ["error"],
-    });
+    // QAT-HIGH-002: Reuse defaultPrisma for "default" and matching POOLED_RLS URLs instead of spawning duplicate pools
+    const client = isDefaultPool
+      ? defaultPrisma
+      : new PrismaClient({
+          datasources: {
+            db: {
+              url: tenantDbUrl,
+            },
+          },
+          log: process.env.NODE_ENV === "development" ? ["error", "warn"] : ["error"],
+        });
 
     try {
       if (meta?.isolationMode !== "POOLED_RLS") {
@@ -1359,41 +1362,68 @@ export async function getTenantPrisma(
       }
       readyTenantDbUrls.add(tenantDbUrl);
       const now = Date.now();
-      tenantPrismaCache.set(tenantId, {
+      tenantPrismaCache.set(tenantDbUrl, {
         client,
         dbUrl: tenantDbUrl,
         lastUsedAt: now,
         createdAt: now,
       });
+      tenantUrlIndex.set(tenantId, tenantDbUrl);
       await evictTenantPrismaCacheIfNeeded(tenantId);
       return client;
     } catch (err) {
       readyTenantDbUrls.delete(tenantDbUrl);
-      tenantPrismaCache.delete(tenantId);
-      await client.$disconnect().catch(() => { });
+      tenantPrismaCache.delete(tenantDbUrl);
+      tenantUrlIndex.delete(tenantId);
+      if (client !== defaultPrisma) {
+        await client.$disconnect().catch(() => { });
+      }
       console.error(`[TenantDbManager] Error initializing tenant DB for '${tenantId}':`, err);
       throw err;
     }
   })().finally(() => {
-    pendingTenantInitializations.delete(tenantId);
+    pendingTenantInitializations.delete(tenantDbUrl);
   });
 
-  pendingTenantInitializations.set(tenantId, initPromise);
+  pendingTenantInitializations.set(tenantDbUrl, initPromise);
   return initPromise;
+}
+
+/**
+ * QAT-HIGH-030: Disconnect ONLY the target tenant's dedicated PrismaClient (never wipes sibling tenants).
+ */
+export async function disconnectTenantClient(rawTenantId?: string | null): Promise<void> {
+  const tenantId = normalizeTenantId(rawTenantId);
+  const url = tenantUrlIndex.get(tenantId);
+  if (!url) return;
+  const entry = tenantPrismaCache.get(url);
+  tenantUrlIndex.delete(tenantId);
+  // Check if any other tenant shares this URL before disconnecting
+  for (const otherUrl of tenantUrlIndex.values()) {
+    if (otherUrl === url) return;
+  }
+  tenantPrismaCache.delete(url);
+  readyTenantDbUrls.delete(url);
+  if (entry && entry.client !== defaultPrisma) {
+    await entry.client.$disconnect().catch(() => { });
+  }
+}
+
+export async function disconnectAllTenantClients(): Promise<void> {
+  for (const entry of tenantPrismaCache.values()) {
+    if (entry.client !== defaultPrisma) {
+      await entry.client.$disconnect().catch(() => { });
+    }
+  }
+  tenantPrismaCache.clear();
+  tenantUrlIndex.clear();
+  readyTenantDbUrls.clear();
+  pendingTenantInitializations.clear();
 }
 
 /**
  * Resets tenant clients cache and disconnects all connections (for test cleanup).
  */
 export async function resetTenantClientsForTests(): Promise<void> {
-  for (const entry of tenantPrismaCache.values()) {
-    try {
-      await entry.client.$disconnect();
-    } catch {
-      // Ignore disconnect error
-    }
-  }
-  tenantPrismaCache.clear();
-  readyTenantDbUrls.clear();
-  pendingTenantInitializations.clear();
+  await disconnectAllTenantClients();
 }

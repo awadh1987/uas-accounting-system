@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
-import { execSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import type { RuntimeMode } from "./licensing/licenseSchema";
 
 export interface RuntimeConfig {
@@ -119,29 +119,48 @@ export function getLanServerUrl(port: number = 3000): string {
 }
 
 export function ensureWindowsFirewallRule(port: number = 3000): { success: boolean; message: string } {
+  if (!Number.isInteger(port) || port < 1024 || port > 65535) {
+    return { success: false, message: "Invalid port: must be an integer between 1024 and 65535" };
+  }
+  const safePort = Math.trunc(port);
   if (process.platform !== "win32") {
     return { success: true, message: "Firewall rule not needed on non-Windows OS" };
   }
 
   try {
-    const checkScript = `powershell -NoProfile -NonInteractive -Command "if (!(Get-NetFirewallRule -DisplayName 'UAS Accounting LAN' -ErrorAction SilentlyContinue)) { New-NetFirewallRule -DisplayName 'UAS Accounting LAN' -Direction Inbound -LocalPort ${port} -Protocol TCP -Action Allow -Profile Any | Out-Null; Write-Output 'CREATED' } else { Write-Output 'EXISTS' }"`;
-    const res = execSync(checkScript, { encoding: "utf8", timeout: 8000, stdio: ["ignore", "pipe", "ignore"] }).trim();
+    const psCommand = `if (!(Get-NetFirewallRule -DisplayName 'UAS Accounting LAN' -ErrorAction SilentlyContinue)) { New-NetFirewallRule -DisplayName 'UAS Accounting LAN' -Direction Inbound -LocalPort ${safePort} -Protocol TCP -Action Allow -Profile Any | Out-Null; Write-Output 'CREATED' } else { Write-Output 'EXISTS' }`;
+    const res = execFileSync(
+      "powershell",
+      ["-NoProfile", "-NonInteractive", "-Command", psCommand],
+      { encoding: "utf8", timeout: 8000, stdio: ["ignore", "pipe", "ignore"] }
+    ).trim();
     return { success: true, message: res === "CREATED" ? "Firewall rule created" : "Firewall rule already active" };
-  } catch (err: any) {
-    return { success: false, message: err?.message || "Failed to configure Windows Firewall (administrator privilege may be required)" };
+  } catch (err: unknown) {
+    return {
+      success: false,
+      message:
+        err instanceof Error
+          ? err.message
+          : "Failed to configure Windows Firewall (administrator privilege may be required)",
+    };
   }
 }
+
+import { safeOutboundFetch } from "@/lib/security/safeOutboundFetch";
 
 export async function verifyCloudHealth(url: string): Promise<{ healthy: boolean; status?: number; error?: string }> {
   try {
     const cleanUrl = url.trim().replace(/\/+$/, "");
-    const res = await fetch(`${cleanUrl}/api/public/verify`, {
-      method: "GET",
-      headers: { "User-Agent": "UAS-Runtime-Orchestrator/1.0" },
-      signal: AbortSignal.timeout(5000),
-    });
+    const res = await safeOutboundFetch(
+      `${cleanUrl}/api/public/verify`,
+      {
+        method: "GET",
+        headers: { "User-Agent": "UAS-Runtime-Orchestrator/1.0" },
+      },
+      { timeoutMs: 5000 }
+    );
     return { healthy: res.ok, status: res.status };
-  } catch (e: any) {
-    return { healthy: false, error: e?.message || "Connection timeout or unreachable host" };
+  } catch (e: unknown) {
+    return { healthy: false, error: e instanceof Error ? e.message : "Connection timeout or unreachable host" };
   }
 }

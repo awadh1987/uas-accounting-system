@@ -9,21 +9,16 @@ const config: CapacitorConfig = {
   backgroundColor: "#f8fafc",
   server: {
     ...(serverUrl ? { url: serverUrl } : {}),
-    androidScheme: "http",
+    androidScheme: "https",
     iosScheme: "capacitor",
-    cleartext: true,
+    cleartext: false,
     allowNavigation: [
-      "*",
-      "192.168.*.*",
-      "10.*.*.*",
-      "172.*.*.*",
-      "localhost",
       "qat.world",
       "*.qat.world",
     ],
   },
   android: {
-    allowMixedContent: true,
+    allowMixedContent: false,
     buildOptions: {
       releaseType: "APK",
     },

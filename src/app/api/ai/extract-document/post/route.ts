@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma, withTenantRoute } from "@/lib/prisma";
 import { ensureSqliteDatabaseReady } from "@/lib/sqliteBootstrap";
 import { postJournalEntry } from "@/lib/accounting/ledgerService";
+import { findMatchingApprovalRule, submitApprovalRequest } from "@/lib/approvalEngine";
 import { validateExtractedDraft } from "@/lib/ai/documentExtractionEngine";
 import { withIdempotency } from "@/lib/idempotencyGuard";
 import { authorizeApiAction, jsonError } from "@/lib/apiHelpers";
@@ -69,6 +70,13 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         );
       }
 
+      // QAT-HIGH-023: Route extracted document through approval engine when matching rule exists
+      const totalDr = draft.lines.reduce((s, l) => s + (Number(l.debit) || 0), 0);
+      const matchingRule = await findMatchingApprovalRule(
+        { module: "ACCOUNTING", actionType: "GL_POSTING", amountBase: totalDr },
+        prisma
+      );
+
       const entry = await prisma.$transaction(async (tx) => {
         const posted = await postJournalEntry({
           tx,
@@ -80,7 +88,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
           projectId: draft.projectId || null,
           costCenterId: draft.costCenterId || null,
           createdById: auth.actor.userId || undefined,
-          status: "POSTED",
+          status: matchingRule ? "PENDING_APPROVAL" : "POSTED",
           lines: draft.lines.map((l) => ({
             accountCode: l.accountCode,
             debit: Number(l.debit) || 0,
@@ -111,21 +119,42 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         return posted;
       });
 
+      if (matchingRule && auth.actor.userId) {
+        await submitApprovalRequest({
+          module: "ACCOUNTING",
+          actionType: "GL_POSTING",
+          targetType: "JournalEntry",
+          targetId: entry.id,
+          documentNumber: entry.entryNumber,
+          summaryAr: draft.narrationAr || draft.reference,
+          summaryEn: draft.narrationEn || draft.reference,
+          amountBase: totalDr,
+          currencyCode: draft.currency || "YER",
+          afterSnapshot: { reference: draft.reference, totalAmount: totalDr },
+          actor: {
+            userId: auth.actor.userId,
+            userName: auth.actor.userDisplay,
+            userRole: auth.actor.userRole,
+          },
+        });
+      }
+
       const state = await getBootstrapState();
 
       return NextResponse.json(
         {
           success: true,
+          pendingApproval: Boolean(matchingRule),
           entryNumber: entry.entryNumber,
           journalEntryId: entry.id,
           state,
         },
-        { status: 201 }
+        { status: matchingRule ? 202 : 201 }
       );
     } catch (err) {
       console.error("POST /api/ai/extract-document/post error:", err);
       return jsonError(
-        err instanceof Error ? err.message : "تعذر ترحيل المستند المستخرج / Failed to post extracted document",
+        "تعذر ترحيل المستند المستخرج / Failed to post extracted document",
         500
       );
     }

@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma, withTenantRoute } from "@/lib/prisma";
 import { corsOptionsResponse, jsonError } from "@/lib/apiHelpers";
+import { parseSafeDate } from "@/lib/security/inputValidation";
+import { withIdempotency } from "@/lib/idempotencyGuard";
 import {
   expandAllowedRequestSectors,
   isSectorAllowed,
@@ -47,6 +49,19 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     const page = Math.max(1, Number.parseInt(searchParams.get("page") || "1", 10) || 1);
     const pageSize = Math.min(200, Math.max(1, Number.parseInt(searchParams.get("pageSize") || searchParams.get("limit") || "50", 10) || 50));
 
+    let parsedFromDate: Date | null = null;
+    let parsedToDate: Date | null = null;
+    if (fromDate) {
+      const r = parseSafeDate(`${fromDate}T00:00:00.000Z`);
+      if (!r.valid) return jsonError(r.error, 400);
+      parsedFromDate = r.date;
+    }
+    if (toDate) {
+      const r = parseSafeDate(`${toDate}T23:59:59.999Z`);
+      if (!r.valid) return jsonError(r.error, 400);
+      parsedToDate = r.date;
+    }
+
     const whereClause: Record<string, unknown> = {
       clientAccountId: auth.account.id,
       ...(status && status !== "ALL" ? { status } : {}),
@@ -55,11 +70,11 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
       ...(sectorType && sectorType !== "ALL"
         ? { sectorType }
         : { sectorType: { in: expandAllowedRequestSectors(sectorAccess.allowedSectors) } }),
-      ...(fromDate || toDate
+      ...(parsedFromDate || parsedToDate
         ? {
           createdAt: {
-            ...(fromDate ? { gte: new Date(`${fromDate}T00:00:00.000Z`) } : {}),
-            ...(toDate ? { lte: new Date(`${toDate}T23:59:59.999Z`) } : {}),
+            ...(parsedFromDate ? { gte: parsedFromDate } : {}),
+            ...(parsedToDate ? { lte: parsedToDate } : {}),
           },
         }
         : {}),
@@ -107,52 +122,54 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
 });
 
 export const POST = withTenantRoute(async function POST(req: NextRequest) {
-  try {
-    await ensurePortalSchemaReady();
-    const auth = await resolveAuthenticatedClient(req);
-    if (!auth.ok) return jsonError(auth.error, auth.status);
+  return withIdempotency(req, async (r) => {
+    try {
+      await ensurePortalSchemaReady();
+      const auth = await resolveAuthenticatedClient(r);
+      if (!auth.ok) return jsonError(auth.error, auth.status);
 
-    const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
-    const rawLines = Array.isArray(body.lines) ? (body.lines as Array<Record<string, unknown>>) : [];
+      const body = (await r.json().catch(() => ({}))) as Record<string, unknown>;
+      const rawLines = Array.isArray(body.lines) ? (body.lines as Array<Record<string, unknown>>) : [];
 
-    const request = await createClientGoodsRequest({
-      clientAccountId: auth.account.id,
-      sectorType: body.sectorType ? String(body.sectorType) : undefined,
-      submissionType: body.submissionType ? String(body.submissionType) : undefined,
-      pickupType: body.pickupType ? String(body.pickupType) : undefined,
-      pickupLocation: String(body.pickupLocation || ""),
-      customPickupLocation: body.customPickupLocation ? String(body.customPickupLocation) : undefined,
-      pickupNotes: body.pickupNotes ? String(body.pickupNotes) : undefined,
-      customData:
-        body.customData && typeof body.customData === "object"
-          ? (body.customData as Record<string, unknown>)
-          : undefined,
-      lines: rawLines.map((l) => ({
-        catalogBoardItemId: l.catalogBoardItemId ? String(l.catalogBoardItemId) : null,
-        itemId: l.itemId ? String(l.itemId) : null,
-        itemTitle: String(l.itemTitle || ""),
-        requestedQty: Number(l.requestedQty || 0),
-        unitCode: String(l.unitCode || "QAT_BUNCH"),
-        unitLabel: String(l.unitLabel || "علاقية"),
-        customUnitLabel: l.customUnitLabel ? String(l.customUnitLabel) : null,
-        unitPrice: l.unitPrice !== undefined ? Number(l.unitPrice) : undefined,
-        saleMode: l.saleMode ? String(l.saleMode) : undefined,
-        notes: l.notes ? String(l.notes) : null,
-      })),
-    });
+      const request = await createClientGoodsRequest({
+        clientAccountId: auth.account.id,
+        sectorType: body.sectorType ? String(body.sectorType) : undefined,
+        submissionType: body.submissionType ? String(body.submissionType) : undefined,
+        pickupType: body.pickupType ? String(body.pickupType) : undefined,
+        pickupLocation: String(body.pickupLocation || ""),
+        customPickupLocation: body.customPickupLocation ? String(body.customPickupLocation) : undefined,
+        pickupNotes: body.pickupNotes ? String(body.pickupNotes) : undefined,
+        customData:
+          body.customData && typeof body.customData === "object"
+            ? (body.customData as Record<string, unknown>)
+            : undefined,
+        lines: rawLines.map((l) => ({
+          catalogBoardItemId: l.catalogBoardItemId ? String(l.catalogBoardItemId) : null,
+          itemId: l.itemId ? String(l.itemId) : null,
+          itemTitle: String(l.itemTitle || ""),
+          requestedQty: Number(l.requestedQty || 0),
+          unitCode: String(l.unitCode || "QAT_BUNCH"),
+          unitLabel: String(l.unitLabel || "علاقية"),
+          customUnitLabel: l.customUnitLabel ? String(l.customUnitLabel) : null,
+          unitPrice: l.unitPrice !== undefined ? Number(l.unitPrice) : undefined,
+          saleMode: l.saleMode ? String(l.saleMode) : undefined,
+          notes: l.notes ? String(l.notes) : null,
+        })),
+      });
 
-    return NextResponse.json(
-      {
-        success: true,
-        receiptTitle: "تم استلام طلبك",
-        request,
-      },
-      { status: 201 }
-    );
-  } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : "تعذر إرسال الطلب";
-    return jsonError(stripPolicyPrefix(msg), portalErrorStatus(err));
-  }
+      return NextResponse.json(
+        {
+          success: true,
+          receiptTitle: "تم استلام طلبك",
+          request,
+        },
+        { status: 201 }
+      );
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "تعذر إرسال الطلب";
+      return jsonError(stripPolicyPrefix(msg), portalErrorStatus(err));
+    }
+  });
 });
 
 export const PATCH = withTenantRoute(async function PATCH(req: NextRequest) {

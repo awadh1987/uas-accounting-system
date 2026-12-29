@@ -8,6 +8,8 @@ export const dynamic = "force-dynamic";
 
 export const GET = withTenantRoute(async function GET(req: NextRequest) {
   try {
+    const auth = await authorizeApiAction({}, req, { moduleId: "coa", action: "view" });
+  if (!auth.ok) return auth.response;
     await ensureSqliteDatabaseReady();
     const currencyCode = req.nextUrl.searchParams.get("currencyCode")?.trim().toUpperCase() || "";
     const asOfParam = req.nextUrl.searchParams.get("date")?.trim() || "";
@@ -73,6 +75,12 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     if (!currencyCode || !Number.isFinite(midRate) || midRate <= 0) {
       return jsonError("يرجى إدخال رمز العملة وسعر صرف صحيح (> 0) / Valid currencyCode and positive rate required.", 400);
     }
+    // QAT-HIGH-022: Base currency (YER) rate is immutable and must always equal 1
+    if (currencyCode === "YER" && (Math.abs(midRate - 1) > 0.0001 || (buyRate > 0 && Math.abs(buyRate - 1) > 0.0001) || (sellRate > 0 && Math.abs(sellRate - 1) > 0.0001))) {
+      return jsonError("BASE_CURRENCY_RATE_IMMUTABLE: سعر صرف العملة الأساسية (YER) ثابت دائماً = 1.", 400);
+    }
+
+    const effectiveRateDate = Number.isNaN(rateDate.getTime()) ? new Date() : rateDate;
 
     const created = await prisma.$transaction(async (tx) => {
       // Ensure currency exists (supports custom currencies on the fly)
@@ -91,10 +99,16 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         },
       });
 
+      const latestExisting = await tx.exchangeRate.findFirst({
+        where: { currencyCode },
+        orderBy: { rateDate: "desc" },
+        select: { rateDate: true },
+      });
+
       const rate = await tx.exchangeRate.create({
         data: {
           currencyCode,
-          rateDate: Number.isNaN(rateDate.getTime()) ? new Date() : rateDate,
+          rateDate: effectiveRateDate,
           buyRate: buyRate > 0 ? buyRate : midRate,
           sellRate: sellRate > 0 ? sellRate : midRate,
           midRate,
@@ -103,11 +117,16 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         },
       });
 
-      await tx.currencyRate.upsert({
-        where: { currencyCode },
-        update: { rateToYER: midRate },
-        create: { currencyCode, rateToYER: midRate },
-      });
+      // QAT-HIGH-022: Do not let a backdated historical rate overwrite the current live spot rate
+      const isLatestOrNewer =
+        !latestExisting || effectiveRateDate.getTime() >= latestExisting.rateDate.getTime();
+      if (isLatestOrNewer) {
+        await tx.currencyRate.upsert({
+          where: { currencyCode },
+          update: { rateToYER: midRate },
+          create: { currencyCode, rateToYER: midRate },
+        });
+      }
 
       await appendAuditLogTx(tx, {
         ...actor,

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { checkSlidingWindowRateLimit, extractTrustedClientIp } from "@/lib/rateLimit";
 
 export const dynamic = "force-dynamic";
 
@@ -36,6 +37,14 @@ function pcmToWavBuffer(pcm: Buffer, sampleRate = 24000, channels = 1, bitsPerSa
 
 export async function POST(req: NextRequest) {
   try {
+    // QAT-HIGH-009: Rate-limit public concierge TTS to prevent Gemini quota drain
+    const rl = checkSlidingWindowRateLimit(`concierge-tts:${extractTrustedClientIp(req)}`, 15, 15 * 60 * 1000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: "Too many TTS requests" },
+        { status: 429 }
+      );
+    }
     const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
     const text = String(body.text ?? "")
       .replace(/[*_`#]+/g, " ")

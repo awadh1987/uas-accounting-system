@@ -81,7 +81,13 @@ export function AccountingSettingsPanel({
   }, []);
 
   useEffect(() => {
-    loadSettings();
+    let active = true;
+    queueMicrotask(() => {
+      if (active) void loadSettings();
+    });
+    return () => {
+      active = false;
+    };
   }, [loadSettings]);
 
   async function handleSave(e: React.FormEvent) {

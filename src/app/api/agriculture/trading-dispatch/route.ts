@@ -5,7 +5,12 @@ import { ensureSqliteDatabaseReady } from "@/lib/sqliteBootstrap";
 import { authorizeApiAction, jsonError, lockedError } from "@/lib/apiHelpers";
 import { appendAuditLogTx } from "@/lib/serverBootstrap";
 import { withIdempotency } from "@/lib/idempotencyGuard";
-import { ensureCustomerWithAccountTx, postJournalEntry } from "@/lib/accounting/ledgerService";
+import {
+  ensureCustomerWithAccountTx,
+  getExchangeRateToYER,
+  postJournalEntry,
+} from "@/lib/accounting/ledgerService";
+import { dAdd, dDiv, dSub } from "@/lib/decimalMath";
 import { syncPublishedCatalogStockTx } from "@/lib/clientPortal/catalogStockSync";
 import { resolveRequestTenantScope } from "@/lib/clientPortal/clientAuth";
 import {
@@ -394,9 +399,15 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
                 where: { itemId_warehouseId: { itemId: item.id, warehouseId: cand.raw.warehouseId } },
               });
               if (bal) {
+                try {
+                  await tx.$executeRaw`SELECT id FROM "StockBalance" WHERE id = ${bal.id} FOR UPDATE`;
+                } catch (err) {
+                  const msg = err instanceof Error ? err.message : "";
+                  if (!/syntax error|near "FOR"|SQLITE/i.test(msg) && process.env.DATABASE_URL?.startsWith("postgres")) throw err;
+                }
                 await tx.stockBalance.update({
                   where: { id: bal.id },
-                  data: { qtyOnHandBase: Math.max(0, Number(bal.qtyOnHandBase) - alloc.allocatedBaseQty) },
+                  data: { qtyOnHandBase: Math.max(0, dSub(Number(bal.qtyOnHandBase), alloc.allocatedBaseQty, 4)) },
                 });
               }
               const uom = await tx.unitOfMeasure.findUnique({ where: { code: unitCode } });
@@ -442,11 +453,12 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
               if (body.immediateCash) {
                 debitAccountId = tr.accountId;
                 immediatePaid = plan.totalAmount;
+                const trRate = await getExchangeRateToYER(tx, tr.currency, new Date());
                 await tx.treasuryAccount.update({
                   where: { id: tr.id },
                   data: {
-                    balance: { increment: immediatePaid },
-                    balanceYER: { increment: immediatePaid },
+                    balance: dAdd(Number(tr.balance), dDiv(immediatePaid, trRate, 4), 4),
+                    balanceYER: dAdd(Number(tr.balanceYER), immediatePaid, 4),
                   },
                 });
               }
@@ -645,9 +657,15 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
                   where: { itemId_warehouseId: { itemId: lot.itemId, warehouseId: lot.warehouseId } },
                 });
                 if (bal) {
+                  try {
+                    await tx.$executeRaw`SELECT id FROM "StockBalance" WHERE id = ${bal.id} FOR UPDATE`;
+                  } catch (err) {
+                    const msg = err instanceof Error ? err.message : "";
+                    if (!/syntax error|near "FOR"|SQLITE/i.test(msg) && process.env.DATABASE_URL?.startsWith("postgres")) throw err;
+                  }
                   await tx.stockBalance.update({
                     where: { id: bal.id },
-                    data: { qtyOnHandBase: Math.max(0, Number(bal.qtyOnHandBase) - deductBase) },
+                    data: { qtyOnHandBase: Math.max(0, dSub(Number(bal.qtyOnHandBase), deductBase, 4)) },
                   });
                 }
               }

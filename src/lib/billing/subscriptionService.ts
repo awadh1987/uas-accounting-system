@@ -159,7 +159,7 @@ function billingDir(): string {
   const override = (process.env.TRADING_YE_BILLING_DIR || "").trim();
   const dir = override
     ? path.resolve(/*turbopackIgnore: true*/ override)
-    : path.join(/*turbopackIgnore: true*/ (process.env.UAS_DATA_DIR || "").trim() || path.join(process.cwd(), "data"), "billing");
+    : path.join(/*turbopackIgnore: true*/(process.env.UAS_DATA_DIR || "").trim() || path.join(process.cwd(), "data"), "billing");
   fs.mkdirSync(/*turbopackIgnore: true*/ dir, { recursive: true, mode: 0o700 });
   return dir;
 }
@@ -455,13 +455,9 @@ export async function createSubscriptionOrder(
     const rates = getPricingConfig().rates;
     const cyclePrice = planPriceFor(plan, billingCycle, currency);
     const isTrial = !internal && registrationMode === "trial_30d";
-    const amount = internal
-      ? 0
-      : isTrial
-        ? 0
-        : typeof input.paymentAmount === "number" && Number.isFinite(input.paymentAmount) && input.paymentAmount > 0
-          ? input.paymentAmount
-          : cyclePrice.amount;
+    // QAT-HIGH-005: Always derive order amount strictly from the server-side pricing catalog;
+    // ignore any client-supplied input.paymentAmount.
+    const amount = internal ? 0 : isTrial ? 0 : cyclePrice.amount;
     const validityDays = isTrial ? 30 : cyclePrice.validityDays;
     const trialStartedAt = isTrial ? now : null;
     const trialEndsAt = isTrial ? new Date(nowMs + TRIAL_DURATION_MS).toISOString() : null;
@@ -674,9 +670,9 @@ export async function confirmPaymentAndIssueLicense(
         provisionTenant: true,
         ...(paid.selectedSectors && paid.selectedSectors.length > 0
           ? {
-              selectedSectors: paid.selectedSectors,
-              ...(paid.selectedSectors.length > 1 ? { tenantType: "INTEGRATED_AGRI_ENTERPRISE" } : {}),
-            }
+            selectedSectors: paid.selectedSectors,
+            ...(paid.selectedSectors.length > 1 ? { tenantType: "INTEGRATED_AGRI_ENTERPRISE" } : {}),
+          }
           : {}),
       });
       const done = await updateOrder(orderId, (o) => {
@@ -687,7 +683,7 @@ export async function confirmPaymentAndIssueLicense(
         o.lastError = undefined;
         o.adminPasswordEnc = undefined;
       });
-        await activateTenantAfterPayment({ tenantIdOrSlug: done.slug || done.companyName, planId: done.plan }).catch((e) => console.warn("[Trial Lifecycle]", e));
+      await activateTenantAfterPayment({ tenantIdOrSlug: done.slug || done.companyName, planId: done.plan }).catch((e) => console.warn("[Trial Lifecycle]", e));
       if (Number(done.amount) > 0 && source !== "ADMIN_OVERRIDE") {
         try {
           const { recordPaidSubscriptionOrderToGl } = await import("./saasBillingGlEngine");
@@ -742,14 +738,12 @@ export async function handleGatewayWebhook(
   if (order.processedEventIds.includes(eventId)) {
     return { ok: true, duplicate: true, order };
   }
-  await updateOrder(orderId, (o) => {
-    if (!o.processedEventIds.includes(eventId)) o.processedEventIds.push(eventId);
-  });
 
   const status = String(payload.status || "").toLowerCase();
   if (status !== "succeeded" && status !== "paid") {
     const failed = await updateOrder(orderId, (o) => {
       if (o.status === "PENDING_PAYMENT") o.status = "FAILED";
+      if (!o.processedEventIds.includes(eventId)) o.processedEventIds.push(eventId);
     });
     return { ok: true, duplicate: false, order: failed };
   }
@@ -760,12 +754,18 @@ export async function handleGatewayWebhook(
     const failed = await updateOrder(orderId, (o) => {
       if (o.status === "PENDING_PAYMENT") o.status = "FAILED";
       o.lastError = "AMOUNT_OR_CURRENCY_MISMATCH";
+      if (!o.processedEventIds.includes(eventId)) o.processedEventIds.push(eventId);
     });
     return { ok: true, duplicate: false, order: failed };
   }
 
+  // QAT-MED-016: Record eventId in processedEventIds ONLY AFTER confirmation succeeds
+  // so transient DB/licensing errors remain safely retryable.
   const confirmed = await confirmPaymentAndIssueLicense(orderId, "GATEWAY");
-  return { ok: true, duplicate: false, order: confirmed };
+  await updateOrder(orderId, (o) => {
+    if (!o.processedEventIds.includes(eventId)) o.processedEventIds.push(eventId);
+  });
+  return { ok: true, duplicate: false, order: { ...confirmed, processedEventIds: Array.from(new Set([...confirmed.processedEventIds, eventId])) } };
 }
 
 /** Platform-admin decision on a manual transfer. */

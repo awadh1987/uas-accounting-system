@@ -99,11 +99,27 @@ export function normalizeSpeechError(rawError?: string | null): NormalizedSpeech
  * Checks microphone permission and Android "Manage app if unused" auto-revoke status
  * independently of the active speech locale (`ar-YE`, `en-US`, `en-GB`).
  */
+interface UasNativeVoiceBridge {
+  checkMicrophonePermission?: () => string;
+  requestMicrophonePermission?: () => boolean;
+  openAppSettings?: () => boolean;
+  openUnusedAppSettings?: () => boolean;
+}
+
+type VoiceWindowLike = NativeWindowLike & {
+  UasAndroidNative?: UasNativeVoiceBridge;
+};
+
+function resolveVoiceWindow(winOverride?: NativeWindowLike): VoiceWindowLike | undefined {
+  if (winOverride) return winOverride as VoiceWindowLike;
+  if (typeof window !== "undefined") return window as unknown as VoiceWindowLike;
+  return undefined;
+}
+
 export async function checkMicrophoneDiagnostics(
   winOverride?: NativeWindowLike
 ): Promise<VoiceDiagnosticStatus> {
-  const win: (NativeWindowLike & { UasAndroidNative?: Record<string, (...args: unknown[]) => unknown> }) | undefined =
-    (winOverride as any) ?? (typeof window !== "undefined" ? (window as any) : undefined);
+  const win = resolveVoiceWindow(winOverride);
 
   const isNative = Boolean(win?.UasAndroidNative || win?.Capacitor?.isNativePlatform?.());
 
@@ -166,8 +182,7 @@ export async function checkMicrophoneDiagnostics(
 export async function requestMicrophoneAccess(
   winOverride?: NativeWindowLike
 ): Promise<MicPermissionState> {
-  const win: any =
-    winOverride ?? (typeof window !== "undefined" ? (window as any) : undefined);
+  const win = resolveVoiceWindow(winOverride);
 
   if (win?.UasAndroidNative && typeof win.UasAndroidNative.requestMicrophonePermission === "function") {
     try {
@@ -196,8 +211,7 @@ export async function requestMicrophoneAccess(
 }
 
 export function openNativeAppSettings(winOverride?: NativeWindowLike): boolean {
-  const win: any =
-    winOverride ?? (typeof window !== "undefined" ? (window as any) : undefined);
+  const win = resolveVoiceWindow(winOverride);
   if (win?.UasAndroidNative && typeof win.UasAndroidNative.openAppSettings === "function") {
     try {
       return Boolean(win.UasAndroidNative.openAppSettings());
@@ -209,8 +223,7 @@ export function openNativeAppSettings(winOverride?: NativeWindowLike): boolean {
 }
 
 export function openUnusedAppRestrictionsSettings(winOverride?: NativeWindowLike): boolean {
-  const win: any =
-    winOverride ?? (typeof window !== "undefined" ? (window as any) : undefined);
+  const win = resolveVoiceWindow(winOverride);
   if (win?.UasAndroidNative && typeof win.UasAndroidNative.openUnusedAppSettings === "function") {
     try {
       return Boolean(win.UasAndroidNative.openUnusedAppSettings());

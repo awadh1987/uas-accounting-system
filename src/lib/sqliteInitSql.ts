@@ -1568,6 +1568,13 @@ CREATE TABLE "tenants" (
     "allowedModesJson" TEXT NOT NULL DEFAULT '["local","lan","cloud"]',
     "maxSeats" INTEGER NOT NULL DEFAULT 10,
     "status" TEXT NOT NULL DEFAULT 'ACTIVE',
+    "subscriptionStatus" TEXT NOT NULL DEFAULT 'ACTIVE',
+    "trialStartedAt" DATETIME,
+    "trialEndsAt" DATETIME,
+    "trialUsedAt" DATETIME,
+    "selectedPlan" TEXT,
+    "suspendedAt" DATETIME,
+    "suspensionReason" TEXT,
     "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" DATETIME NOT NULL
 );

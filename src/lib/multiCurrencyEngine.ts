@@ -131,11 +131,11 @@ export function balanceDualCurrencyLines(
     const baseDebit =
       l.baseDebit !== undefined && l.baseDebit > 0
         ? roundMoney(Number(l.baseDebit), 2)
-        : roundMoney(foreignDebit * rate, 2);
+        : roundDecimal(dMul(foreignDebit, rate, 4), 2);
     const baseCredit =
       l.baseCredit !== undefined && l.baseCredit > 0
         ? roundMoney(Number(l.baseCredit), 2)
-        : roundMoney(foreignCredit * rate, 2);
+        : roundDecimal(dMul(foreignCredit, rate, 4), 2);
 
     return {
       accountId: l.accountId,
@@ -150,9 +150,15 @@ export function balanceDualCurrencyLines(
     };
   });
 
-  let sumBaseDebit = roundMoney(normalized.reduce((acc, l) => acc + l.baseDebit, 0), 2);
-  let sumBaseCredit = roundMoney(normalized.reduce((acc, l) => acc + l.baseCredit, 0), 2);
-  const diff = roundMoney(sumBaseDebit - sumBaseCredit, 2);
+  let sumBaseDebit = roundDecimal(
+    normalized.reduce((acc, l) => dAdd(acc, l.baseDebit, 4), 0),
+    2
+  );
+  let sumBaseCredit = roundDecimal(
+    normalized.reduce((acc, l) => dAdd(acc, l.baseCredit, 4), 0),
+    2
+  );
+  const diff = roundDecimal(dSub(sumBaseDebit, sumBaseCredit, 4), 2);
 
   if (Math.abs(diff) > 1.0) {
     return {

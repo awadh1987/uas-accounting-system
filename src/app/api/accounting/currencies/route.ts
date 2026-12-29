@@ -41,8 +41,10 @@ async function ensureDefaultCurrenciesSeeded() {
   }
 }
 
-export const GET = withTenantRoute(async function GET() {
+export const GET = withTenantRoute(async function GET(req: NextRequest) {
   try {
+    const auth = await authorizeApiAction({}, req, { moduleId: "coa", action: "view" });
+  if (!auth.ok) return auth.response;
     await ensureSqliteDatabaseReady();
     await ensureDefaultCurrenciesSeeded();
 

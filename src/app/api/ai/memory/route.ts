@@ -13,6 +13,7 @@ import { isReadOnly } from "@/lib/permissions";
 import {
   countLearnedDialectEntries,
   deleteTenantMemory,
+  getTenantMemoryById,
   getUserDialectLearningEnabled,
   listVisibleTenantMemories,
   resetLearnedDialectForUser,
@@ -173,12 +174,29 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     if (action === "delete" || action === "undo") {
       const id = String(body.id || "").trim();
       if (!id) return jsonError("معرف الذاكرة مطلوب / Memory ID required", 400);
+      // QAT-MED-010: Enforce ownership & read-only scope check before delete/undo
+      const existing = getTenantMemoryById({ tenantSlug, id });
+      if (existing) {
+        if (existing.scope === "user" && existing.userId && existing.userId !== actor.userId) {
+          return jsonError("⛔ لا يمكنك تعديل أو حذف ذاكرة شخصية لمستخدم آخر", 403);
+        }
+        if (existing.scope === "workspace" && actorReadOnly) {
+          return jsonError("⛔ صلاحيتك للقراءة فقط ولا يمكن حذف ذاكرة المنشأة المشتركة", 403);
+        }
+      }
       const removed = deleteTenantMemory({ tenantSlug, id });
       if (action === "undo" && body.previousEntry && typeof body.previousEntry === "object") {
         const prev = body.previousEntry as CopilotMemoryEntry;
+        const undoScope: CopilotMemoryScope = actorReadOnly
+          ? "user"
+          : prev.scope === "user"
+            ? "user"
+            : "workspace";
         upsertTenantMemory({
           ...prev,
           tenantSlug, // enforce tenant isolation
+          scope: undoScope,
+          userId: undoScope === "user" ? actor.userId ?? undefined : undefined,
         });
       }
       return NextResponse.json({
@@ -200,6 +218,14 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     if (action === "update" || action === "toggle" || action === "pin") {
       const id = String(body.id || "").trim();
       if (!id) return jsonError("معرف الذاكرة مطلوب / Memory ID required", 400);
+      const existing = getTenantMemoryById({ tenantSlug, id });
+      if (!existing) return jsonError("السجل غير موجود في ذاكرة المنشأة", 404);
+      if (existing.scope === "user" && existing.userId && existing.userId !== actor.userId) {
+        return jsonError("⛔ لا يمكنك تعديل ذاكرة شخصية لمستخدم آخر", 403);
+      }
+      if (existing.scope === "workspace" && actorReadOnly) {
+        return jsonError("⛔ صلاحيتك للقراءة فقط ولا يمكن تعديل ذاكرة المنشأة المشتركة", 403);
+      }
       const updated = updateTenantMemory({
         tenantSlug,
         id,

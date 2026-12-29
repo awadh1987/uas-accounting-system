@@ -1,4 +1,5 @@
-import { PrismaClient } from "@prisma/client";
+import type { PrismaClient } from "@prisma/client";
+import { defaultPrisma } from "@/lib/prisma";
 import { normalizeTenantId } from "@/lib/tenant/tenantContext";
 import { updateTenantMetadata } from "@/lib/tenant/tenantRegistry";
 import { normalizeSelectedSectorsInput } from "@/lib/agriculture/agriSectorEngine";
@@ -9,13 +10,9 @@ export const TRIAL_EXPIRED_CODE = "TRIAL_EXPIRED_PAYMENT_REQUIRED";
 
 export type TenantSubscriptionStatus = "TRIALING" | "ACTIVE" | "SUSPENDED";
 
-const globalForTrialPrisma = globalThis as unknown as { __trialLifecyclePrisma?: PrismaClient };
-
+// QAT-HIGH-002: Reuse shared defaultPrisma pool instead of spawning a rogue PrismaClient.
 function getTrialDb(): PrismaClient {
-  if (!globalForTrialPrisma.__trialLifecyclePrisma) {
-    globalForTrialPrisma.__trialLifecyclePrisma = new PrismaClient();
-  }
-  return globalForTrialPrisma.__trialLifecyclePrisma;
+  return defaultPrisma;
 }
 
 export interface TrialStartResult {

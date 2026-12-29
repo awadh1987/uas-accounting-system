@@ -24,9 +24,16 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         (body.idempotencyKey ? String(body.idempotencyKey) : "") ||
         `DSP-KEY-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
+      const sourceVoucherType = String(body.sourceVoucherType || "PAYMENT_VOUCHER") as
+        | "PAYMENT_VOUCHER"
+        | "VENDOR_BILL"
+        | "EXPENSE"
+        | "PAYROLL"
+        | "MANUAL_DISPATCH";
+
       const result = await executeBankOrWalletPayout({
         treasuryAccountId: String(body.treasuryAccountId || ""),
-        sourceVoucherType: String(body.sourceVoucherType || "PAYMENT_VOUCHER") as any,
+        sourceVoucherType,
         sourceVoucherId: String(body.sourceVoucherId || "MANUAL"),
         beneficiaryName: String(body.beneficiaryName || ""),
         beneficiaryAccountOrPhone: String(body.beneficiaryAccountOrPhone || ""),
@@ -43,8 +50,8 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       });
 
       return NextResponse.json(result, { status: 200 });
-    } catch (err: any) {
-      const msg = err?.message || "DISPATCH_FAILED";
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "DISPATCH_FAILED";
       const isDailyLimit = msg.includes("DAILY_LIMIT_EXCEEDED");
       const isInsufficient = msg.includes("INSUFFICIENT_TREASURY_BALANCE");
       const isFiscalYear = msg.includes("FISCAL_YEAR_CLOSED");
@@ -57,10 +64,10 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
           messageAr: isDailyLimit
             ? "تجاوز مبلغ التحويل الحد اليومي المسموح به للخزينة"
             : isInsufficient
-            ? "رصيد الخزينة أو المحفظة غير كافٍ لإتمام التحويل والرسوم"
-            : isFiscalYear
-            ? "لا يمكن ترحيل قيود في سنة مالية مقفلة"
-            : msg,
+              ? "رصيد الخزينة أو المحفظة غير كافٍ لإتمام التحويل والرسوم"
+              : isFiscalYear
+                ? "لا يمكن ترحيل قيود في سنة مالية مقفلة"
+                : msg,
           messageEn: msg,
         },
         { status }

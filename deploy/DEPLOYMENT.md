@@ -1,105 +1,62 @@
-# Unified Accounting System (UAS) Enterprise Deployment Guide
+# Unified Accounting System (UAS) Enterprise Deployment Guide (`uas-qat`)
 
-## Production Domain: `https://qat.world` & `https://www.qat.world`
+## Production Domain: `https://qat.world` & Wildcard `https://*.qat.world`
 
-This guide details the steps to deploy the Unified Accounting System (UAS) in a high-availability production environment running Ubuntu 22.04 / 24.04 LTS.
+This guide documents the live cloud deployment topology for `/var/www/uas-qat`.
 
 ---
 
-### 1. Prerequisites & Server Setup
+### 1. Live Production Stack & Host Layout
+- **Application Directory:** `/var/www/uas-qat` (OS owner: `uas:uas`)
+- **Runtime:** Node.js 22 LTS (via `systemd` unit `uas-qat.service`, listening on `127.0.0.1:3000`)
+- **Database:** PostgreSQL 16 (per-tenant isolated databases + pooled RLS) via **PgBouncer** (`127.0.0.1:6432`)
+- **Reverse Proxy & TLS:** Nginx (`qat.world` / `*.qat.world`) with Let's Encrypt **DNS-01 wildcard certificate**
+- **Health Endpoint:** `GET /api/health` (read-only DB/runtime check)
 
-Ensure the server has Node.js 20+ LTS, npm 10+, Nginx, and Certbot installed:
+---
+
+### 2. Safe Cloud Build & Standalone Sync
 
 ```bash
-# 1. Update OS packages
-sudo apt update && sudo apt upgrade -y
+cd /var/www/uas-qat
 
-# 2. Install Node.js 20.x LTS
-curl -fsSL https://deb.nodesource.com/setup_20.x | sudo -E bash -
-sudo apt install -y nodejs nginx certbot python3-certbot-nginx git build-essential
+# 1. TypeScript & ESLint verification (as uas)
+sudo -u uas ./node_modules/.bin/tsc --noEmit --incremental false
+sudo -u uas ./node_modules/.bin/eslint -f stylish src/
 
-# 3. Create dedicated system user for UAS
-sudo adduser --system --group --home /var/www/uas-accounting-system uas
+# 2. Build standalone Next.js bundle and sync static/public/data assets
+sudo -u uas npm run build:cloud
+# (Runs next build + scripts/sync-standalone.mjs)
 ```
 
 ---
 
-### 2. Clone Repository & Install Dependencies
+### 3. Controlled Restart & Smoke Test
 
 ```bash
-# 1. Clone repository to /var/www/uas-accounting-system
-sudo git clone https://github.com/your-org/uas-accounting-system.git /var/www/uas-accounting-system
-cd /var/www/uas-accounting-system
+# Reload Nginx ONLY after validating hardened config (reference: deploy/nginx/qat.world.hardened.conf)
+sudo nginx -t && sudo systemctl reload nginx
 
-# 2. Set file permissions
-sudo chown -R uas:uas /var/www/uas-accounting-system
+# Restart application service
+sudo systemctl restart uas-qat.service
+sudo systemctl status uas-qat.service --no-pager
 
-# 3. Install production dependencies
-sudo -u uas npm ci
-
-# 4. Generate Prisma Client and synchronize database schema
-sudo -u uas npx prisma generate
-sudo -u uas npx prisma db push
-
-# 5. Seed initial enterprise chart of accounts and baseline users (if fresh install)
-sudo -u uas npx tsx prisma/seed.ts
+# Verify health & headers
+curl -sS -o /dev/null -w "%{http_code}\n" https://qat.world/api/health
 ```
 
 ---
 
-### 3. Production Build
-
-```bash
-# Run Next.js 16 production build
-sudo -u uas npm run build
-```
-
----
-
-### 4. Configure Systemd Daemon Service
-
-Copy the provided systemd service file:
-
-```bash
-sudo cp /var/www/uas-accounting-system/deploy/uas-qat.service /etc/systemd/system/uas-qat.service
-
-# Reload systemd, enable service on boot, and start it
-sudo systemctl daemon-reload
-sudo systemctl enable uas-qat
-sudo systemctl start uas-qat
-
-# Verify service status
-sudo systemctl status uas-qat
-```
+### 4. Backups, Retention & Rollback Procedure
+- **Pre-deploy DB Snapshot:** Take `pg_dump -Fc` snapshots of all `uas-qat` databases before applying any schema change or migration.
+- **Additive Index Rule:** Always apply new PostgreSQL indexes using `CREATE INDEX CONCURRENTLY IF NOT EXISTS`.
+- **Rollback:**
+  1. Restore the previous standalone build snapshot (or git revision) owned by `uas:uas`.
+  2. Restore code files from backup archives if required.
+  3. Restart `uas-qat.service` and re-verify `GET /api/health`.
+  4. Never run destructive `prisma/seed.ts` against production (blocked unless `UAS_ALLOW_DESTRUCTIVE_SEED=YES`).
 
 ---
 
-### 5. SSL Certificate & Nginx Reverse Proxy Setup
-
-1. **Obtain SSL Certificate from Let's Encrypt**:
-   ```bash
-   sudo certbot certonly --nginx -d qat.world -d www.qat.world
-   ```
-
-2. **Deploy Nginx Configuration**:
-   ```bash
-   sudo cp /var/www/uas-accounting-system/deploy/nginx-qat.world.conf /etc/nginx/sites-available/qat.world.conf
-   sudo ln -sf /etc/nginx/sites-available/qat.world.conf /etc/nginx/sites-enabled/
-
-   # Test Nginx syntax
-   sudo nginx -t
-
-   # Reload Nginx
-   sudo systemctl reload nginx
-   ```
-
----
-
-### 6. Zero-State Onboarding & First-Time Super Admin Access
-
-When deployed to a fresh environment:
-1. Navigate to `https://qat.world`.
-2. Login with the initial credentials or complete the First-Run Setup Wizard.
-3. Open the **User Profile Drawer** from the Top Command Bar to customize display name, email, phone, and update the default password.
-4. Access the **System Tab** to manage user permissions, dynamic RBAC overrides, and project access scopes.
-
+### 5. Wildcard SSL Certificate (DNS-01)
+Let's Encrypt wildcard certificates (`qat.world`, `*.qat.world`) require DNS-01 validation via certbot DNS plugin (not `--nginx` HTTP-01). Ensure renewal hooks validate with `nginx -t` before reloading.

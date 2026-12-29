@@ -11,6 +11,7 @@ import {
   requestClientPasswordReset,
 } from "@/lib/clientPortal/portalService";
 import { resolveTenantCloudUrl } from "@/lib/serverConnection";
+import { extractTrustedClientIp } from "@/lib/rateLimit";
 
 export const dynamic = "force-dynamic";
 
@@ -52,8 +53,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     }
 
     const portalUrl = `${resolveTenantCloudUrl(scope.tenantSlug)}/portal`;
-    const ipHint =
-      (req.headers.get("x-forwarded-for") || "").split(",")[0].trim() || "client";
+    const ipHint = extractTrustedClientIp(req);
 
     const result = await requestClientPasswordReset({
       identifier,

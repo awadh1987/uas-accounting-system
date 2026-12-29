@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { withTenantRoute } from "@/lib/prisma";
-import { authorizeApiAction } from "@/lib/apiHelpers";
+import { authorizeApiAction, forbiddenError } from "@/lib/apiHelpers";
+import { getActiveTenantId } from "@/lib/tenant/tenantContext";
+import { validateOutboundUrl } from "@/lib/security/safeOutboundFetch";
 import {
   getRuntimeConfig,
   saveRuntimeConfig,
@@ -14,7 +16,13 @@ import type { RuntimeMode } from "@/lib/licensing/licenseSchema";
 
 export const dynamic = "force-dynamic";
 
-export const GET = withTenantRoute(async function GET() {
+export const GET = withTenantRoute(async function GET(req: NextRequest) {
+  const auth = await authorizeApiAction({}, req, {
+    moduleId: "system",
+    action: "view",
+  });
+  if (!auth.ok) return auth.response;
+
   const config = getRuntimeConfig();
   const lanIps = getServerLanIps();
   const lanUrl = getLanServerUrl(config.port);
@@ -43,6 +51,18 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       action: "edit",
     });
     if (!auth.ok) return auth.response;
+
+    // QAT-HIGH-006: Restrict global runtime configuration writes strictly to default/root SUPER_ADMIN
+    if (getActiveTenantId() !== "default" || auth.actor.userRole !== "SUPER_ADMIN") {
+      return forbiddenError("⛔ تعديل إعدادات التشغيل العامة محصور بمدير المنصة العام (SUPER_ADMIN)");
+    }
+
+    if (body.cloudUrl) {
+      const checkUrl = await validateOutboundUrl(String(body.cloudUrl), { resolveDns: true });
+      if (!checkUrl.ok) {
+        return NextResponse.json({ error: checkUrl.error, code: checkUrl.code }, { status: 400 });
+      }
+    }
 
     const targetMode = body.mode as RuntimeMode;
 
@@ -83,9 +103,10 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       firewall: firewallResult,
       lanUrl: getLanServerUrl(updated.port),
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : "Failed to switch runtime mode";
     return NextResponse.json(
-      { error: err?.message || "Failed to switch runtime mode" },
+      { error: msg },
       { status: 500 }
     );
   }

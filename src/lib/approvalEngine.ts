@@ -502,15 +502,18 @@ export async function decideApprovalRequest(
     }
 
     // Role / explicit approver authorization check
-    if (req.rule && input.reviewer.userRole !== "SUPER_ADMIN") {
-      const explicitApprovers = safeJsonParse<string[]>(req.rule.approverUserIdsJson);
+    // QAT-MED-013: When req.rule is null (global requireApprovalWorkflow without explicit rule),
+    // enforce CHIEF_ACCOUNTANT (or SUPER_ADMIN) and disallow self-approval.
+    const requiredRole = req.rule?.requiredRole?.toUpperCase() || "CHIEF_ACCOUNTANT";
+    if (input.reviewer.userRole.toUpperCase() !== "SUPER_ADMIN") {
+      const explicitApprovers = req.rule ? safeJsonParse<string[]>(req.rule.approverUserIdsJson) : [];
       const allowedByRole =
-        input.reviewer.userRole.toUpperCase() === req.rule.requiredRole.toUpperCase();
+        input.reviewer.userRole.toUpperCase() === requiredRole;
       const allowedByUser =
         Array.isArray(explicitApprovers) && explicitApprovers.includes(input.reviewer.userId);
       if (!allowedByRole && !allowedByUser) {
         throw new Error(
-          `APPROVAL_ROLE_REQUIRED: يتطلب هذا الاعتماد صلاحية (${req.rule.requiredRole}) أو مدير النظام.`
+          `APPROVAL_ROLE_REQUIRED: يتطلب هذا الاعتماد صلاحية (${requiredRole}) أو مدير النظام.`
         );
       }
     }
@@ -518,12 +521,144 @@ export async function decideApprovalRequest(
     const beforeSnapshot = req.beforeSnapshotJson ? safeJsonParse(req.beforeSnapshotJson) : null;
     const afterSnapshot = safeJsonParse(req.afterSnapshotJson);
     const isAmend = req.actionType === "AMEND_POSTED_RECORD";
+    const isVoidAction = req.actionType === "VOID_RECORD";
     const auditUserId = await resolveValidAuditUserId(tx, input.reviewer.userId);
+
+    const resolveLinkedJournalIds = async (): Promise<string[]> => {
+      const ids: string[] = [];
+      if (req.targetType === "JournalEntry") {
+        ids.push(req.targetId);
+      } else if (req.targetType === "VendorBill") {
+        const b = await tx.vendorBill.findUnique({ where: { id: req.targetId }, select: { journalEntryId: true } });
+        if (b?.journalEntryId) ids.push(b.journalEntryId);
+      } else if (req.targetType === "SalesInvoice") {
+        const s = await tx.salesInvoice.findUnique({ where: { id: req.targetId }, select: { journalEntryId: true, cogsJournalEntryId: true } });
+        if (s?.journalEntryId) ids.push(s.journalEntryId);
+        if (s?.cogsJournalEntryId) ids.push(s.cogsJournalEntryId);
+      } else if (req.targetType === "PaymentVoucher") {
+        const p = await tx.paymentVoucher.findUnique({ where: { id: req.targetId }, select: { journalEntryId: true } });
+        if (p?.journalEntryId) ids.push(p.journalEntryId);
+      } else if (req.targetType === "ReceiptVoucher") {
+        const r = await tx.receiptVoucher.findUnique({ where: { id: req.targetId }, select: { journalEntryId: true } });
+        if (r?.journalEntryId) ids.push(r.journalEntryId);
+      } else if (req.targetType === "OperatingExpense") {
+        const e = await tx.operatingExpense.findUnique({ where: { id: req.targetId }, select: { journalEntryId: true } });
+        if (e?.journalEntryId) ids.push(e.journalEntryId);
+      } else if (req.targetType === "WorkerWageEntry") {
+        const w = await tx.workerWageEntry.findUnique({ where: { id: req.targetId }, select: { journalEntryId: true } });
+        if (w?.journalEntryId) ids.push(w.journalEntryId);
+      }
+      return ids;
+    };
+
+    const compensateSubLedgerOnReject = async () => {
+      // QAT-CRIT-013: Roll back eager treasury & AP/AR mutations when an approval request is rejected
+      if (req.targetType === "PaymentVoucher") {
+        const pv = await tx.paymentVoucher.findUnique({
+          where: { id: req.targetId },
+          include: { treasury: true },
+        });
+        if (pv && pv.documentStatus !== "REJECTED" && pv.documentStatus !== "VOIDED") {
+          const payRate = Number(pv.exchangeRate) > 0 ? Number(pv.exchangeRate) : 1;
+          const trCur = (pv.treasury?.currency || "YER").toUpperCase();
+          const trRateRow = trCur === "YER" ? null : await tx.currencyRate.findUnique({ where: { currencyCode: trCur } });
+          const trRate = trCur === "YER" ? 1 : Number(trRateRow?.rateToYER) || payRate;
+          const storedBase = Number(pv.baseAmount) > 0 ? Number(pv.baseAmount) : Number(pv.amount) * payRate;
+          const totalOutYER = storedBase + Number(pv.transferFee) * payRate;
+          if (pv.treasury) {
+            await tx.treasuryAccount.update({
+              where: { id: pv.treasuryId },
+              data: {
+                balance: Number(pv.treasury.balance) + totalOutYER / trRate,
+                balanceYER: Number(pv.treasury.balanceYER) + totalOutYER,
+              },
+            });
+          }
+          if (pv.billId) {
+            const bill = await tx.vendorBill.findUnique({ where: { id: pv.billId } });
+            if (bill) {
+              const billCur = (bill.currency || "YER").toUpperCase();
+              const billRate = Number(bill.exchangeRate) > 0 && billCur !== "YER" ? Number(bill.exchangeRate) : 1;
+              const revInBill = pv.currency === billCur ? Number(pv.amount) : storedBase / billRate;
+              const nextPaid = Math.max(0, Number(bill.paidAmount) - revInBill);
+              const nextDue = Math.max(0, Number(bill.totalAmount) - nextPaid);
+              await tx.vendorBill.update({
+                where: { id: bill.id },
+                data: {
+                  paidAmount: nextPaid,
+                  balanceDue: nextDue,
+                  status: nextDue <= 0.005 ? "PAID" : nextPaid > 0.005 ? "PARTIALLY_PAID" : "POSTED",
+                },
+              });
+            }
+          }
+        }
+      } else if (req.targetType === "ReceiptVoucher") {
+        const rv = await tx.receiptVoucher.findUnique({
+          where: { id: req.targetId },
+          include: { treasury: true },
+        });
+        if (rv && rv.documentStatus !== "REJECTED" && rv.documentStatus !== "VOIDED") {
+          const rcpRate = Number(rv.exchangeRate) > 0 ? Number(rv.exchangeRate) : 1;
+          const trCur = (rv.treasury?.currency || "YER").toUpperCase();
+          const trRateRow = trCur === "YER" ? null : await tx.currencyRate.findUnique({ where: { currencyCode: trCur } });
+          const trRate = trCur === "YER" ? 1 : Number(trRateRow?.rateToYER) || rcpRate;
+          const storedBase = Number(rv.baseAmount) > 0 ? Number(rv.baseAmount) : Number(rv.amount) * rcpRate;
+          if (rv.treasury) {
+            await tx.treasuryAccount.update({
+              where: { id: rv.treasuryId },
+              data: {
+                balance: Number(rv.treasury.balance) - storedBase / trRate,
+                balanceYER: Number(rv.treasury.balanceYER) - storedBase,
+              },
+            });
+          }
+          if (rv.invoiceId) {
+            const inv = await tx.salesInvoice.findUnique({ where: { id: rv.invoiceId } });
+            if (inv) {
+              const invCur = (inv.currency || "YER").toUpperCase();
+              const invRate = Number(inv.exchangeRate) > 0 && invCur !== "YER" ? Number(inv.exchangeRate) : 1;
+              const revInInv = rv.currency === invCur ? Number(rv.amount) : storedBase / invRate;
+              const nextPaid = Math.max(0, Number(inv.paidAmount) - revInInv);
+              const nextDue = Math.max(0, Number(inv.totalAmount) - nextPaid);
+              await tx.salesInvoice.update({
+                where: { id: inv.id },
+                data: {
+                  paidAmount: nextPaid,
+                  balanceDue: nextDue,
+                  status: nextDue <= 0.005 ? "PAID" : nextPaid > 0.005 ? "PARTIALLY_PAID" : "POSTED",
+                },
+              });
+            }
+          }
+        }
+      }
+    };
 
     let createdDraftId: string | null = null;
 
     if (input.decision === "APPROVED") {
-      if (isAmend) {
+      if (isVoidAction) {
+        // QAT-CRIT-013: Explicit VOID_RECORD approval branch (must NOT fall into POSTED!)
+        await setTargetDocumentStatus(tx, req.targetType, req.targetId, "VOIDED", {
+          status:
+            req.targetType === "JournalEntry" ||
+            req.targetType === "SalesInvoice" ||
+            req.targetType === "VendorBill"
+              ? "VOIDED"
+              : undefined,
+          ...(req.targetType === "SalesInvoice" || req.targetType === "VendorBill"
+            ? { patchFields: { balanceDue: 0 } }
+            : {}),
+        });
+        const jeIds = await resolveLinkedJournalIds();
+        if (jeIds.length > 0) {
+          await tx.journalEntry.updateMany({
+            where: { id: { in: jeIds }, status: { in: ["DRAFT", "PENDING_APPROVAL"] } },
+            data: { status: "VOIDED", documentStatus: "VOIDED" },
+          });
+        }
+      } else if (isAmend) {
         // Apply safe amended fields + increment revisionNumber
         const patchFields: Record<string, unknown> = {};
         if (req.targetType === "JournalEntry") {
@@ -605,12 +740,34 @@ export async function decideApprovalRequest(
         },
       });
     } else if (input.decision === "REJECTED") {
+      if (!isAmend) {
+        await compensateSubLedgerOnReject();
+        const jeIds = await resolveLinkedJournalIds();
+        if (jeIds.length > 0) {
+          await tx.journalEntry.updateMany({
+            where: { id: { in: jeIds }, status: { in: ["PENDING_APPROVAL", "DRAFT"] } },
+            data: { status: "VOIDED", documentStatus: "VOIDED" },
+          });
+        }
+        if (req.targetType === "WorkerWageEntry") {
+          await tx.journalEntry.updateMany({
+            where: { sourceId: req.targetId, status: { in: ["PENDING_APPROVAL", "DRAFT"] } },
+            data: { status: "VOIDED", documentStatus: "VOIDED" },
+          });
+        }
+      }
       await setTargetDocumentStatus(
         tx,
         req.targetType,
         req.targetId,
         isAmend ? "POSTED" : "REJECTED",
-        !isAmend && req.targetType === "JournalEntry" ? { status: "VOIDED" } : undefined
+        !isAmend
+          ? req.targetType === "JournalEntry"
+            ? { status: "VOIDED" }
+            : req.targetType === "VendorBill" || req.targetType === "SalesInvoice"
+            ? { status: "REJECTED", patchFields: { balanceDue: 0 } }
+            : undefined
+          : undefined
       );
       await tx.auditLog.create({
         data: {
@@ -626,12 +783,26 @@ export async function decideApprovalRequest(
         },
       });
     } else if (input.decision === "RETURNED_FOR_EDIT") {
+      if (!isAmend) {
+        const jeIds = await resolveLinkedJournalIds();
+        if (jeIds.length > 0) {
+          await tx.journalEntry.updateMany({
+            where: { id: { in: jeIds }, status: "PENDING_APPROVAL" },
+            data: { status: "DRAFT", documentStatus: "DRAFT" },
+          });
+        }
+      }
       await setTargetDocumentStatus(
         tx,
         req.targetType,
         req.targetId,
         isAmend ? "POSTED" : "DRAFT",
-        !isAmend && req.targetType === "JournalEntry" ? { status: "DRAFT" } : undefined
+        !isAmend &&
+          (req.targetType === "JournalEntry" ||
+            req.targetType === "VendorBill" ||
+            req.targetType === "SalesInvoice")
+          ? { status: "DRAFT" }
+          : undefined
       );
       const draft = await createWorkspaceDraft(
         {

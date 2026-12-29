@@ -12,6 +12,8 @@ export const dynamic = "force-dynamic";
 
 export const GET = withTenantRoute(async function GET(req: NextRequest) {
   try {
+    const auth = await authorizeApiAction({}, req, { moduleId: "coa", action: "view" });
+  if (!auth.ok) return auth.response;
     const { searchParams } = new URL(req.url);
     const projectId = searchParams.get("projectId") || undefined;
     const fromDate = searchParams.get("fromDate") || undefined;
@@ -105,7 +107,8 @@ async function handleCoaUpdate(req: NextRequest) {
     const nextNameEn = body.nameEn !== undefined ? String(body.nameEn).trim() : existing.nameEn;
     if (!nextNameAr) return jsonError("اسم الحساب العربي مطلوب", 400);
 
-    // If changing isPosting, verify that account with children cannot become a posting leaf
+    // If changing isPosting, verify that account with children cannot become a posting leaf,
+    // and disabling posting is blocked if account has posted journal lines or active sub-ledger links.
     let nextIsPosting = existing.isPosting;
     if (body.isPosting !== undefined) {
       const reqPosting = Boolean(body.isPosting);
@@ -115,10 +118,25 @@ async function handleCoaUpdate(req: NextRequest) {
       if (reqPosting && existing.level <= 4) {
         return jsonError("حسابات الأجيال من 1 إلى 4 هي حسابات تجميعية ومراقبة ولا يمكن الترحيل المباشر عليها", 400);
       }
+      if (!reqPosting && existing.isPosting) {
+        const [lineCount, trCount, vCount, cCount] = await Promise.all([
+          prisma.journalEntryLine.count({ where: { accountId: id } }),
+          prisma.treasuryAccount.count({ where: { accountId: id } }),
+          prisma.vendor.count({ where: { accountId: id } }),
+          prisma.customer.count({ where: { accountId: id } }),
+        ]);
+        if (lineCount > 0 || trCount > 0 || vCount > 0 || cCount > 0) {
+          return jsonError(
+            "ACCOUNT_IN_USE: لا يمكن تعطيل الترحيل على حساب مرتبط بحركات قيود يومية أو خزينة أو عملاء/موردين.",
+            400
+          );
+        }
+      }
       nextIsPosting = reqPosting;
     }
 
     const updated = await prisma.$transaction(async (tx) => {
+      // QAT-MED-011: Keep both isPosting and isPostable synchronized
       const acc = await tx.account.update({
         where: { id },
         data: {
@@ -126,6 +144,7 @@ async function handleCoaUpdate(req: NextRequest) {
           nameAr: nextNameAr,
           nameEn: nextNameEn || nextNameAr,
           isPosting: nextIsPosting,
+          isPostable: nextIsPosting,
         },
       });
 

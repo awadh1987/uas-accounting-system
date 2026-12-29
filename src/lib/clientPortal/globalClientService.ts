@@ -232,13 +232,13 @@ export async function syncGlobalClientPasswordHash(params: {
     const target = params.globalClientId
       ? await defaultPrisma.globalClientIdentity.findUnique({ where: { id: params.globalClientId } })
       : await defaultPrisma.globalClientIdentity.findFirst({
-          where: {
-            OR: [
-              { normalizedPhone: params.normalizedPhone },
-              { normalizedEmail: params.normalizedEmail },
-            ],
-          },
-        });
+        where: {
+          OR: [
+            { normalizedPhone: params.normalizedPhone },
+            { normalizedEmail: params.normalizedEmail },
+          ],
+        },
+      });
     if (!target) return;
     await defaultPrisma.globalClientIdentity.update({
       where: { id: target.id },
@@ -266,20 +266,7 @@ export async function listClientTenantMemberships(params: {
 }): Promise<GlobalClientMembershipView[]> {
   await ensureCentralGlobalTablesReady();
 
-  let globalId = params.globalClientId || null;
-  if (!globalId && (params.normalizedPhone || params.normalizedEmail)) {
-    const idRow = await defaultPrisma.globalClientIdentity.findFirst({
-      where: {
-        OR: [
-          ...(params.normalizedPhone ? [{ normalizedPhone: params.normalizedPhone }] : []),
-          ...(params.normalizedEmail ? [{ normalizedEmail: params.normalizedEmail }] : []),
-        ],
-      },
-      select: { id: true },
-    });
-    globalId = idRow?.id ?? null;
-  }
-
+  const globalId = params.globalClientId ? String(params.globalClientId).trim() : "";
   if (!globalId) return [];
 
   const rows = await defaultPrisma.globalClientMembership.findMany({

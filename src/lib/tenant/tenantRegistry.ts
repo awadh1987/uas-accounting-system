@@ -312,8 +312,8 @@ export async function upsertTenantInCentralDb(meta: TenantMetadata): Promise<voi
         status: meta.status || "ACTIVE",
       },
     });
-  } catch {
-    // Non-fatal during early bootstrap or isolated unit test contexts
+  } catch (err) {
+    console.warn("[TenantRegistry] Warning persisting tenant to central DB:", err instanceof Error ? err.message : err);
   }
 }
 
@@ -344,8 +344,24 @@ export async function syncTenantRegistryWithDb(force = false): Promise<void> {
       const prev =
         inMemoryRegistry.get(normalizeTenantId(mapped.tenantId)) ||
         slugIndexMap.get(mapped.slug.toLowerCase());
-      if (prev?.showOnHomepage !== undefined && mapped.showOnHomepage === undefined) {
-        mapped.showOnHomepage = prev.showOnHomepage;
+      // QAT-HIGH-001: Preserve sector & homepage metadata that are not yet dedicated DB columns
+      // so the 30-second TTL refresh never silently wipes them.
+      if (prev) {
+        if (prev.showOnHomepage !== undefined && mapped.showOnHomepage === undefined) {
+          mapped.showOnHomepage = prev.showOnHomepage;
+        }
+        if (prev.tenantType !== undefined && mapped.tenantType === undefined) {
+          mapped.tenantType = prev.tenantType;
+        }
+        if (prev.participantRole !== undefined && mapped.participantRole === undefined) {
+          mapped.participantRole = prev.participantRole;
+        }
+        if (prev.enabledSectors !== undefined && mapped.enabledSectors === undefined) {
+          mapped.enabledSectors = prev.enabledSectors;
+        }
+        if (prev.primarySector !== undefined && mapped.primarySector === undefined) {
+          mapped.primarySector = prev.primarySector;
+        }
       }
       dbByTenantId.set(mapped.tenantId, mapped);
       indexTenantMetadata(mapped);

@@ -12,6 +12,7 @@ import {
   getUserSessionRevocation,
 } from "@/lib/controlPanel/governanceStore";
 import { isTenantAdminRole } from "@/lib/licensing/seatContext";
+import { checkSlidingWindowRateLimit, extractTrustedClientIp } from "@/lib/rateLimit";
 import { jsonError } from "@/lib/apiHelpers";
 
 export const POST = withTenantRoute(async function POST(req: NextRequest) {
@@ -28,6 +29,21 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       (typeof body.deviceId === "string" ? body.deviceId : "") ||
       ""
     ).trim();
+
+    const ip = extractTrustedClientIp(req);
+    const idKey = (userId || identifier).toLowerCase() || "anonymous";
+    const ipLimit = checkSlidingWindowRateLimit(`erp-login:ip:${ip}`, 20, 15 * 60 * 1000);
+    const idLimit = checkSlidingWindowRateLimit(`erp-login:id:${ip}:${idKey}`, 10, 15 * 60 * 1000);
+    if (!ipLimit.allowed || !idLimit.allowed) {
+      const retryAfter = Math.max(ipLimit.retryAfterSec, idLimit.retryAfterSec, 1);
+      return NextResponse.json(
+        {
+          error: "تم تجاوز الحد المسموح لمحاولات تسجيل الدخول، يرجى الانتظار والمحاولة لاحقاً / Too many login attempts",
+          code: "RATE_LIMITED",
+        },
+        { status: 429, headers: { "Retry-After": String(retryAfter) } }
+      );
+    }
 
     if ((!userId && !identifier) || !password) {
       return jsonError("يرجى إدخال اسم المستخدم أو البريد الإلكتروني وكلمة المرور", 400);
@@ -59,7 +75,9 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         });
 
     if (!user) {
-      return jsonError("اسم المستخدم أو البريد الإلكتروني غير صحيح", 404);
+      // QAT-MED-008: Equalize timing & return uniform 401 to prevent user enumeration
+      verifyPassword(password, "scrypt$00000000000000000000000000000000$00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000");
+      return jsonError("بيانات الدخول غير صحيحة / Invalid credentials", 401);
     }
 
     if (user.active === false || user.isActive === false) {
@@ -103,7 +121,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     }
 
     if (!verifyPassword(password, user.passwordHash)) {
-      return jsonError("كلمة المرور غير صحيحة", 401);
+      return jsonError("بيانات الدخول غير صحيحة / Invalid credentials", 401);
     }
 
     const isAdminUser = isTenantAdminRole(user.role);

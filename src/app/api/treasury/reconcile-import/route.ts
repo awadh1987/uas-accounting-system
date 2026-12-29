@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
-import * as XLSX from "xlsx";
 import { withTenantRoute } from "@/lib/prisma";
 import { authorizeApiAction } from "@/lib/apiHelpers";
 import { autoReconcileStatementRows, StatementRowInput } from "@/lib/treasury/bankWalletGateway";
+import { safeParseSpreadsheetRows } from "@/lib/security/safeSpreadsheetParse";
 
 export const dynamic = "force-dynamic";
 
@@ -27,20 +27,27 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     let statementRows: StatementRowInput[] = [];
 
     if (Array.isArray(body.statementRows)) {
-      statementRows = body.statementRows.map((r: any) => ({
-        date: String(r.date || new Date().toISOString().slice(0, 10)),
-        referenceId: r.referenceId ? String(r.referenceId).trim() : undefined,
-        description: r.description ? String(r.description).trim() : undefined,
-        debit: r.debit !== undefined && r.debit !== null ? Number(r.debit) : undefined,
-        credit: r.credit !== undefined && r.credit !== null ? Number(r.credit) : undefined,
-        balance: r.balance !== undefined && r.balance !== null ? Number(r.balance) : undefined,
-      }));
+      statementRows = body.statementRows.map((row: unknown) => {
+        const r = (row && typeof row === "object" ? row : {}) as Record<string, unknown>;
+        return {
+          date: String(r.date || new Date().toISOString().slice(0, 10)),
+          referenceId: r.referenceId ? String(r.referenceId).trim() : undefined,
+          description: r.description ? String(r.description).trim() : undefined,
+          debit: r.debit !== undefined && r.debit !== null ? Number(r.debit) : undefined,
+          credit: r.credit !== undefined && r.credit !== null ? Number(r.credit) : undefined,
+          balance: r.balance !== undefined && r.balance !== null ? Number(r.balance) : undefined,
+        };
+      });
     } else if (body.base64File) {
-      const buffer = Buffer.from(String(body.base64File), "base64");
-      const workbook = XLSX.read(buffer, { type: "buffer" });
-      const firstSheetName = workbook.SheetNames[0];
-      const sheet = workbook.Sheets[firstSheetName];
-      const rawRows = XLSX.utils.sheet_to_json<Record<string, any>>(sheet);
+      const b64 = String(body.base64File);
+      if (b64.length > 2_800_000) {
+        return NextResponse.json(
+          { ok: false, error: "SPREADSHEET_TOO_LARGE" },
+          { status: 413 }
+        );
+      }
+      const buffer = Buffer.from(b64, "base64");
+      const rawRows = safeParseSpreadsheetRows(buffer);
 
       statementRows = rawRows.map((r) => {
         // Find date, ref, desc, debit, credit
@@ -76,9 +83,9 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       ok: true,
       result,
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     return NextResponse.json(
-      { ok: false, error: err?.message || "RECONCILE_IMPORT_FAILED" },
+      { ok: false, error: err instanceof Error ? err.message : "RECONCILE_IMPORT_FAILED" },
       { status: 400 }
     );
   }

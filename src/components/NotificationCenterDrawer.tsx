@@ -76,9 +76,14 @@ export function NotificationCenterDrawer({
   }, [currentUser.id, severityFilter, channelFilter, onUnreadCountChange]);
 
   useEffect(() => {
-    if (open) {
-      void refreshNotifications();
-    }
+    if (!open) return;
+    let active = true;
+    queueMicrotask(() => {
+      if (active) void refreshNotifications();
+    });
+    return () => {
+      active = false;
+    };
   }, [open, refreshNotifications]);
 
   async function handleMarkRead(notif: UasNotificationEvent) {

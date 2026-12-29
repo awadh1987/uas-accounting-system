@@ -68,11 +68,15 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       periodId,
       status: nextStatus,
       actorUserId: auth.actor.userId,
+      actorRole: auth.actor.userRole,
       notes: body.notes !== undefined ? String(body.notes) : undefined,
     });
     return NextResponse.json({ period: updated });
   } catch (error) {
     const msg = error instanceof Error ? error.message : "تعذر تحديث الفترة المحاسبية";
-    return jsonError(msg, msg.includes("NOT_FOUND") ? 404 : 400);
+    return jsonError(
+      msg,
+      msg.includes("NOT_FOUND") ? 404 : msg.includes("FORBIDDEN") ? 403 : 400
+    );
   }
 });

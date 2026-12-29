@@ -182,9 +182,14 @@ export const PUT = withTenantRoute(async function PUT(req: NextRequest) {
   return handleWorkerPatch(req);
 });
 
-export const GET = withTenantRoute(async function GET() {
+export const GET = withTenantRoute(async function GET(req: NextRequest) {
   try {
+    const auth = await authorizeApiAction({}, req, { moduleId: "workers", action: "view" });
+  if (!auth.ok) return auth.response;
+    const limitParam = Number.parseInt(req.nextUrl.searchParams.get("limit") || req.nextUrl.searchParams.get("pageSize") || "200", 10);
+    const take = Number.isFinite(limitParam) && limitParam > 0 ? Math.min(limitParam, 500) : 200;
     const workers = await prisma.worker.findMany({
+      take,
       orderBy: { name: "asc" },
       include: {
         account: { select: { id: true, code: true, nameAr: true } },

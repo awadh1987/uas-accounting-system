@@ -16,6 +16,8 @@ export const dynamic = "force-dynamic";
 
 export const GET = withTenantRoute(async function GET(req: NextRequest) {
   try {
+    const auth = await authorizeApiAction({}, req, { moduleId: "customers", action: "view" });
+  if (!auth.ok) return auth.response;
     const { searchParams } = new URL(req.url);
     const search = (searchParams.get("search") || searchParams.get("q") || "").trim();
     const hasPaging = searchParams.has("page") || searchParams.has("pageSize") || searchParams.has("limit") || Boolean(search);
@@ -42,7 +44,15 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
         include: {
           account: { select: { id: true, code: true, nameAr: true, nameEn: true } },
           invoices: {
-            select: { id: true, totalAmount: true, paidAmount: true, balanceDue: true },
+            select: {
+              id: true,
+              invoiceType: true,
+              status: true,
+              documentStatus: true,
+              totalAmount: true,
+              paidAmount: true,
+              balanceDue: true,
+            },
           },
           sales: { select: { id: true, totalAmount: true, creditPaid: true, debitReceivable: true } },
         },
@@ -60,9 +70,18 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
         hasMore: hasPaging ? page < totalPages : false,
       },
       customers: customers.map((c) => {
-        const totalInvoiced = c.invoices.reduce((s, i) => s + Number(i.totalAmount), 0);
-        const totalCollected = c.invoices.reduce((s, i) => s + Number(i.paidAmount), 0);
-        const totalReceivable = c.invoices.reduce((s, i) => s + Number(i.balanceDue), 0);
+        const activeInvoices = c.invoices.filter(
+          (i) =>
+            i.status !== "VOIDED" &&
+            i.status !== "DRAFT" &&
+            i.status !== "PENDING_APPROVAL" &&
+            i.status !== "REJECTED" &&
+            i.documentStatus !== "VOIDED"
+        );
+        const sign = (i: { invoiceType: string }) => (i.invoiceType === "CREDIT_NOTE" ? -1 : 1);
+        const totalInvoiced = activeInvoices.reduce((s, i) => s + sign(i) * Number(i.totalAmount), 0);
+        const totalCollected = activeInvoices.reduce((s, i) => s + sign(i) * Number(i.paidAmount), 0);
+        const totalReceivable = activeInvoices.reduce((s, i) => s + sign(i) * Number(i.balanceDue), 0);
         return {
           id: c.id,
           code: c.code,

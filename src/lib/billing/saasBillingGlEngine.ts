@@ -1,4 +1,25 @@
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+
+interface SaasScheduleDelegate {
+  findUnique: (args: { where: { orderId: string } }) => Promise<SaasRevenueScheduleRecord | null>;
+  findMany: (args: Record<string, unknown>) => Promise<SaasRevenueScheduleRecord[]>;
+  create: (args: { data: Record<string, unknown> }) => Promise<SaasRevenueScheduleRecord>;
+  update: (args: { where: { id: string }; data: Record<string, unknown> }) => Promise<SaasRevenueScheduleRecord>;
+}
+
+interface SaasRecognitionLogDelegate {
+  create: (args: { data: Record<string, unknown> }) => Promise<unknown>;
+}
+
+type SaasExtendedClient = {
+  saasSubscriptionRevenueSchedule: SaasScheduleDelegate;
+  saasRevenueRecognitionLog: SaasRecognitionLogDelegate;
+};
+
+function getSaasClient(client: Prisma.TransactionClient | typeof prisma): SaasExtendedClient {
+  return client as unknown as SaasExtendedClient;
+}
 import { parseAccountingSettings } from "@/lib/accountingSettings";
 import { dAdd, dMul, dSub, round4Decimal, toDecimalNumber, type DecimalLike } from "@/lib/decimalMath";
 import { runWithTenant } from "@/lib/tenant/tenantContext";
@@ -51,8 +72,9 @@ export async function recordPaidSubscriptionOrderToGl(order: SubscriptionOrder) 
   }
 
   return runWithTenant("default", async () => {
-    return prisma.$transaction(async (tx: any) => {
-      const existing = await tx.saasSubscriptionRevenueSchedule.findUnique({
+    return prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+      const saasTx = getSaasClient(tx);
+      const existing = await saasTx.saasSubscriptionRevenueSchedule.findUnique({
         where: { orderId: order.id },
       });
       if (existing) {
@@ -76,7 +98,8 @@ export async function recordPaidSubscriptionOrderToGl(order: SubscriptionOrder) 
 
       const settingsRow = await tx.systemSettings.findUnique({ where: { id: "default" } });
       const ctrl = parseAccountingSettings(settingsRow).controlAccounts;
-      const deferredAcc = await ensureStandardCoaAccountTx(tx, (ctrl as any).deferredSaasRevenueAccount || "213201");
+      const ctrlMap = ctrl as unknown as Record<string, string | undefined>;
+      const deferredAcc = await ensureStandardCoaAccountTx(tx, ctrlMap.deferredSaasRevenueAccount || "213201");
 
       const treasury =
         (await tx.treasuryAccount.findFirst({
@@ -129,7 +152,7 @@ export async function recordPaidSubscriptionOrderToGl(order: SubscriptionOrder) 
         /* treasury balances updated via journal entry */
       }
 
-      const schedule = await tx.saasSubscriptionRevenueSchedule.create({
+      const schedule = await saasTx.saasSubscriptionRevenueSchedule.create({
         data: {
           tenantSlug: "default",
           orderId: order.id,
@@ -237,7 +260,7 @@ export async function recognizeDueSaasDeferredRevenue(input: {
   const periodCode = input.periodCode || asOf.toISOString().slice(0, 7);
 
   return runWithTenant("default", async () => {
-    const schedules: SaasRevenueScheduleRecord[] = await (prisma as any).saasSubscriptionRevenueSchedule.findMany({
+    const schedules: SaasRevenueScheduleRecord[] = await getSaasClient(prisma).saasSubscriptionRevenueSchedule.findMany({
       where: {
         status: "ACTIVE",
         serviceStartDate: { lte: asOf },
@@ -265,9 +288,10 @@ export async function recognizeDueSaasDeferredRevenue(input: {
 
       if (toRecognize <= 0.005) continue;
 
-      const je = await prisma.$transaction(async (tx: any) => {
-        const deferredAcc = await ensureStandardCoaAccountTx(tx, (ctrl as any).deferredSaasRevenueAccount || "213201");
-        const saasRevAcc = await ensureStandardCoaAccountTx(tx, (ctrl as any).saasRevenueAccount || "413101");
+      const je = await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+        const ctrlMap = ctrl as unknown as Record<string, string | undefined>;
+        const deferredAcc = await ensureStandardCoaAccountTx(tx, ctrlMap.deferredSaasRevenueAccount || "213201");
+        const saasRevAcc = await ensureStandardCoaAccountTx(tx, ctrlMap.saasRevenueAccount || "413101");
         const desc = `إثبات إيراد اشتراك سحابي مكتسب (${s.planId}/${s.customerTenantSlug || s.orderNumber}) - ${periodCode}`;
 
         const entry = await postJournalEntry({
@@ -286,7 +310,8 @@ export async function recognizeDueSaasDeferredRevenue(input: {
           ],
         });
 
-        await tx.saasRevenueRecognitionLog.create({
+        const saasTx = getSaasClient(tx);
+        await saasTx.saasRevenueRecognitionLog.create({
           data: {
             tenantSlug: "default",
             scheduleId: s.id,
@@ -299,7 +324,7 @@ export async function recognizeDueSaasDeferredRevenue(input: {
 
         const nextRecognized = round4(dAdd(alreadyEarned, toRecognize, 4));
         const nextDeferred = Math.max(0, round4(dSub(totalBase, nextRecognized, 4)));
-        await tx.saasSubscriptionRevenueSchedule.update({
+        await saasTx.saasSubscriptionRevenueSchedule.update({
           where: { id: s.id },
           data: {
             recognizedBaseAmount: nextRecognized,
@@ -325,7 +350,7 @@ export async function recognizeDueSaasDeferredRevenue(input: {
 
 export async function listSaasRevenueSchedules() {
   return runWithTenant("default", async () => {
-    const schedules: SaasRevenueScheduleRecord[] = await (prisma as any).saasSubscriptionRevenueSchedule.findMany({
+    const schedules: SaasRevenueScheduleRecord[] = await getSaasClient(prisma).saasSubscriptionRevenueSchedule.findMany({
       include: { recognitionLogs: { orderBy: { recognizedDate: "desc" } } },
       orderBy: { serviceStartDate: "desc" },
     });

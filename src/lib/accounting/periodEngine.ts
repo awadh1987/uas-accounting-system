@@ -123,7 +123,7 @@ export async function runPeriodCloseChecklist(
   const period = await client.accountingPeriod.findUnique({ where: { id: periodId } });
   if (!period) throw new Error("ACCOUNTING_PERIOD_NOT_FOUND");
 
-  const [pendingApprovals, activeDrafts, stockBalances, reports] = await Promise.all([
+  const [pendingApprovals, activeDrafts, stockBalances, openLots, reports] = await Promise.all([
     client.approvalRequest.count({
       where: {
         status: "PENDING",
@@ -137,19 +137,27 @@ export async function runPeriodCloseChecklist(
       },
     }),
     client.stockBalance.findMany({
-      select: { qtyOnHandBase: true, avgUnitCostBase: true },
+      select: { itemId: true, qtyOnHandBase: true, avgUnitCostBase: true },
+    }),
+    client.inventoryLot.findMany({
+      where: { currentQuantity: { gt: 0 } },
+      select: { itemId: true, currentQuantity: true, unitCost: true },
     }),
     generateFinancialReports({
       toDate: period.endDate,
     }),
   ]);
 
-  const inventorySubLedgerValue = round4Decimal(
-    stockBalances.reduce(
-      (sum, sb) => dAdd(sum, dMul(Number(sb.qtyOnHandBase), Number(sb.avgUnitCostBase), 4), 4),
-      0
-    )
+  // QAT-MED-012: Value lotted items via FIFO InventoryLot layers; fall back to StockBalance WAC for un-lotted items
+  const lottedItemIds = new Set(openLots.map((l) => l.itemId).filter((id): id is string => Boolean(id)));
+  const fifoLotsValue = openLots.reduce(
+    (sum, lot) => dAdd(sum, dMul(Number(lot.currentQuantity), Number(lot.unitCost), 4), 4),
+    0
   );
+  const unlottedValue = stockBalances
+    .filter((sb) => !lottedItemIds.has(sb.itemId))
+    .reduce((sum, sb) => dAdd(sum, dMul(Number(sb.qtyOnHandBase), Number(sb.avgUnitCostBase), 4), 4), 0);
+  const inventorySubLedgerValue = round4Decimal(dAdd(fifoLotsValue, unlottedValue, 4));
   const glInventoryValue = round4Decimal(
     reports.balanceSheet.assetLines
       .filter((a) => a.code.startsWith("113"))
@@ -184,13 +192,32 @@ export async function updateAccountingPeriodStatus(input: {
   periodId: string;
   status: AccountingPeriodStatus;
   actorUserId?: string | null;
+  actorRole?: string | null;
   notes?: string | null;
 }) {
   return prisma.$transaction(async (tx) => {
     const existing = await tx.accountingPeriod.findUnique({ where: { id: input.periodId } });
     if (!existing) throw new Error("ACCOUNTING_PERIOD_NOT_FOUND");
+    // QAT-HIGH-020: Reopening a HARD_CLOSED period strictly requires SUPER_ADMIN
     if (existing.status === "HARD_CLOSED" && input.status !== "HARD_CLOSED") {
-      // Allow reopening only by updating explicitly (guarded by API route RBAC)
+      if (String(input.actorRole || "").toUpperCase() !== "SUPER_ADMIN") {
+        throw new Error(
+          "HARD_CLOSED_REOPEN_FORBIDDEN: إعادة فتح فترة مقفلة نهائياً محصور بالمدير العام (SUPER_ADMIN) فقط."
+        );
+      }
+      const closedFy = await tx.fiscalYear.findFirst({
+        where: {
+          status: "CLOSED",
+          startDate: { lte: existing.endDate },
+          endDate: { gte: existing.startDate },
+        },
+        select: { code: true },
+      });
+      if (closedFy) {
+        throw new Error(
+          `HARD_CLOSED_REOPEN_FORBIDDEN: لا يمكن إعادة فتح فترة تقع ضمن سنة مالية مقفلة (${closedFy.code}).`
+        );
+      }
     }
 
     const updated = await tx.accountingPeriod.update({

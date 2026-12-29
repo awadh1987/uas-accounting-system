@@ -44,6 +44,10 @@ function resolveArchiveRootDir(): string {
   }
   const baseDir = getDynamicDataDirectory();
   const normalized = baseDir.replace(/\\/g, "/").replace(/\/+$/, "");
+  // QAT-MED-021: Avoid nested data/data/ when getDynamicDataDirectory() already ends with /data
+  if (normalized.endsWith("/data") || normalized === "data") {
+    return path.join(/*turbopackIgnore: true*/ baseDir, "uploads");
+  }
   const root = normalized.endsWith("/.next/standalone")
     ? path.resolve(/*turbopackIgnore: true*/ baseDir, "..", "..")
     : baseDir;
@@ -104,6 +108,10 @@ function resolveArchiveJsonDir(): string {
   }
   const baseDir = getDynamicDataDirectory();
   const normalized = baseDir.replace(/\\/g, "/").replace(/\/+$/, "");
+  // QAT-MED-021: Avoid nested data/data/ when getDynamicDataDirectory() already ends with /data
+  if (normalized.endsWith("/data") || normalized === "data") {
+    return path.join(/*turbopackIgnore: true*/ baseDir, "vision-archive");
+  }
   const root = normalized.endsWith("/.next/standalone")
     ? path.resolve(/*turbopackIgnore: true*/ baseDir, "..", "..")
     : baseDir;
@@ -129,9 +137,9 @@ function readTenantIndex(tenantSlug: string): VisionSourceAttachment[] {
     path.join(/*turbopackIgnore: true*/ resolveTenantUploadsDir(safeSlug), "index.json"),
     ...(altSlug
       ? [
-          resolveTenantArchiveJsonPath(altSlug),
-          path.join(/*turbopackIgnore: true*/ resolveTenantUploadsDir(altSlug), "index.json"),
-        ]
+        resolveTenantArchiveJsonPath(altSlug),
+        path.join(/*turbopackIgnore: true*/ resolveTenantUploadsDir(altSlug), "index.json"),
+      ]
       : []),
   ];
   for (const indexPath of candidates) {
@@ -145,9 +153,9 @@ function readTenantIndex(tenantSlug: string): VisionSourceAttachment[] {
           (item): item is VisionSourceAttachment =>
             Boolean(
               item &&
-                typeof item.attachmentId === "string" &&
-                (normalizeMemoryTenantSlug(item.tenantSlug) === safeSlug ||
-                  (altSlug && normalizeMemoryTenantSlug(item.tenantSlug) === altSlug))
+              typeof item.attachmentId === "string" &&
+              (normalizeMemoryTenantSlug(item.tenantSlug) === safeSlug ||
+                (altSlug && normalizeMemoryTenantSlug(item.tenantSlug) === altSlug))
             )
         )
         .map((item) =>
@@ -234,8 +242,12 @@ export function archiveVisionAttachment(input: {
   }
 
   const buffer = Buffer.from(validated.cleanBase64, "base64");
-  const detectedMime = detectImageMagic(buffer) || validated.mimeType;
-  const ext = MIME_TO_EXT[detectedMime] || "jpg";
+  // QAT-MED-015: Fail closed if binary magic bytes do not match an allowed image format
+  const detectedMime = detectImageMagic(buffer);
+  if (!detectedMime) {
+    throw new Error("Unsupported or corrupted image format (magic bytes mismatch)");
+  }
+  const ext = MIME_TO_EXT[detectedMime];
   const checksum = crypto.createHash("sha256").update(buffer).digest("hex");
   const attachmentId = `att-${Date.now().toString(36)}-${checksum.slice(0, 10)}`;
   const storedFileName = `${attachmentId}.${ext}`;

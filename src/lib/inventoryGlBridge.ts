@@ -62,6 +62,25 @@ function resolveCogsGlAccountSpec(
  * Records incoming inventory layer (WAC StockBalance update + FIFO InventoryLot + StockMovement)
  * and optionally posts balanced Inventory GL journal via postJournalEntry.
  */
+async function lockStockRowsTx(
+  tx: Prisma.TransactionClient,
+  itemId: string,
+  warehouseId: string,
+  lockLots = false
+) {
+  try {
+    await tx.$executeRaw`SELECT id FROM "StockBalance" WHERE "itemId" = ${itemId} AND "warehouseId" = ${warehouseId} FOR UPDATE`;
+    if (lockLots) {
+      await tx.$executeRaw`SELECT id FROM "InventoryLot" WHERE "itemId" = ${itemId} AND "warehouseId" = ${warehouseId} AND "currentQuantity" > 0 FOR UPDATE`;
+    }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "";
+    if (!/syntax error|near "FOR"|SQLITE/i.test(msg) && process.env.DATABASE_URL?.startsWith("postgres")) {
+      throw err;
+    }
+  }
+}
+
 export async function recordStockLayerInTx(
   tx: Prisma.TransactionClient,
   params: {
@@ -89,6 +108,7 @@ export async function recordStockLayerInTx(
   }
 ) {
   const item = await tx.inventoryItem.findUniqueOrThrow({ where: { id: params.itemId } });
+  await lockStockRowsTx(tx, item.id, params.warehouseId, false);
   const existingBalance = await tx.stockBalance.findUnique({
     where: { itemId_warehouseId: { itemId: item.id, warehouseId: params.warehouseId } },
   });
@@ -234,6 +254,7 @@ export async function consumeStockLayersOutTx(
   const settings = parseAccountingSettings(settingsRow);
 
   const item = await tx.inventoryItem.findUniqueOrThrow({ where: { id: params.itemId } });
+  await lockStockRowsTx(tx, item.id, params.warehouseId, true);
   const existingBalance = await tx.stockBalance.findUnique({
     where: { itemId_warehouseId: { itemId: item.id, warehouseId: params.warehouseId } },
   });
@@ -309,14 +330,31 @@ export async function consumeStockLayersOutTx(
   totalCost = round4Decimal(totalCost);
   const unitCostOutBase = params.qtyBase > 0 ? round4Decimal(dDiv(totalCost, params.qtyBase, 4)) : prevAvgCost;
 
+  // QAT-MED-012: Under FIFO, resynchronize avgUnitCostBase from remaining positive InventoryLot layers
+  let nextAvgCost = prevAvgCost;
+  if (settings.costingMethod === "FIFO" && openLots.length > 0) {
+    const remainingLots = await tx.inventoryLot.findMany({
+      where: { itemId: item.id, warehouseId: params.warehouseId, currentQuantity: { gt: 0 } },
+      select: { currentQuantity: true, unitCost: true },
+    });
+    const remQty = remainingLots.reduce((s, l) => dAdd(s, Number(l.currentQuantity), 4), 0);
+    if (remQty > 0.0001) {
+      const remVal = remainingLots.reduce(
+        (s, l) => dAdd(s, dMul(Number(l.currentQuantity), Number(l.unitCost), 4), 4),
+        0
+      );
+      nextAvgCost = round4Decimal(dDiv(remVal, remQty, 4));
+    }
+  }
+
   const balance = await tx.stockBalance.upsert({
     where: { itemId_warehouseId: { itemId: item.id, warehouseId: params.warehouseId } },
-    update: { qtyOnHandBase: policy.resultingQtyBase },
+    update: { qtyOnHandBase: policy.resultingQtyBase, avgUnitCostBase: nextAvgCost },
     create: {
       itemId: item.id,
       warehouseId: params.warehouseId,
       qtyOnHandBase: policy.resultingQtyBase,
-      avgUnitCostBase: prevAvgCost,
+      avgUnitCostBase: nextAvgCost,
     },
   });
 

@@ -7,8 +7,10 @@ import { authorizeApiAction, jsonError } from "@/lib/apiHelpers";
 
 export const dynamic = "force-dynamic";
 
-export const GET = withTenantRoute(async function GET() {
+export const GET = withTenantRoute(async function GET(req: NextRequest) {
   try {
+    const auth = await authorizeApiAction({}, req, { moduleId: "inventory", action: "view" });
+  if (!auth.ok) return auth.response;
     await ensureSqliteDatabaseReady();
     await ensureDefaultCategoriesSeeded();
     const categories = await prisma.itemCategory.findMany({

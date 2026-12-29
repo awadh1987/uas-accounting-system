@@ -6,7 +6,12 @@ import { ensureSqliteDatabaseReady } from "@/lib/sqliteBootstrap";
 import { authorizeApiAction, jsonError, lockedError } from "@/lib/apiHelpers";
 import { appendAuditLogTx } from "@/lib/serverBootstrap";
 import { withIdempotency } from "@/lib/idempotencyGuard";
-import { ensureCustomerWithAccountTx, postJournalEntry } from "@/lib/accounting/ledgerService";
+import {
+  ensureCustomerWithAccountTx,
+  getExchangeRateToYER,
+  postJournalEntry,
+} from "@/lib/accounting/ledgerService";
+import { dDiv, dSub } from "@/lib/decimalMath";
 import { syncPublishedCatalogStockTx } from "@/lib/clientPortal/catalogStockSync";
 import { resolveRequestTenantScope } from "@/lib/clientPortal/clientAuth";
 import {
@@ -392,11 +397,12 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
             if (tr && tr.isActive) {
               treasuryId = tr.id;
               creditAccountId = tr.accountId;
+              const trRate = await getExchangeRateToYER(tx, tr.currency, new Date());
               await tx.treasuryAccount.update({
                 where: { id: tr.id },
                 data: {
-                  balance: { decrement: calc.approvedAmount },
-                  balanceYER: { decrement: calc.approvedAmount },
+                  balance: dSub(Number(tr.balance), dDiv(calc.approvedAmount, trRate, 4), 4),
+                  balanceYER: dSub(Number(tr.balanceYER), calc.approvedAmount, 4),
                 },
               });
             }

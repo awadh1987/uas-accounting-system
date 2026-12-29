@@ -72,7 +72,14 @@ export function SharedDraftsCenterDrawer({
   }, [moduleFilter, currentUser.id, currentUser.role]);
 
   useEffect(() => {
-    if (open) void loadDrafts();
+    if (!open) return;
+    let active = true;
+    queueMicrotask(() => {
+      if (active) void loadDrafts();
+    });
+    return () => {
+      active = false;
+    };
   }, [open, loadDrafts]);
 
   useEffect(() => {

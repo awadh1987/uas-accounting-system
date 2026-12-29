@@ -94,7 +94,14 @@ export function ApprovalsCenter({
   }, [statusFilter]);
 
   useEffect(() => {
-    if (open) void loadRequests();
+    if (!open) return;
+    let active = true;
+    queueMicrotask(() => {
+      if (active) void loadRequests();
+    });
+    return () => {
+      active = false;
+    };
   }, [open, loadRequests]);
 
   async function handleDecide(
@@ -125,8 +132,8 @@ export function ApprovalsCenter({
         decision === "APPROVED"
           ? `✅ تم اعتماد وترحيل الطلب ${reqItem.requestNumber}`
           : decision === "RETURNED_FOR_EDIT"
-          ? `↩️ تم إعادة الطلب ${reqItem.requestNumber} إلى المسودات للتعديل`
-          : `✖ تم رفض الطلب ${reqItem.requestNumber}`;
+            ? `↩️ تم إعادة الطلب ${reqItem.requestNumber} إلى المسودات للتعديل`
+            : `✖ تم رفض الطلب ${reqItem.requestNumber}`;
       onToast(msg);
       notifyApprovalsChanged();
       if (decision === "RETURNED_FOR_EDIT") notifyDraftsChanged();
@@ -177,11 +184,10 @@ export function ApprovalsCenter({
                 key={t.id}
                 type="button"
                 onClick={() => setStatusFilter(t.id)}
-                className={`px-3 py-1.5 rounded-xl font-bold border ${
-                  statusFilter === t.id
-                    ? "accent-bg border-transparent"
-                    : "border-slate-300 dark:border-slate-700"
-                }`}
+                className={`px-3 py-1.5 rounded-xl font-bold border ${statusFilter === t.id
+                  ? "accent-bg border-transparent"
+                  : "border-slate-300 dark:border-slate-700"
+                  }`}
               >
                 {t.label}
               </button>

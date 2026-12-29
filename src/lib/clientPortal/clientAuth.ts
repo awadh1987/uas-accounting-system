@@ -115,16 +115,28 @@ export function normalizeClientEmail(raw: unknown): {
   return { valid: true, normalized: email };
 }
 
+const EPHEMERAL_DEV_PORTAL_SECRET_KEY = "__uasEphemeralDevClientPortalSecret";
+
 function getClientPortalSecret(): string {
   const configured =
     process.env.UAS_CLIENT_PORTAL_SECRET ||
     process.env.UAS_SESSION_SECRET ||
+    process.env.SESSION_SECRET ||
     process.env.UAS_VENDOR_ADMIN_TOKEN ||
     "";
-  const base =
-    configured.trim().length >= 16
-      ? configured.trim()
-      : "uas-enterprise-hmac-session-secret-2026";
+  let base = configured.trim();
+  if (base.length < 16) {
+    if (process.env.NODE_ENV === "production") {
+      throw new Error(
+        "SECURITY_MISCONFIGURATION: Required client portal secret (UAS_CLIENT_PORTAL_SECRET / UAS_SESSION_SECRET / SESSION_SECRET) is missing or shorter than 16 characters."
+      );
+    }
+    const g = globalThis as Record<string, unknown>;
+    if (typeof g[EPHEMERAL_DEV_PORTAL_SECRET_KEY] !== "string") {
+      g[EPHEMERAL_DEV_PORTAL_SECRET_KEY] = crypto.randomBytes(32).toString("hex");
+    }
+    base = g[EPHEMERAL_DEV_PORTAL_SECRET_KEY] as string;
+  }
   // Domain separation ensures client tokens cannot forge staff tokens and vice versa
   return crypto.createHash("sha256").update(`CLIENT_PORTAL_KEY_V1|${base}`).digest("hex");
 }
