@@ -181,6 +181,14 @@ model EnterpriseProfile {
   welcomeNoticeEn   String  @default("")
   supportEmail      String  @default("")
 
+  // White-label & Storefront Branding fields
+  whiteLabelEnabled  Boolean @default(false)
+  brandDisplayNameAr String?
+  brandDisplayNameEn String?
+  primaryColor       String?
+  accentColor        String?
+  logoLightUrl       String?
+
   updatedAt DateTime @updatedAt
 }
 
@@ -402,8 +410,11 @@ model Vendor {
   costCenterId String?
   costCenter   CostCenter? @relation(fields: [costCenterId], references: [id], onDelete: SetNull)
 
-  isActive     Boolean     @default(true)
-  archivedAt   DateTime?
+  isActive         Boolean     @default(true)
+  archivedAt       DateTime?
+  linkedTenantSlug String?
+
+  @@index([linkedTenantSlug])
 }
 
 model PurchaseOrder {
@@ -424,7 +435,10 @@ model PurchaseOrder {
   taxTotal   Decimal  @default(0)
   grandTotal Decimal  @default(0)
   currency   String   @default("YER")
-  notes      String?
+  notes                 String?
+  sourceTenantSlug      String?
+  linkedClientRequestId String?
+  b2bStatus             String?
 
   items         PurchaseOrderItem[]
   bills         VendorBill[]
@@ -432,6 +446,8 @@ model PurchaseOrder {
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+
+  @@index([sourceTenantSlug])
 }
 
 model PurchaseOrderItem {
@@ -1673,10 +1689,12 @@ model ClientGoodsRequest {
   archivedByClientAt  DateTime?
   isHiddenByClient    Boolean               @default(false)
   hiddenByClientAt    DateTime?
-  isHiddenByStaff     Boolean               @default(false)
-  hiddenByStaffAt     DateTime?
-  createdAt           DateTime              @default(now())
-  updatedAt           DateTime              @updatedAt
+  isHiddenByStaff      Boolean               @default(false)
+  hiddenByStaffAt      DateTime?
+  buyerTenantSlug      String?
+  buyerPurchaseOrderId String?
+  createdAt            DateTime              @default(now())
+  updatedAt            DateTime              @updatedAt
 
   lines ClientGoodsRequestLine[]
 
@@ -1687,6 +1705,7 @@ model ClientGoodsRequest {
   @@index([status, createdAt])
   @@index([linkedSalesRecordId])
   @@index([sectorType, status])
+  @@index([tenantSlug, buyerTenantSlug])
 }
 
 model ClientGoodsRequestLine {
@@ -1862,8 +1881,14 @@ model TenantRegistry {
   selectedPlan       String?
   suspendedAt        DateTime?
   suspensionReason   String?
-  createdAt        DateTime @default(now())
-  updatedAt        DateTime @updatedAt
+  showOnHomepage     Boolean   @default(true)
+  sector             String?
+  logoUrl            String?
+  brandColor         String?
+  taglineAr          String?
+  taglineEn          String?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
 
   @@index([status, updatedAt])
   @@index([slug, status])

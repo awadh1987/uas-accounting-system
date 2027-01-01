@@ -2,7 +2,11 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import type { PrismaClient } from "@prisma/client";
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
-import { extractSubdomainSlugFromHost, validateTenantSlug } from "./tenantSlug";
+import {
+  extractSubdomainSlugFromHost,
+  resolveMarketplaceHostInfo,
+  validateTenantSlug,
+} from "./tenantSlug";
 import { extractSessionTokenFromRequest } from "@/lib/authSession";
 
 export interface TenantContext {
@@ -81,10 +85,17 @@ export function extractTenantResolutionFromRequest(
     } catch {
       urlHost = "";
     }
+    const marketHost =
+      resolveMarketplaceHostInfo(forwardedHost, "qat.world").tenantSlug ||
+      resolveMarketplaceHostInfo(hostHeader, "qat.world").tenantSlug ||
+      resolveMarketplaceHostInfo(urlHost, "qat.world").tenantSlug ||
+      headers.get("x-uas-market-tenant")?.trim().toLowerCase() ||
+      null;
     const subSlug =
       extractSubdomainSlugFromHost(forwardedHost) ||
       extractSubdomainSlugFromHost(hostHeader) ||
-      extractSubdomainSlugFromHost(urlHost);
+      extractSubdomainSlugFromHost(urlHost) ||
+      (marketHost && validateTenantSlug(marketHost).valid ? marketHost : null);
     if (subSlug) {
       return {
         tenantId: normalizeTenantId(subSlug),

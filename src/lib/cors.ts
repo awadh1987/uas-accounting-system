@@ -1,11 +1,12 @@
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
-import { extractSubdomainSlugFromHost } from "@/lib/tenant/tenantSlug";
+import { extractSubdomainSlugFromHost, resolveMarketplaceHostInfo } from "@/lib/tenant/tenantSlug";
 
 const PRODUCTION_BASE_ORIGINS = new Set([
   "capacitor://localhost",
   "https://qat.world",
   "https://www.qat.world",
+  "https://market.qat.world",
 ]);
 
 const DEV_LOCAL_ORIGINS = new Set([
@@ -65,8 +66,9 @@ export function isAllowedCorsOrigin(
     }
 
     if (parsed.protocol === "https:" && host.endsWith(".qat.world")) {
-      if (!extractSubdomainSlugFromHost(parsed.host)) return false;
-      // Strict same-tenant subdomain match when requestHost is provided; prevents cross-tenant credentialed CORS.
+      const mInfo = resolveMarketplaceHostInfo(parsed.host, "qat.world");
+      if (!mInfo.isMarketplaceHost && !extractSubdomainSlugFromHost(parsed.host)) return false;
+      // Strict same-host match when requestHost is provided; prevents cross-tenant credentialed CORS.
       if (requestHost) {
         return host === normalizeHost(requestHost);
       }
@@ -86,7 +88,7 @@ export function buildCorsHeaders(
   const headers: Record<string, string> = {
     "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
     "Access-Control-Allow-Headers":
-      "Content-Type, Authorization, X-Requested-With, x-uas-seat-token, x-uas-device-name, x-uas-device-id, x-uas-platform, x-uas-app-version, x-uas-os-version, x-uas-tenant-id, x-tenant-id, x-uas-company-id, x-uas-session-tenant, x-uas-session-token, x-uas-client-token, x-uas-license-key, x-idempotency-key",
+      "Content-Type, Authorization, X-Requested-With, x-uas-seat-token, x-uas-device-name, x-uas-device-id, x-uas-platform, x-uas-app-version, x-uas-os-version, x-uas-tenant-id, x-tenant-id, x-uas-company-id, x-uas-session-tenant, x-uas-session-token, x-uas-client-token, x-uas-marketplace-token, x-uas-license-key, x-idempotency-key",
     "Access-Control-Max-Age": "86400",
     Vary: "Origin, Host, X-Forwarded-Host",
   };

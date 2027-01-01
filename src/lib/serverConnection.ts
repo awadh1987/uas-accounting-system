@@ -3,6 +3,29 @@ import { extractSubdomainSlugFromHost } from "@/lib/tenant/tenantSlug";
 export const ROOT_CLOUD_URL = "https://qat.world";
 export const ROOT_CLOUD_DOMAIN = "qat.world";
 
+/**
+ * Extracts the cloud root domain (`qat.world`) from an Origin or Host header value.
+ * Returns null for localhost, raw IP addresses, or unrelated origins.
+ */
+export function extractCloudRootDomainFromOriginOrHost(raw?: string | null): string | null {
+  const clean = String(raw || "")
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//, "")
+    .split("/")[0]
+    ?.split(",")[0]
+    ?.trim()
+    .split(":")[0]
+    ?.replace(/\.+$/, "");
+  if (!clean || clean === "localhost" || clean === "127.0.0.1" || /^\d{1,3}(?:\.\d{1,3}){3}$/.test(clean)) {
+    return null;
+  }
+  if (clean === ROOT_CLOUD_DOMAIN || clean.endsWith(`.${ROOT_CLOUD_DOMAIN}`)) {
+    return ROOT_CLOUD_DOMAIN;
+  }
+  return null;
+}
+
 const TENANT_SLUG_INPUT_REGEX = /^[a-z0-9-]+$/;
 
 export interface NetworkNavigatorLike {

@@ -13,6 +13,11 @@ export interface TenantMetadata {
   nameEn?: string;
   tenantUrl?: string;
   showOnHomepage?: boolean;
+  sector?: string;
+  logoUrl?: string;
+  brandColor?: string;
+  taglineAr?: string;
+  taglineEn?: string;
   licenseId?: string;
   plan?: string;
   isolationMode?: TenantIsolationMode;

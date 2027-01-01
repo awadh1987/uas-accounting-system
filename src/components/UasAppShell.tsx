@@ -2156,6 +2156,8 @@ export function UasAppShell() {
                     state={state}
                     lang={lang}
                     currency={currency}
+                    currentUser={activeUser}
+                    currentUserRole={currentUser?.role}
                     selectedProjectId={selectedProjectId}
                     selectedSubProjectId={selectedSubProjectId}
                     filteredSales={filteredSales}
@@ -2166,6 +2168,25 @@ export function UasAppShell() {
                       showToast("تم تصدير ملف Excel بنجاح");
                     }}
                     onSwitchTab={navigateToTab}
+                    onOpenClientPortal={() => {
+                      if (!canAccessModule(activeUser, "customers")) {
+                        showToast(
+                          lang === "ar"
+                            ? "ليست لديك صلاحية للوصول إلى بوابة العملاء والطلبات"
+                            : "You do not have permission to access Client Portal Hub"
+                        );
+                        return;
+                      }
+                      if (typeof window !== "undefined") {
+                        window.sessionStorage.setItem("uas_portal_admin_section", "requests");
+                        window.dispatchEvent(
+                          new CustomEvent("uas:portal-admin-section", { detail: "requests" })
+                        );
+                      }
+                      setCustomersInitialSection("portal");
+                      setSalesViewMode("customers");
+                      navigateToTab("customers");
+                    }}
                     onRefreshState={refreshFromServer}
                     onToast={showToast}
                   />

@@ -139,6 +139,12 @@ export interface UasEnterpriseProfile {
   welcomeNoticeAr?: string;
   welcomeNoticeEn?: string;
   supportEmail?: string;
+  whiteLabelEnabled?: boolean;
+  brandDisplayNameAr?: string | null;
+  brandDisplayNameEn?: string | null;
+  primaryColor?: string | null;
+  accentColor?: string | null;
+  logoLightUrl?: string | null;
 }
 
 export type CoaGenerationLevel = 1 | 2 | 3 | 4 | 5 | 6;

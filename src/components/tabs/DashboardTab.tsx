@@ -15,6 +15,7 @@ import { RefreshCw } from "lucide-react";
 import { computeNetOperatingProfit, fmtNum, formatCurrencyVal, type CurrencyCode } from "@/lib/formulas";
 import { formatRefreshTimestamp } from "@/lib/uiFormatters";
 import { getDict } from "@/lib/i18n";
+import { canAccessModule } from "@/lib/permissions";
 import {
   printUasDocument,
   resolveLetterheadFromProfile,
@@ -25,6 +26,7 @@ import type {
   UasBootstrapState,
   UasOperatingExpense,
   UasSaleTransaction,
+  UasUser,
   UasWorkerWage,
 } from "@/types/uas";
 
@@ -34,6 +36,8 @@ interface DashboardTabProps {
   state: UasBootstrapState;
   lang: LanguageCode;
   currency: CurrencyCode;
+  currentUser?: UasUser | null;
+  currentUserRole?: string | null;
   selectedProjectId: string;
   selectedSubProjectId?: string;
   filteredSales: UasSaleTransaction[];
@@ -41,6 +45,7 @@ interface DashboardTabProps {
   filteredWorkers: UasWorkerWage[];
   onExportExcel: () => void;
   onSwitchTab: (tab: TabId) => void;
+  onOpenClientPortal?: () => void;
   onRefreshState?: () => Promise<void>;
   onToast: (msg: string) => void;
 }
@@ -49,6 +54,8 @@ export function DashboardTab({
   state,
   lang,
   currency,
+  currentUser,
+  currentUserRole,
   selectedProjectId,
   selectedSubProjectId = "ALL",
   filteredSales,
@@ -56,9 +63,14 @@ export function DashboardTab({
   filteredWorkers,
   onExportExcel,
   onSwitchTab,
+  onOpenClientPortal,
   onRefreshState,
   onToast,
 }: DashboardTabProps) {
+  const canAccessClientPortal = canAccessModule(
+    currentUser ?? currentUserRole ?? "SUPER_ADMIN",
+    "customers"
+  );
   const [refreshing, setRefreshing] = useState(false);
   const [lastRefreshedAt, setLastRefreshedAt] = useState("");
   const dict = getDict(lang);
@@ -278,6 +290,16 @@ export function DashboardTab({
             >
               <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? "animate-spin" : ""}`} />
               <span>{lang === "ar" ? "تحديث" : "Refresh"}</span>
+            </button>
+          )}
+          {onOpenClientPortal && canAccessClientPortal && (
+            <button
+              type="button"
+              data-testid="dashboard-open-client-portal-btn"
+              onClick={onOpenClientPortal}
+              className="px-3 py-2 rounded-xl border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 text-xs font-bold inline-flex items-center gap-1.5"
+            >
+              <span>{lang === "ar" ? "بوابة العملاء والطلبات" : "Client Portal Hub"}</span>
             </button>
           )}
           <button

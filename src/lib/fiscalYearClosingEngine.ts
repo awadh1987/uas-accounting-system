@@ -77,10 +77,10 @@ function lineBaseDebit(l: {
   exchangeRate?: Prisma.Decimal | number | null;
 }): number {
   const bd = toNum(l.baseDebit);
-  if (bd > 0) return bd;
+  if (bd > 0) return round4Decimal(bd);
   const db = toNum(l.debitBase);
-  if (db > 0) return db;
-  return round4(toNum(l.debit) * (toNum(l.exchangeRate) || 1));
+  if (db > 0) return round4Decimal(db);
+  return dMul(toNum(l.debit), toNum(l.exchangeRate) || 1, 4);
 }
 
 function lineBaseCredit(l: {
@@ -90,10 +90,10 @@ function lineBaseCredit(l: {
   exchangeRate?: Prisma.Decimal | number | null;
 }): number {
   const bc = toNum(l.baseCredit);
-  if (bc > 0) return bc;
+  if (bc > 0) return round4Decimal(bc);
   const cb = toNum(l.creditBase);
-  if (cb > 0) return cb;
-  return round4(toNum(l.credit) * (toNum(l.exchangeRate) || 1));
+  if (cb > 0) return round4Decimal(cb);
+  return dMul(toNum(l.credit), toNum(l.exchangeRate) || 1, 4);
 }
 
 function lineForeignDebit(l: {
@@ -659,7 +659,7 @@ export async function executeFiscalYearCloseAndRollover(
     let closingTotalBaseDr = 0;
     let closingTotalBaseCr = 0;
     for (const grp of pnlByKey.values()) {
-      if (dAbs(grp.netCreditMinusDebit, 4) < 0.005) continue;
+      if (dAbs(grp.netCreditMinusDebit, 4) < 0.0001) continue;
       netProfitLossBase = dAdd(netProfitLossBase, grp.netCreditMinusDebit, 4);
       // To zero out a net-credit balance (Revenue), we DEBIT it. To zero out a net-debit balance (Expense), we CREDIT it.
       const dr = grp.netCreditMinusDebit > 0 ? round4(grp.netCreditMinusDebit) : 0;
@@ -924,7 +924,7 @@ export async function executeFiscalYearCloseAndRollover(
     let openTotalBaseCr = 0;
 
     for (const grp of bsGrouped.values()) {
-      if (dAbs(grp.netBase, 4) < 0.005 && dAbs(grp.netForeign, 4) < 0.005) continue;
+      if (dAbs(grp.netBase, 4) < 0.0001 && dAbs(grp.netForeign, 4) < 0.0001) continue;
       const isDebit = grp.netBase >= 0;
       const baseAmt = dAbs(grp.netBase, 4);
       const spotRate =
