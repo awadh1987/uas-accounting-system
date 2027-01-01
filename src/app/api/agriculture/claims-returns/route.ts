@@ -11,7 +11,7 @@ import {
   getExchangeRateToYER,
   postJournalEntry,
 } from "@/lib/accounting/ledgerService";
-import { dDiv, dSub } from "@/lib/decimalMath";
+import { dAdd, dDiv, dSub, dSum, round4Decimal, toDecimalNumber } from "@/lib/decimalMath";
 import { syncPublishedCatalogStockTx } from "@/lib/clientPortal/catalogStockSync";
 import { resolveRequestTenantScope } from "@/lib/clientPortal/clientAuth";
 import {
@@ -98,6 +98,17 @@ async function readSectorClaimsStore(
   } catch {
     return { claims: [] };
   }
+}
+
+async function lockRowForUpdateIfPostgres(
+  tx: Prisma.TransactionClient,
+  table: "TenantIntegrationSetting" | "SalesInvoice" | "VendorBill" | "InventoryLot" | "TreasuryAccount",
+  id: string
+): Promise<void> {
+  if (!id) return;
+  const dbUrl = (process.env.DATABASE_URL || "").trim().toLowerCase();
+  if (!dbUrl.startsWith("postgres")) return;
+  await tx.$executeRawUnsafe(`SELECT id FROM "${table}" WHERE id = $1 FOR UPDATE`, id);
 }
 
 async function writeSectorClaimsStoreTx(
@@ -262,6 +273,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         }
 
         const claimsStore = await readSectorClaimsStore(tx, sectorCode);
+        await lockRowForUpdateIfPostgres(tx, "TenantIntegrationSetting", claimsStoreId(sectorCode));
         const reasonAr = String(body.reasonAr || "مطالبة جودة / وزن / مرتجع").trim();
         const unitCode = String(body.unitCode || profile.defaultUnits[0] || "KG").trim().toUpperCase();
         const claimedQty = Number(body.claimedQty ?? body.quantity ?? 0);
@@ -272,6 +284,9 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         // ------------------------------------------------------------------
         if (action === "PROCESS_BUYER_CLAIM_OR_RETURN") {
           const originalInvoiceId = body.originalInvoiceId ? String(body.originalInvoiceId).trim() : null;
+          if (originalInvoiceId) {
+            await lockRowForUpdateIfPostgres(tx, "SalesInvoice", originalInvoiceId);
+          }
           const originalInvoice = originalInvoiceId
             ? await tx.salesInvoice.findUnique({
                 where: { id: originalInvoiceId },
@@ -280,6 +295,9 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
             : null;
           if (originalInvoiceId && !originalInvoice) {
             return { error: "الفاتورة الأصلية غير موجودة", status: 404 as const };
+          }
+          if (originalInvoice && originalInvoice.status === "VOIDED") {
+            return { error: "لا يمكن تسجيل مطالبة أو مرتجع على فاتورة ملغاة", status: 409 as const };
           }
           if (originalInvoice?.harvestCycleId) {
             await assertCycleUnlockedTx(
@@ -293,6 +311,23 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
               `SECTOR_ISOLATION_VIOLATION: الفاتورة (${originalInvoice.invoiceNumber}) خارج قطاع ${sectorCode}`,
               403
             );
+          }
+
+          let remainingInvoiceRefundable: number | null = null;
+          if (originalInvoice) {
+            const priorCredits = await tx.salesInvoice.findMany({
+              where: {
+                originalInvoiceId: originalInvoice.id,
+                invoiceType: "CREDIT_NOTE",
+                status: { not: "VOIDED" },
+              },
+              select: { totalAmount: true },
+            });
+            const alreadyRefunded = dSum(priorCredits.map((c) => toDecimalNumber(c.totalAmount, 0)), 4);
+            remainingInvoiceRefundable = Math.max(0, dSub(toDecimalNumber(originalInvoice.totalAmount, 0), alreadyRefunded, 4));
+            if (remainingInvoiceRefundable <= 0.0001) {
+              return { error: "REFUND_CAP_REACHED: تم استنفاد كامل قيمة الفاتورة في مطالبات/مرتجعات سابقة", status: 409 as const };
+            }
           }
 
           const claimTypeRaw = String(body.claimType || "BUYER_SALES_RETURN").trim().toUpperCase();
@@ -320,9 +355,15 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
               body.claimAmount !== undefined && body.claimAmount !== null
                 ? Number(body.claimAmount)
                 : null,
-            maxDocumentAmount: originalInvoice ? Number(originalInvoice.totalAmount) : null,
+            maxDocumentAmount: remainingInvoiceRefundable,
             disposition: dispositionRaw as ClaimDisposition | undefined,
           });
+          if (remainingInvoiceRefundable !== null && calc.approvedAmount > dAdd(remainingInvoiceRefundable, 0.0001, 4)) {
+            return {
+              error: `REFUND_EXCEEDS_REMAINING_INVOICE_BALANCE: المبلغ المعتمد (${calc.approvedAmount}) يتجاوز المتبقي القابل للاسترداد (${remainingInvoiceRefundable})`,
+              status: 409 as const,
+            };
+          }
 
           const customer = originalInvoice?.customer
             ? originalInvoice.customer
@@ -332,44 +373,80 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
                 costCenterId: sectorCc.id,
               });
 
-          // Inventory adjustment (Restock salable return vs Write-off spoiled return)
+          // Inventory adjustment (atomic conditional updateMany guards against concurrent over-restock / double write-off)
           if (lotRecord && calc.restockBaseQty > 0) {
-            await tx.inventoryLot.update({
-              where: { id: lotRecord.id },
-              data: { currentQuantity: Number(lotRecord.currentQuantity) + calc.restockBaseQty },
+            await lockRowForUpdateIfPostgres(tx, "InventoryLot", lotRecord.id);
+            const freshLot = await tx.inventoryLot.findUnique({ where: { id: lotRecord.id } });
+            if (!freshLot) {
+              return { error: "CONCURRENT_LOT_CONFLICT: الدفعة غير متوفرة", status: 409 as const };
+            }
+            const maxRestockable = Math.max(
+              0,
+              dSub(toDecimalNumber(freshLot.initialQuantity, 0), toDecimalNumber(freshLot.currentQuantity, 0), 4)
+            );
+            if (maxRestockable > 0 && calc.restockBaseQty > dAdd(maxRestockable, 0.0001, 4)) {
+              return {
+                error: `RESTOCK_EXCEEDS_DISPATCHED_QTY: كمية الإرجاع (${calc.restockBaseQty}) تتجاوز الكمية المصرّفة من الدفعة (${maxRestockable})`,
+                status: 409 as const,
+              };
+            }
+            const restockClaim = await tx.inventoryLot.updateMany({
+              where: {
+                id: freshLot.id,
+                currentQuantity: freshLot.currentQuantity,
+              },
+              data: {
+                currentQuantity: { increment: round4Decimal(calc.restockBaseQty) },
+              },
             });
-            if (lotRecord.itemId && lotRecord.warehouseId) {
+            if (restockClaim.count !== 1) {
+              return { error: "CONCURRENT_LOT_STOCK_CONFLICT: تعذر تحديث رصيد الدفعة لتعديل متزامن", status: 409 as const };
+            }
+            if (freshLot.itemId && freshLot.warehouseId) {
               await tx.stockBalance.updateMany({
-                where: { itemId: lotRecord.itemId, warehouseId: lotRecord.warehouseId },
-                data: { qtyOnHandBase: { increment: calc.restockBaseQty } },
+                where: { itemId: freshLot.itemId, warehouseId: freshLot.warehouseId },
+                data: { qtyOnHandBase: { increment: round4Decimal(calc.restockBaseQty) } },
               });
               await tx.stockMovement.create({
                 data: {
-                  itemId: lotRecord.itemId,
-                  warehouseId: lotRecord.warehouseId,
+                  itemId: freshLot.itemId,
+                  warehouseId: freshLot.warehouseId,
                   movementType: "ADJUSTMENT_IN",
                   enteredQty: calc.restockBaseQty,
                   enteredUnitId: itemRecord?.baseUnitId || (await tx.unitOfMeasure.findFirstOrThrow()).id,
                   factorToBase: 1,
                   baseQtyDelta: calc.restockBaseQty,
-                  unitCostBase: Number(lotRecord.unitCost || 0),
+                  unitCostBase: Number(freshLot.unitCost || 0),
                   referenceType: `CLAIM_RESTOCK_${sectorCode}`,
-                  referenceId: lotRecord.id,
+                  referenceId: freshLot.id,
                   costCenterId: sectorCc.id,
                   notes: `مرتجع مبيعات صالح لإعادة البيع (${reasonAr})`,
                 },
               });
             }
           } else if (lotRecord && calc.writeOffBaseQty > 0 && body.deductFromLotStock) {
-            const deductQty = Math.min(Number(lotRecord.currentQuantity), calc.writeOffBaseQty);
+            await lockRowForUpdateIfPostgres(tx, "InventoryLot", lotRecord.id);
+            const freshLot = await tx.inventoryLot.findUnique({ where: { id: lotRecord.id } });
+            if (!freshLot) {
+              return { error: "CONCURRENT_LOT_CONFLICT: الدفعة غير متوفرة", status: 409 as const };
+            }
+            const deductQty = round4Decimal(
+              Math.min(toDecimalNumber(freshLot.currentQuantity, 0), calc.writeOffBaseQty)
+            );
             if (deductQty > 0) {
-              await tx.inventoryLot.update({
-                where: { id: lotRecord.id },
+              const writeOffClaim = await tx.inventoryLot.updateMany({
+                where: {
+                  id: freshLot.id,
+                  currentQuantity: { gte: deductQty },
+                },
                 data: {
-                  currentQuantity: Math.max(0, Number(lotRecord.currentQuantity) - deductQty),
-                  shrinkageCount: Number(lotRecord.shrinkageCount || 0) + deductQty,
+                  currentQuantity: { decrement: deductQty },
+                  shrinkageCount: { increment: deductQty },
                 },
               });
+              if (writeOffClaim.count !== 1) {
+                return { error: "CONCURRENT_LOT_STOCK_CONFLICT: الكمية المتاحة في الدفعة غير كافية أو تغيرت بالتزامن", status: 409 as const };
+              }
             }
           }
 
@@ -395,16 +472,56 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
                   orderBy: [{ isDefaultPayments: "desc" }, { code: "asc" }],
                 });
             if (tr && tr.isActive) {
-              treasuryId = tr.id;
-              creditAccountId = tr.accountId;
-              const trRate = await getExchangeRateToYER(tx, tr.currency, new Date());
-              await tx.treasuryAccount.update({
-                where: { id: tr.id },
+              await lockRowForUpdateIfPostgres(tx, "TreasuryAccount", tr.id);
+              const freshTr = await tx.treasuryAccount.findUnique({ where: { id: tr.id } });
+              if (!freshTr || !freshTr.isActive) {
+                return { error: "CONCURRENT_TREASURY_CONFLICT: الخزينة غير نشطة", status: 409 as const };
+              }
+              treasuryId = freshTr.id;
+              creditAccountId = freshTr.accountId;
+              const trRate = await getExchangeRateToYER(tx, freshTr.currency, new Date());
+              const nextBal = dSub(toDecimalNumber(freshTr.balance, 0), dDiv(calc.approvedAmount, trRate, 4), 4);
+              const nextBalYer = dSub(toDecimalNumber(freshTr.balanceYER, 0), calc.approvedAmount, 4);
+              const trClaim = await tx.treasuryAccount.updateMany({
+                where: {
+                  id: freshTr.id,
+                  isActive: true,
+                  balance: freshTr.balance,
+                  balanceYER: freshTr.balanceYER,
+                },
                 data: {
-                  balance: dSub(Number(tr.balance), dDiv(calc.approvedAmount, trRate, 4), 4),
-                  balanceYER: dSub(Number(tr.balanceYER), calc.approvedAmount, 4),
+                  balance: nextBal,
+                  balanceYER: nextBalYer,
                 },
               });
+              if (trClaim.count !== 1) {
+                return { error: "CONCURRENT_TREASURY_CONFLICT: تغير رصيد الخزينة بسبب عملية متزامنة", status: 409 as const };
+              }
+            }
+          }
+
+          if (settlementMode === "INVOICE_DEDUCTION" && originalInvoice && calc.approvedAmount > 0) {
+            const currentBalDue = toDecimalNumber(originalInvoice.balanceDue, 0);
+            if (calc.approvedAmount > dAdd(currentBalDue, 0.0001, 4)) {
+              return {
+                error: `DEDUCTION_EXCEEDS_BALANCE_DUE: مبلغ الحسم (${calc.approvedAmount}) يتجاوز الرصيد المستحق على الفاتورة (${currentBalDue})`,
+                status: 409 as const,
+              };
+            }
+            const newBal = Math.max(0, dSub(currentBalDue, calc.approvedAmount, 4));
+            const invClaim = await tx.salesInvoice.updateMany({
+              where: {
+                id: originalInvoice.id,
+                balanceDue: originalInvoice.balanceDue,
+                status: { not: "VOIDED" },
+              },
+              data: {
+                balanceDue: newBal,
+                status: newBal <= 0.01 ? "PAID" : originalInvoice.status,
+              },
+            });
+            if (invClaim.count !== 1) {
+              return { error: "CONCURRENT_INVOICE_CLAIM_CONFLICT: تم تعديل الفاتورة بواسطة طلب متزامن", status: 409 as const };
             }
           }
 
@@ -476,17 +593,6 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
             },
           });
 
-          if (settlementMode === "INVOICE_DEDUCTION" && originalInvoice && calc.approvedAmount > 0) {
-            const newBal = Math.max(0, Number(originalInvoice.balanceDue) - calc.approvedAmount);
-            await tx.salesInvoice.update({
-              where: { id: originalInvoice.id },
-              data: {
-                balanceDue: newBal,
-                status: newBal <= 0.01 ? "PAID" : originalInvoice.status,
-              },
-            });
-          }
-
           await syncPublishedCatalogStockTx(tx).catch(() => null);
 
           const rec: StoredClaimRecord = {
@@ -543,17 +649,40 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
           }
 
           const originalBillId = body.originalBillId ? String(body.originalBillId).trim() : null;
+          if (originalBillId) {
+            await lockRowForUpdateIfPostgres(tx, "VendorBill", originalBillId);
+          }
           const originalBill = originalBillId
             ? await tx.vendorBill.findUnique({ where: { id: originalBillId } })
             : null;
           if (originalBillId && !originalBill) {
             return { error: "سند التسوية الأصلية غير موجود", status: 404 as const };
           }
+          if (originalBill && originalBill.status === "VOIDED") {
+            return { error: "لا يمكن تسجيل حسم على سند تسوية ملغى", status: 409 as const };
+          }
           if (originalBill?.costCenterId && originalBill.costCenterId !== sectorCc.id) {
             throw new SectorIsolationError(
               `SECTOR_ISOLATION_VIOLATION: التسوية (${originalBill.billNumber}) خارج قطاع ${sectorCode}`,
               403
             );
+          }
+
+          let remainingBillDeductible: number | null = null;
+          if (originalBill) {
+            const priorDebits = await tx.vendorBill.findMany({
+              where: {
+                originalBillId: originalBill.id,
+                billType: "DEBIT_NOTE",
+                status: { not: "VOIDED" },
+              },
+              select: { totalAmount: true },
+            });
+            const alreadyDeducted = dSum(priorDebits.map((b) => toDecimalNumber(b.totalAmount, 0)), 4);
+            remainingBillDeductible = Math.max(0, dSub(toDecimalNumber(originalBill.totalAmount, 0), alreadyDeducted, 4));
+            if (remainingBillDeductible <= 0.0001) {
+              return { error: "DEDUCTION_CAP_REACHED: تم استنفاد كامل قيمة سند التسوية في مطالبات سابقة", status: 409 as const };
+            }
           }
 
           const claimTypeRaw = String(body.claimType || "PRODUCE_REJECTION").trim().toUpperCase();
@@ -579,27 +708,74 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
               body.claimAmount !== undefined && body.claimAmount !== null
                 ? Number(body.claimAmount)
                 : null,
-            maxDocumentAmount: originalBill ? Number(originalBill.totalAmount) : null,
+            maxDocumentAmount: remainingBillDeductible,
             disposition: "WRITE_OFF_LOSS",
           });
+          if (remainingBillDeductible !== null && calc.approvedAmount > dAdd(remainingBillDeductible, 0.0001, 4)) {
+            return {
+              error: `DEDUCTION_EXCEEDS_REMAINING_BILL: مبلغ الحسم (${calc.approvedAmount}) يتجاوز المتبقي من سند التسوية (${remainingBillDeductible})`,
+              status: 409 as const,
+            };
+          }
 
           if (lotRecord && body.deductFromLotStock !== false && calc.writeOffBaseQty > 0) {
-            const deductQty = Math.min(Number(lotRecord.currentQuantity), calc.writeOffBaseQty);
+            await lockRowForUpdateIfPostgres(tx, "InventoryLot", lotRecord.id);
+            const freshLot = await tx.inventoryLot.findUnique({ where: { id: lotRecord.id } });
+            if (!freshLot) {
+              return { error: "CONCURRENT_LOT_CONFLICT: الدفعة غير متوفرة", status: 409 as const };
+            }
+            const deductQty = round4Decimal(
+              Math.min(toDecimalNumber(freshLot.currentQuantity, 0), calc.writeOffBaseQty)
+            );
             if (deductQty > 0) {
-              await tx.inventoryLot.update({
-                where: { id: lotRecord.id },
+              const lotClaim = await tx.inventoryLot.updateMany({
+                where: {
+                  id: freshLot.id,
+                  currentQuantity: { gte: deductQty },
+                },
                 data: {
-                  currentQuantity: Math.max(0, Number(lotRecord.currentQuantity) - deductQty),
-                  shrinkageCount: Number(lotRecord.shrinkageCount || 0) + deductQty,
+                  currentQuantity: { decrement: deductQty },
+                  shrinkageCount: { increment: deductQty },
                 },
               });
-              if (lotRecord.itemId && (lotRecord.warehouseId || defaultWh?.id)) {
-                const wid = lotRecord.warehouseId || defaultWh.id;
-                await tx.stockBalance.updateMany({
-                  where: { itemId: lotRecord.itemId, warehouseId: wid },
+              if (lotClaim.count !== 1) {
+                return { error: "CONCURRENT_LOT_STOCK_CONFLICT: الكمية المتاحة في الدفعة غير كافية أو تغيرت بالتزامن", status: 409 as const };
+              }
+              if (freshLot.itemId && (freshLot.warehouseId || defaultWh?.id)) {
+                const wid = freshLot.warehouseId || defaultWh.id;
+                const sbClaim = await tx.stockBalance.updateMany({
+                  where: { itemId: freshLot.itemId, warehouseId: wid, qtyOnHandBase: { gte: deductQty } },
                   data: { qtyOnHandBase: { decrement: deductQty } },
                 });
+                if (sbClaim.count !== 1) {
+                  return { error: "CONCURRENT_STOCK_BALANCE_CONFLICT: رصيد المستودع غير كافٍ للخصم أو تغير بالتزامن", status: 409 as const };
+                }
               }
+            }
+          }
+
+          if (originalBill && calc.approvedAmount > 0) {
+            const currentBillBal = toDecimalNumber(originalBill.balanceDue, 0);
+            if (calc.approvedAmount > dAdd(currentBillBal, 0.0001, 4)) {
+              return {
+                error: `DEDUCTION_EXCEEDS_BILL_BALANCE_DUE: مبلغ الحسم (${calc.approvedAmount}) يتجاوز الرصيد المستحق على السند (${currentBillBal})`,
+                status: 409 as const,
+              };
+            }
+            const newBal = Math.max(0, dSub(currentBillBal, calc.approvedAmount, 4));
+            const billClaim = await tx.vendorBill.updateMany({
+              where: {
+                id: originalBill.id,
+                balanceDue: originalBill.balanceDue,
+                status: { not: "VOIDED" },
+              },
+              data: {
+                balanceDue: newBal,
+                status: newBal <= 0.01 ? "PAID" : originalBill.status,
+              },
+            });
+            if (billClaim.count !== 1) {
+              return { error: "CONCURRENT_BILL_CLAIM_CONFLICT: تم تعديل سند التسوية بواسطة طلب متزامن", status: 409 as const };
             }
           }
 
@@ -671,17 +847,6 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
               notes: `[${sectorCode}|${claimType}|${calc.claimedBaseQty}${calc.lotBaseUnit}] ${reasonAr}`,
             },
           });
-
-          if (originalBill && calc.approvedAmount > 0) {
-            const newBal = Math.max(0, Number(originalBill.balanceDue) - calc.approvedAmount);
-            await tx.vendorBill.update({
-              where: { id: originalBill.id },
-              data: {
-                balanceDue: newBal,
-                status: newBal <= 0.01 ? "PAID" : originalBill.status,
-              },
-            });
-          }
 
           await syncPublishedCatalogStockTx(tx).catch(() => null);
 

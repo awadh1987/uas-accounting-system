@@ -3,8 +3,9 @@ generator client {
 }
 
 datasource db {
-  provider = "postgresql"
-  url      = env("DATABASE_URL")
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
 }
 
 // Note: For production Supabase / Cloud PostgreSQL deployment, run `npm run db:postgres`
@@ -88,7 +89,7 @@ model JournalEntry {
 model JournalEntryLine {
   id             String       @id @default(cuid())
   journalEntryId String
-  journalEntry   JournalEntry @relation(fields: [journalEntryId], references: [id], onDelete: Cascade)
+  journalEntry   JournalEntry @relation(fields: [journalEntryId], references: [id], onDelete: Restrict)
   accountId      String
   account        Account      @relation(fields: [accountId], references: [id], onDelete: Restrict)
 
@@ -121,7 +122,7 @@ model JournalEntryLine {
 model Attachment {
   id             String        @id @default(cuid())
   journalEntryId String?
-  journalEntry   JournalEntry? @relation(fields: [journalEntryId], references: [id], onDelete: Cascade)
+  journalEntry   JournalEntry? @relation(fields: [journalEntryId], references: [id], onDelete: SetNull)
   fileName       String
   fileUrl        String
   fileType       String
@@ -297,7 +298,7 @@ model Project {
 model ProjectAcquisitionCycle {
   id             String   @id @default(cuid())
   projectId      String
-  project        Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  project        Project  @relation(fields: [projectId], references: [id], onDelete: Restrict)
   cycleTitle     String
   startDate      DateTime
   endDate        DateTime
@@ -317,7 +318,7 @@ model ProjectAcquisitionCycle {
 model SubProject {
   id        String  @id @default(cuid())
   projectId String
-  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Restrict)
   code      String
   nameAr    String
   nameEn    String
@@ -348,7 +349,7 @@ model SubProject {
 model HarvestCycle {
   id             String    @id @default(cuid())
   projectId      String
-  project        Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  project        Project   @relation(fields: [projectId], references: [id], onDelete: Restrict)
   cycleNumber    Int       @default(1)
   name           String
   sortOrder      Int       @default(0)
@@ -436,7 +437,7 @@ model PurchaseOrder {
 model PurchaseOrderItem {
   id              String        @id @default(cuid())
   purchaseOrderId String
-  purchaseOrder   PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
+  purchaseOrder   PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Restrict)
   description     String
   unit            String
   quantity        Decimal
@@ -448,7 +449,7 @@ model GoodsReceipt {
   id              String        @id @default(cuid())
   grnNumber       String        @unique // e.g. "GRN-2026-0012"
   purchaseOrderId String
-  purchaseOrder   PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
+  purchaseOrder   PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Restrict)
   warehouseId     String?
   journalEntryId  String?
   receivedDate    DateTime      @default(now())
@@ -508,7 +509,7 @@ model VendorBill {
 model VendorBillItem {
   id          String     @id @default(cuid())
   billId      String
-  bill        VendorBill @relation(fields: [billId], references: [id], onDelete: Cascade)
+  bill        VendorBill @relation(fields: [billId], references: [id], onDelete: Restrict)
   itemId      String?
   warehouseId String?
   taxCodeId   String?
@@ -656,7 +657,7 @@ model SalesInvoice {
 model SalesInvoiceItem {
   id              String       @id @default(cuid())
   invoiceId       String
-  invoice         SalesInvoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  invoice         SalesInvoice @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
   itemId          String?
   warehouseId     String?
   taxCodeId       String?
@@ -717,7 +718,7 @@ model InventoryLot {
   id              String        @id @default(cuid())
   lotNumber       String        @unique
   projectId       String?
-  project         Project?      @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  project         Project?      @relation(fields: [projectId], references: [id], onDelete: Restrict)
   harvestCycleId  String?
   harvestCycle    HarvestCycle? @relation(fields: [harvestCycleId], references: [id], onDelete: SetNull)
   itemId          String?
@@ -736,7 +737,7 @@ model InventoryLot {
 model HarvestInventoryBatch {
   id               String        @id @default(cuid())
   projectId        String
-  project          Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  project          Project       @relation(fields: [projectId], references: [id], onDelete: Restrict)
   subProjectId     String?
   subProject       SubProject?   @relation(fields: [subProjectId], references: [id], onDelete: SetNull)
   harvestCycleId   String?
@@ -799,7 +800,7 @@ model TreasuryAccount {
 model OperatingExpense {
   id             String        @id @default(cuid())
   projectId      String
-  project        Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  project        Project       @relation(fields: [projectId], references: [id], onDelete: Restrict)
   subProjectId   String?
   subProject     SubProject?   @relation(fields: [subProjectId], references: [id], onDelete: SetNull)
   harvestCycleId String?
@@ -843,10 +844,10 @@ model Worker {
 model WorkerWageEntry {
   id             String               @id @default(cuid())
   workerId       String
-  worker         Worker               @relation(fields: [workerId], references: [id], onDelete: Cascade)
+  worker         Worker               @relation(fields: [workerId], references: [id], onDelete: Restrict)
   workerName     String
   projectId      String
-  project        Project              @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  project        Project              @relation(fields: [projectId], references: [id], onDelete: Restrict)
   subProjectId   String?
   subProject     SubProject?          @relation(fields: [subProjectId], references: [id], onDelete: SetNull)
   harvestCycleId String?
@@ -876,7 +877,7 @@ model SaleTransaction {
   treasuryAccount    TreasuryAccount? @relation(fields: [treasuryAccountId], references: [id], onDelete: SetNull)
 
   projectId        String
-  project          Project              @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  project          Project              @relation(fields: [projectId], references: [id], onDelete: Restrict)
   subProjectId     String?
   subProject       SubProject?          @relation(fields: [subProjectId], references: [id], onDelete: SetNull)
   harvestCycleId   String?
@@ -884,7 +885,7 @@ model SaleTransaction {
   harvestName      String
   saleBatchLabel   String
   customerId       String
-  customer         Customer             @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  customer         Customer             @relation(fields: [customerId], references: [id], onDelete: Restrict)
   customerName     String
   customerPhone    String
   productGrade     String
@@ -1191,9 +1192,9 @@ model ItemUnitConversion {
 model StockBalance {
   id              String        @id @default(cuid())
   itemId          String
-  item            InventoryItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  item            InventoryItem @relation(fields: [itemId], references: [id], onDelete: Restrict)
   warehouseId     String
-  warehouse       Warehouse     @relation(fields: [warehouseId], references: [id], onDelete: Cascade)
+  warehouse       Warehouse     @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
   qtyOnHandBase   Decimal       @default(0)
   avgUnitCostBase Decimal       @default(0)
   updatedAt       DateTime      @updatedAt
@@ -1204,7 +1205,7 @@ model StockBalance {
 model StockMovement {
   id            String        @id @default(cuid())
   itemId        String
-  item          InventoryItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  item          InventoryItem @relation(fields: [itemId], references: [id], onDelete: Restrict)
   warehouseId   String
   warehouse     Warehouse     @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
   movementType  String // PURCHASE_IN | SALE_OUT | ADJUSTMENT_IN | ADJUSTMENT_OUT | TRANSFER_IN | TRANSFER_OUT | OPENING
@@ -1323,7 +1324,7 @@ model TaxCode {
 model TaxRate {
   id            String    @id @default(cuid())
   taxCodeId     String
-  taxCode       TaxCode   @relation(fields: [taxCodeId], references: [id], onDelete: Cascade)
+  taxCode       TaxCode   @relation(fields: [taxCodeId], references: [id], onDelete: Restrict)
   ratePct       Decimal
   effectiveFrom DateTime  @default(now())
   effectiveTo   DateTime?
@@ -1618,7 +1619,7 @@ model ClientGoodsRequest {
   tenantSlug          String                @default("default")
   requestNumber       String                @unique
   clientAccountId     String
-  clientAccount       ClientPortalAccount   @relation(fields: [clientAccountId], references: [id], onDelete: Cascade)
+  clientAccount       ClientPortalAccount   @relation(fields: [clientAccountId], references: [id], onDelete: Restrict)
   customerId          String?
   status              String                @default("PENDING_REVIEW") // PENDING_REVIEW | RETURNED_TO_CLIENT | CONFIRMED | READY_FOR_PICKUP | COMPLETED | CANCELLED | REJECTED
   pickupType          String                @default("MARKET") // MARKET | BRANCH | WAREHOUSE | OTHER
@@ -1691,7 +1692,7 @@ model ClientGoodsRequest {
 model ClientGoodsRequestLine {
   id                 String             @id @default(cuid())
   requestId          String
-  request            ClientGoodsRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  request            ClientGoodsRequest @relation(fields: [requestId], references: [id], onDelete: Restrict)
   lineOrder          Int                @default(1)
   itemId             String?
   catalogBoardItemId String?
@@ -1947,7 +1948,7 @@ model ClientPaymentReceipt {
   submissionNumber       String              @unique
   tenantSlug             String              @default("default")
   clientAccountId        String
-  clientAccount          ClientPortalAccount @relation(fields: [clientAccountId], references: [id], onDelete: Cascade)
+  clientAccount          ClientPortalAccount @relation(fields: [clientAccountId], references: [id], onDelete: Restrict)
   customerId             String?
   channelId              String
   channelCategory        String              // WALLET | BANK | CASH_DEPOSIT

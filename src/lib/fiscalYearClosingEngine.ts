@@ -14,7 +14,7 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { DEFAULT_CONTROL_ACCOUNTS, parseAccountingSettings } from "@/lib/accountingSettings";
-import { dAdd, dDiv, dMul, dSub, round4Decimal } from "@/lib/decimalMath";
+import { dAbs, dAdd, dDiv, dMul, dSub, round4Decimal } from "@/lib/decimalMath";
 
 type Db = Prisma.TransactionClient | typeof prisma;
 
@@ -630,7 +630,11 @@ export async function executeFiscalYearCloseAndRollover(
         costCenterId: l.costCenterId ?? null,
         netCreditMinusDebit: 0,
       };
-      cur.netCreditMinusDebit = round4(cur.netCreditMinusDebit + (lineBaseCredit(l) - lineBaseDebit(l)));
+      cur.netCreditMinusDebit = dAdd(
+        cur.netCreditMinusDebit,
+        dSub(lineBaseCredit(l), lineBaseDebit(l), 4),
+        4
+      );
       pnlByKey.set(key, cur);
     }
 
@@ -652,12 +656,16 @@ export async function executeFiscalYearCloseAndRollover(
     }> = [];
 
     let netProfitLossBase = 0;
+    let closingTotalBaseDr = 0;
+    let closingTotalBaseCr = 0;
     for (const grp of pnlByKey.values()) {
-      if (Math.abs(grp.netCreditMinusDebit) < 0.005) continue;
-      netProfitLossBase = round4(netProfitLossBase + grp.netCreditMinusDebit);
+      if (dAbs(grp.netCreditMinusDebit, 4) < 0.005) continue;
+      netProfitLossBase = dAdd(netProfitLossBase, grp.netCreditMinusDebit, 4);
       // To zero out a net-credit balance (Revenue), we DEBIT it. To zero out a net-debit balance (Expense), we CREDIT it.
       const dr = grp.netCreditMinusDebit > 0 ? round4(grp.netCreditMinusDebit) : 0;
-      const cr = grp.netCreditMinusDebit < 0 ? round4(Math.abs(grp.netCreditMinusDebit)) : 0;
+      const cr = grp.netCreditMinusDebit < 0 ? round4(dAbs(grp.netCreditMinusDebit, 4)) : 0;
+      closingTotalBaseDr = dAdd(closingTotalBaseDr, dr, 4);
+      closingTotalBaseCr = dAdd(closingTotalBaseCr, cr, 4);
       closingLinesData.push({
         accountId: grp.accountId,
         debit: dr,
@@ -678,9 +686,11 @@ export async function executeFiscalYearCloseAndRollover(
 
     let closingJournalEntryId: string | null = null;
     if (closingLinesData.length > 0) {
-      if (Math.abs(netProfitLossBase) >= 0.005) {
-        const reDr = netProfitLossBase < 0 ? round4(Math.abs(netProfitLossBase)) : 0;
+      if (dAbs(netProfitLossBase, 4) > 0) {
+        const reDr = netProfitLossBase < 0 ? round4(dAbs(netProfitLossBase, 4)) : 0;
         const reCr = netProfitLossBase > 0 ? round4(netProfitLossBase) : 0;
+        closingTotalBaseDr = dAdd(closingTotalBaseDr, reDr, 4);
+        closingTotalBaseCr = dAdd(closingTotalBaseCr, reCr, 4);
         closingLinesData.push({
           accountId: reAccount.id,
           debit: reDr,
@@ -700,6 +710,40 @@ export async function executeFiscalYearCloseAndRollover(
               : `ترحيل صافي خسارة السنة المالية ${fy.code} إلى الأرباح المحتجزة`,
           costCenterId: null,
         });
+      }
+
+      const closeDiff = dSub(closingTotalBaseDr, closingTotalBaseCr, 4);
+      if (dAbs(closeDiff, 4) > 0.01) {
+        throw new Error(
+          `CLOSING_ENTRY_IMBALANCED: قيد إقفال السنة المالية ${fy.code} غير متوازن (diff=${closeDiff}, dr=${closingTotalBaseDr}, cr=${closingTotalBaseCr})`
+        );
+      }
+      if (dAbs(closeDiff, 4) > 0) {
+        const drAdj = closeDiff < 0 ? dAbs(closeDiff, 4) : 0;
+        const crAdj = closeDiff > 0 ? round4(closeDiff) : 0;
+        closingTotalBaseDr = dAdd(closingTotalBaseDr, drAdj, 4);
+        closingTotalBaseCr = dAdd(closingTotalBaseCr, crAdj, 4);
+        closingLinesData.push({
+          accountId: reAccount.id,
+          debit: drAdj,
+          credit: crAdj,
+          currency: "YER",
+          currencyCode: "YER",
+          exchangeRate: 1,
+          foreignDebit: drAdj,
+          foreignCredit: crAdj,
+          debitBase: drAdj,
+          creditBase: crAdj,
+          baseDebit: drAdj,
+          baseCredit: crAdj,
+          memo: `تسوية فروق تقريب قيد الإقفال ${fy.code}`,
+          costCenterId: null,
+        });
+      }
+      if (closingLinesData.length < 2 || dAbs(dSub(closingTotalBaseDr, closingTotalBaseCr, 4), 4) !== 0) {
+        throw new Error(
+          `CLOSING_ENTRY_IMBALANCED: فشل التحقق النهائي لقيد الإقفال ${fy.code} (lines=${closingLinesData.length}, dr=${closingTotalBaseDr}, cr=${closingTotalBaseCr})`
+        );
       }
 
     // QAT-MED-011: Allocate YEC entry number via row-locked counter inside tx
@@ -880,21 +924,21 @@ export async function executeFiscalYearCloseAndRollover(
     let openTotalBaseCr = 0;
 
     for (const grp of bsGrouped.values()) {
-      if (Math.abs(grp.netBase) < 0.005 && Math.abs(grp.netForeign) < 0.005) continue;
+      if (dAbs(grp.netBase, 4) < 0.005 && dAbs(grp.netForeign, 4) < 0.005) continue;
       const isDebit = grp.netBase >= 0;
-      const baseAmt = round4(Math.abs(grp.netBase));
+      const baseAmt = dAbs(grp.netBase, 4);
       const spotRate =
         grp.currencyCode === "YER"
           ? 1
           : (await resolveClosingSpotRate(tx, grp.currencyCode, fy.endDate)) ??
-            (Math.abs(grp.netForeign) > 0 ? round4(baseAmt / Math.abs(grp.netForeign)) : 1);
+            (dAbs(grp.netForeign, 4) > 0 ? dDiv(baseAmt, dAbs(grp.netForeign, 4), 4) : 1);
       const foreignAmt =
         grp.currencyCode === "YER"
           ? baseAmt
-          : Math.abs(grp.netForeign) >= 0.0001
-          ? round4(Math.abs(grp.netForeign))
-          : round4(dDiv(baseAmt, spotRate, 4));
-      const effectiveRate = foreignAmt > 0 ? round4(dDiv(baseAmt, foreignAmt, 4)) : spotRate;
+          : dAbs(grp.netForeign, 4) >= 0.0001
+          ? dAbs(grp.netForeign, 4)
+          : dDiv(baseAmt, spotRate, 4);
+      const effectiveRate = foreignAmt > 0 ? dDiv(baseAmt, foreignAmt, 4) : spotRate;
 
       const drFor = isDebit ? foreignAmt : 0;
       const crFor = isDebit ? 0 : foreignAmt;
@@ -922,11 +966,18 @@ export async function executeFiscalYearCloseAndRollover(
       });
     }
 
-    // Sub-unit rounding guard so Opening Entry is 100% strictly balanced
-    const openDiff = round4(openTotalBaseDr - openTotalBaseCr);
-    if (Math.abs(openDiff) >= 0.005 && openingLinesData.length > 0) {
-      const drAdj = openDiff < 0 ? round4(Math.abs(openDiff)) : 0;
+    // Strict decimal rounding plug guard: cap silent plug to Retained Earnings at <= 0.01 base units
+    const openDiff = dSub(openTotalBaseDr, openTotalBaseCr, 4);
+    if (dAbs(openDiff, 4) > 0.01) {
+      throw new Error(
+        `OPENING_ENTRY_IMBALANCED: القيد الافتتاحي للسنة المالية ${nextFy.code} غير متوازن بما يتجاوز حد التقريب 0.01 (diff=${openDiff}, dr=${openTotalBaseDr}, cr=${openTotalBaseCr})`
+      );
+    }
+    if (dAbs(openDiff, 4) > 0 && openingLinesData.length > 0) {
+      const drAdj = openDiff < 0 ? dAbs(openDiff, 4) : 0;
       const crAdj = openDiff > 0 ? round4(openDiff) : 0;
+      openTotalBaseDr = dAdd(openTotalBaseDr, drAdj, 4);
+      openTotalBaseCr = dAdd(openTotalBaseCr, crAdj, 4);
       openingLinesData.push({
         accountId: reAccount.id,
         debit: drAdj,
@@ -946,7 +997,12 @@ export async function executeFiscalYearCloseAndRollover(
     }
 
     let openingJournalEntryId: string | null = null;
-    if (openingLinesData.length >= 2) {
+    if (openingLinesData.length > 0) {
+      if (openingLinesData.length < 2 || dAbs(dSub(openTotalBaseDr, openTotalBaseCr, 4), 4) !== 0) {
+        throw new Error(
+          `OPENING_ENTRY_IMBALANCED: فشل التحقق النهائي للقيد الافتتاحي ${nextFy.code} (lines=${openingLinesData.length}, dr=${openTotalBaseDr}, cr=${openTotalBaseCr})`
+        );
+      }
       const openingEntryNumber = `OPN-${nextFy.code}-${Date.now().toString().slice(-4)}`;
       const openingEntry = await tx.journalEntry.create({
         data: {
