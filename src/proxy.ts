@@ -1,7 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
+  isAdminPortalEnforced,
+  isAdminPortalPathAllowed,
+  isAdminPortalRequestHeaders,
+} from "@/lib/licensing/adminPortalHost";
+import {
   extractSubdomainSlugFromHost,
   getActiveCustomDomainSlugFromMemory,
+  isApexCloudHost,
   resolveMarketplaceHostInfo,
 } from "@/lib/tenant/edgeHostRouting";
 import { buildCorsHeaders } from "@/lib/cors";
@@ -11,6 +17,12 @@ const TENANT_FAVICON_ROUTES = new Set<string>([
   "/favicon-32x32.png",
   "/favicon-16x16.png",
 ]);
+
+function applySensitiveAdminHeaders(res: NextResponse): NextResponse {
+  res.headers.set("X-Robots-Tag", "noindex, nofollow");
+  res.headers.set("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+  return res;
+}
 
 export function proxy(request: NextRequest) {
   const pathname = request.nextUrl.pathname;
@@ -59,6 +71,22 @@ export function proxy(request: NextRequest) {
     return NextResponse.next();
   }
 
+  // Isolated platform admin portal host (`adminportal.qat.world`)
+  const onAdminPortalHost = isAdminPortalRequestHeaders(request.headers);
+  if (onAdminPortalHost) {
+    if (pathname === "/") {
+      return applySensitiveAdminHeaders(NextResponse.redirect(new URL("/control-panel", request.url)));
+    }
+    if (!isAdminPortalPathAllowed(pathname)) {
+      return applySensitiveAdminHeaders(
+        new NextResponse(JSON.stringify({ error: "Not found" }), {
+          status: 404,
+          headers: { "Content-Type": "application/json" },
+        })
+      );
+    }
+  }
+
   const corsHeaders = isApiRoute
     ? buildCorsHeaders(request.headers.get("origin"), effectiveHost)
     : {};
@@ -67,7 +95,7 @@ export function proxy(request: NextRequest) {
     getActiveCustomDomainSlugFromMemory(forwardedHost) ||
     getActiveCustomDomainSlugFromMemory(hostHeader);
   const marketHostInfo = resolveMarketplaceHostInfo(effectiveHost, "qat.world");
-  const subSlug = marketHostInfo.isMarketplaceHost
+  const subSlug = onAdminPortalHost || marketHostInfo.isMarketplaceHost
     ? null
     : extractSubdomainSlugFromHost(forwardedHost, "qat.world") ||
       extractSubdomainSlugFromHost(hostHeader, "qat.world");
@@ -77,7 +105,15 @@ export function proxy(request: NextRequest) {
     return new NextResponse(null, { status: 204, headers: corsHeaders });
   }
 
-  // Redirect market-<farm>.qat.world/portal* to <farm>.qat.world/portal* preserving query params
+  // Never serve /admin on marketplace hosts; redirect to owning farm or apex /admin
+  if (!isApiRoute && marketHostInfo.isMarketplaceHost && (pathname === "/admin" || pathname.startsWith("/admin/"))) {
+    const destOrigin = marketHostInfo.tenantSlug
+      ? `https://${marketHostInfo.tenantSlug}.${marketHostInfo.rootDomain}`
+      : `https://${marketHostInfo.rootDomain}`;
+    return applySensitiveAdminHeaders(NextResponse.redirect(`${destOrigin}/admin`, 307));
+  }
+
+  // Redirect market-<farm>.qat.world/portal* and /client/portal* to <farm>.qat.world<path><search>
   if (
     !isApiRoute &&
     marketHostInfo.isMarketplaceHost &&
@@ -89,6 +125,41 @@ export function proxy(request: NextRequest) {
   ) {
     const dest = `https://${marketHostInfo.tenantSlug}.${marketHostInfo.rootDomain}${pathname}${request.nextUrl.search}`;
     return NextResponse.redirect(dest, 307);
+  }
+
+  // Fail-closed 404 if /control-panel or /superadmin/* is requested on any tenant host
+  const isTenantPlatformAdminAttempt =
+    !isApiRoute &&
+    Boolean(resolvedSlug) &&
+    (pathname === "/control-panel" ||
+      pathname.startsWith("/control-panel/") ||
+      pathname === "/superadmin" ||
+      pathname.startsWith("/superadmin/"));
+  if (isTenantPlatformAdminAttempt) {
+    return applySensitiveAdminHeaders(
+      new NextResponse("Not Found", {
+        status: 404,
+        headers: { "Content-Type": "text/plain; charset=utf-8", Vary: "Host, X-Forwarded-Host" },
+      })
+    );
+  }
+
+  // Redirect apex /control-panel & /superadmin/* to https://adminportal.qat.world<path><search>
+  const isApexPlatformConsolePath =
+    !isApiRoute &&
+    !onAdminPortalHost &&
+    !resolvedSlug &&
+    !marketHostInfo.isMarketplaceHost &&
+    isApexCloudHost(effectiveHost) &&
+    (pathname === "/control-panel" ||
+      pathname.startsWith("/control-panel/") ||
+      pathname === "/superadmin" ||
+      pathname.startsWith("/superadmin/"));
+  if (isApexPlatformConsolePath && isAdminPortalEnforced()) {
+    const rootDomain = marketHostInfo.rootDomain || "qat.world";
+    return applySensitiveAdminHeaders(
+      NextResponse.redirect(`https://adminportal.${rootDomain}${pathname}${request.nextUrl.search}`, 307)
+    );
   }
 
   const requestHeaders = new Headers(request.headers);
@@ -108,7 +179,9 @@ export function proxy(request: NextRequest) {
     }
   }
 
-  if (resolvedSlug) {
+  if (onAdminPortalHost) {
+    requestHeaders.set("x-uas-resolved-tenant", "default");
+  } else if (resolvedSlug) {
     // Authoritatively bind subdomain slug from Host/X-Forwarded-Host so spoofed client headers cannot override it.
     requestHeaders.set("x-uas-resolved-tenant", resolvedSlug);
     requestHeaders.set("x-uas-tenant-id", resolvedSlug);
@@ -166,6 +239,17 @@ export function proxy(request: NextRequest) {
   if (resolvedSlug) {
     response.headers.set("x-uas-tenant-slug", resolvedSlug);
   }
+  const isSensitiveAdminPath =
+    onAdminPortalHost ||
+    pathname === "/admin" ||
+    pathname.startsWith("/admin/") ||
+    pathname === "/control-panel" ||
+    pathname.startsWith("/control-panel/") ||
+    pathname === "/superadmin" ||
+    pathname.startsWith("/superadmin/");
+  if (isSensitiveAdminPath) {
+    applySensitiveAdminHeaders(response);
+  }
   return response;
 }
 
@@ -176,6 +260,8 @@ export const config = {
     "/apple-touch-icon.png",
     "/api/:path*",
     "/",
+    "/admin",
+    "/admin/:path*",
     "/marketplace",
     "/marketplace/:path*",
     "/portal",

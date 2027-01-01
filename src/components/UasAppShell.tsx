@@ -646,7 +646,7 @@ export function UasAppShell() {
               window.location.hash = "#/login";
             }
           } else if (unauthView === "landing") {
-            if (window.location.hash) {
+            if (window.location.hash && window.location.hash.startsWith("#/")) {
               if (typeof window.history.replaceState === "function") {
                 window.history.replaceState(null, "", window.location.pathname + window.location.search);
               } else {

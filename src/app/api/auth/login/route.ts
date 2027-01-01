@@ -12,6 +12,12 @@ import {
   getUserSessionRevocation,
 } from "@/lib/controlPanel/governanceStore";
 import { isTenantAdminRole } from "@/lib/licensing/seatContext";
+import { isAdminPortalRequestHeaders } from "@/lib/licensing/adminPortalHost";
+import {
+  extractSubdomainSlugFromHost,
+  isApexCloudHost,
+  resolveMarketplaceHostInfo,
+} from "@/lib/tenant/edgeHostRouting";
 import { checkSlidingWindowRateLimit, extractTrustedClientIp } from "@/lib/rateLimit";
 import { jsonError } from "@/lib/apiHelpers";
 
@@ -91,6 +97,45 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     }
 
     const activeTenantId = getActiveTenantId();
+    const effectiveHost = req.headers.get("x-forwarded-host") || req.headers.get("host") || "";
+    const onAdminPortalHost = isAdminPortalRequestHeaders(req.headers);
+    const marketHost = resolveMarketplaceHostInfo(effectiveHost, "qat.world");
+    const hostSubSlug = extractSubdomainSlugFromHost(effectiveHost, "qat.world");
+    const onApexHost = !onAdminPortalHost && !marketHost.isMarketplaceHost && !hostSubSlug && isApexCloudHost(effectiveHost);
+
+    // Reject ERP logins on marketplace hosts
+    if (marketHost.isMarketplaceHost) {
+      return NextResponse.json(
+        {
+          error: "لا يمكن تسجيل دخول النظام من نطاق السوق العام / ERP login is not allowed on marketplace hosts",
+          code: "HOST_TENANT_MISMATCH",
+        },
+        { status: 403 }
+      );
+    }
+
+    // Strict host-mismatch rejection: platform host accepts only `default`; tenant host accepts only its own tenant
+    if ((onAdminPortalHost || onApexHost) && activeTenantId !== "default") {
+      return NextResponse.json(
+        {
+          error: "يرجى تسجيل دخول الوكالة عبر نطاقها المخصص / Please sign in on your agency subdomain",
+          code: "HOST_TENANT_MISMATCH",
+        },
+        { status: 403 }
+      );
+    }
+    if (hostSubSlug && !onAdminPortalHost) {
+      const expectedTid = hostSubSlug.replace(/-/g, "_");
+      if (activeTenantId.replace(/-/g, "_") !== expectedTid) {
+        return NextResponse.json(
+          {
+            error: "حساب الإدارة غير مطابق لنطاق هذه الوكالة / Credentials do not belong to this agency host",
+            code: "HOST_TENANT_MISMATCH",
+          },
+          { status: 403 }
+        );
+      }
+    }
     const userRevocation = getUserSessionRevocation(activeTenantId, user.id);
     if (userRevocation?.blockSignIn) {
       return NextResponse.json(

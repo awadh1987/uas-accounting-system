@@ -100,9 +100,6 @@ export function LandingPage({
   state,
   lang,
   theme = "emerald",
-  currentUser,
-  onEnterErp,
-  onOpenLogin,
   onOpenClientPortal,
   onToggleLang,
   onChangeTheme,
@@ -391,18 +388,56 @@ export function LandingPage({
               </>
             )}
 
+            {isTenantBranded && activeTenantSlug && (
+              <>
+                <a
+                  href={buildTenantMarketplaceUrl(activeTenantSlug, "qat.world")}
+                  data-testid="tenant-nav-storefront-cta"
+                  className="shrink-0 whitespace-nowrap px-3 py-2 rounded-xl accent-bg text-xs font-extrabold flex items-center gap-1.5 shadow-sm hover:opacity-95 transition"
+                >
+                  <ShoppingBag className="w-3.5 h-3.5 shrink-0" />
+                  <span>{isAr ? "متجرنا الإلكتروني" : "Our Storefront"}</span>
+                </a>
+                {onOpenClientPortal ? (
+                  <button
+                    type="button"
+                    onClick={() => onOpenClientPortal("login", "new_request")}
+                    className="px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 text-slate-800 dark:text-slate-100 text-xs font-extrabold flex items-center gap-1.5 hover:border-emerald-500/60 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+                  >
+                    <Users className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                    <span>{isAr ? "بوابة العملاء" : "Client Portal"}</span>
+                  </button>
+                ) : (
+                  <Link
+                    href="/portal"
+                    className="px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 text-slate-800 dark:text-slate-100 text-xs font-extrabold flex items-center gap-1.5 hover:border-emerald-500/60 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+                  >
+                    <Users className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                    <span>{isAr ? "بوابة العملاء" : "Client Portal"}</span>
+                  </Link>
+                )}
+              </>
+            )}
+
             <a
-              href={
-                isTenantBranded && activeTenantSlug
-                  ? buildTenantMarketplaceUrl(activeTenantSlug, "qat.world")
-                  : buildMarketplaceHubUrl("qat.world")
-              }
+              href={buildMarketplaceHubUrl("qat.world")}
               data-testid="landing-nav-marketplace-cta"
               className="shrink-0 whitespace-nowrap px-3 py-2 rounded-xl border border-amber-500/50 bg-amber-50 dark:bg-amber-950/35 text-amber-800 dark:text-amber-200 text-xs font-extrabold flex items-center gap-1.5 hover:bg-amber-100 dark:hover:bg-amber-950/60 transition"
             >
               <ShoppingBag className="w-3.5 h-3.5 shrink-0" />
               <span>{isAr ? "السوق الزراعي" : "Agri Market"}</span>
             </a>
+
+            {!isTenantBranded && (
+              <a
+                href="#subscribe"
+                data-testid="landing-nav-free-trial-cta"
+                className="shrink-0 whitespace-nowrap px-3 py-2 rounded-xl accent-bg text-xs font-black flex items-center gap-1.5 shadow-sm hover:opacity-95 transition"
+              >
+                <TrendingUp className="w-3.5 h-3.5 shrink-0" />
+                <span>{isAr ? "ابدأ مجاناً" : "Start Free Trial"}</span>
+              </a>
+            )}
 
             <MotionModeToggle lang={lang} />
 
@@ -413,16 +448,6 @@ export function LandingPage({
             >
               <Globe2 className="w-3.5 h-3.5" />
               <span>{isAr ? "English" : "العربية"}</span>
-            </button>
-
-            <button
-              type="button"
-              data-testid="root-login-cta"
-              onClick={currentUser ? () => onEnterErp("dashboard") : onOpenLogin}
-              className="px-4 py-2 rounded-xl accent-bg text-xs font-extrabold shadow-sm flex items-center gap-2 hover:opacity-95 transition uas-light-btn"
-            >
-              <Lock className="w-3.5 h-3.5" />
-              <span>{isAr ? "دخول" : "Sign In"}</span>
             </button>
           </div>
         </div>
@@ -477,13 +502,23 @@ export function LandingPage({
                   <span>
                     {isTenantBranded
                       ? isAr
-                        ? "تصفح متجر الوكالة المباشر"
-                        : "Visit Agency Storefront"
+                        ? `تسوق مباشرة من متجر ${legalName} بواجهة بانورامية`
+                        : `Shop ${legalName} Panoramic Storefront`
                       : isAr
                         ? "تصفح السوق الزراعي المباشر"
                         : "Browse Live Agri Market"}
                   </span>
                 </a>
+                {isTenantBranded && activeTenantSlug && (
+                  <a
+                    href={`${buildTenantMarketplaceUrl(activeTenantSlug, "qat.world")}/?mode=b2b`}
+                    data-testid="hero-tenant-b2b-cta"
+                    className="px-5 py-3 rounded-2xl border border-indigo-500/45 bg-indigo-50/85 dark:bg-indigo-950/35 text-indigo-800 dark:text-indigo-200 text-xs sm:text-sm font-extrabold hover:bg-indigo-100 dark:hover:bg-indigo-950/60 transition inline-flex items-center gap-2"
+                  >
+                    <ClipboardList className="w-4 h-4 shrink-0" />
+                    <span>{isAr ? "طلبات التوريد B2B" : "B2B Supply Orders"}</span>
+                  </a>
+                )}
                 {!isTenantBranded && (
                   <a
                     href="#subscribe"
@@ -646,6 +681,26 @@ export function LandingPage({
                           ? `منصة متكاملة لعملاء ${legalName} لتسجيل الدخول أو إنشاء حساب عميل جديد، واستعراض الأسعار والفرز المنشورة، وتسجيل طلبات الاستلام ومتابعتها، ومراجعة الفواتير وكشف الحساب.`
                           : `Dedicated portal for ${legalName} clients to sign in, self-register, browse published pricing & grades, submit and track goods requests, and review invoices & statements.`}
                       </p>
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        <a
+                          href={buildPortalHref("section=new_request&mode=walkin")}
+                          data-testid="tenant-direct-walkin-cta"
+                          className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-amber-500/45 bg-amber-50 dark:bg-amber-950/35 text-amber-800 dark:text-amber-200 text-xs font-extrabold hover:bg-amber-100 dark:hover:bg-amber-950/60 transition"
+                        >
+                          <ShoppingBag className="w-3.5 h-3.5 shrink-0" />
+                          <span>{isAr ? "بوابة العملاء الحضورية — طلب مباشر" : "Direct Walk-In / Market Order"}</span>
+                        </a>
+                        {activeTenantSlug && (
+                          <a
+                            href={buildTenantMarketplaceUrl(activeTenantSlug, "qat.world")}
+                            data-testid="tenant-card-storefront-cta"
+                            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-emerald-500/45 bg-emerald-50 dark:bg-emerald-950/35 text-emerald-800 dark:text-emerald-200 text-xs font-extrabold hover:bg-emerald-100 dark:hover:bg-emerald-950/60 transition"
+                          >
+                            <ShoppingBag className="w-3.5 h-3.5 shrink-0" />
+                            <span>{isAr ? `متجر ${legalName}` : `${legalName} Storefront`}</span>
+                          </a>
+                        )}
+                      </div>
                     </div>
                     <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white/80 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[11px] font-mono font-bold text-slate-600 dark:text-slate-300">
                       <Building2 className="w-3.5 h-3.5 text-emerald-600" />

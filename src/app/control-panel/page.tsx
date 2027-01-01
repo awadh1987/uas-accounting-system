@@ -17,7 +17,7 @@ import {
   setStoredSessionToken,
   setStoredTenantId,
 } from "@/lib/apiClient";
-import { PlatformControlPanel } from "@/components/PlatformControlPanel";
+import { PlatformConsoleShell } from "@/components/control-panel/PlatformConsoleShell";
 import { isPlatformAdminSurfaceEnabled } from "@/lib/buildTarget";
 
 export default function ControlPanelPage() {
@@ -209,12 +209,12 @@ export default function ControlPanelPage() {
                 : "The Platform Control Panel is excluded from standalone desktop and mobile builds."}
             </p>
             <div className="pt-2">
-              <Link
-                href="/"
+              <a
+                href="https://qat.world"
                 className="inline-flex items-center justify-center min-h-[42px] px-4 rounded-xl bg-slate-900 text-white text-xs font-bold"
               >
                 {isAr ? "العودة للصفحة الرئيسية" : "Return Home"}
-              </Link>
+              </a>
             </div>
           </div>
         ) : (
@@ -292,22 +292,18 @@ export default function ControlPanelPage() {
             </h2>
             <p className="text-xs text-rose-700 dark:text-rose-300">{authError}</p>
             <div className="pt-2">
-              <Link
-                href="/"
+              <a
+                href="https://qat.world"
                 className="inline-flex items-center justify-center min-h-[42px] px-4 rounded-xl bg-slate-900 text-white text-xs font-bold"
               >
                 {isAr ? "العودة للصفحة الرئيسية" : "Return Home"}
-              </Link>
+              </a>
             </div>
           </div>
         )}
 
         {authState === "authorized" && (
-          <PlatformControlPanel
-            lang={lang}
-            onToast={showToast}
-            showStandaloneLinks={false}
-          />
+          <PlatformConsoleShell lang={lang} onToast={showToast} />
         )}
         </>
         )}
