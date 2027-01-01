@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import dynamic from "next/dynamic";
 import { Eye, Globe, Lock, Receipt, Users } from "lucide-react";
+import { clearAllOfflineCaches } from "@/lib/offlineDb";
 import { CommandSearchModal } from "@/components/CommandSearchModal";
 import { ForcePasswordChangeModal } from "@/components/ForcePasswordChangeModal";
 import { LandingPage } from "@/components/LandingPage";
@@ -1489,6 +1490,33 @@ export function UasAppShell() {
       for (const key of authKeys) {
         window.localStorage.removeItem(key);
         window.sessionStorage.removeItem(key);
+      }
+      const wipePrefixes = [
+        "uas_tenant_id",
+        "uas_offline_android_",
+        "uas_offline_db_",
+        "uas_offline_prereset_",
+        "uas_offline_sync_queue",
+      ];
+      for (const store of [window.localStorage, window.sessionStorage]) {
+        const toRemove: string[] = [];
+        for (let i = 0; i < store.length; i++) {
+          const k = store.key(i);
+          if (k && wipePrefixes.some((p) => k === p || k.startsWith(p))) {
+            toRemove.push(k);
+          }
+        }
+        for (const k of toRemove) store.removeItem(k);
+      }
+      await clearAllOfflineCaches().catch(() => undefined);
+      if ("serviceWorker" in navigator) {
+        try {
+          navigator.serviceWorker.controller?.postMessage({ type: "PURGE_AUTH_CACHES" });
+          const reg = await navigator.serviceWorker.getRegistration();
+          reg?.active?.postMessage({ type: "PURGE_AUTH_CACHES" });
+        } catch {
+          // Best-effort SW cache purge
+        }
       }
     }
 

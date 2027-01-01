@@ -4,6 +4,8 @@ import { assertNotInLockedPeriod } from "@/lib/accountingSettings";
 import { computeOperatingExpenseTotal, computeSaleTotals, computeWorkerWageTotals } from "@/lib/formulas";
 import { appendAuditLogTx } from "@/lib/serverBootstrap";
 import { emitNotification } from "@/lib/notifications/notificationService";
+import { buildScopedIdempotencyKey } from "@/lib/idempotencyGuard";
+import { getActiveTenantId } from "@/lib/tenant/tenantContext";
 import type { UasSyncConflict } from "@/types/uas";
 
 type Db = Prisma.TransactionClient | typeof prisma;
@@ -615,8 +617,15 @@ export async function pushClientMutations(input: {
       continue;
     }
 
-    const existingIdemp = await prisma.idempotencyRecord.findUnique({
-      where: { idempotencyKey },
+    const scopedSyncKey = buildScopedIdempotencyKey({
+      tenantId: getActiveTenantId(),
+      userId: input.actor?.userId ?? null,
+      method: "POST",
+      endpoint: "/api/sync/push",
+      rawKey: idempotencyKey,
+    });
+    const existingIdemp = await prisma.idempotencyRecord.findFirst({
+      where: { idempotencyKey: { in: [idempotencyKey, scopedSyncKey] } },
     });
     if (existingIdemp) {
       duplicateCount++;

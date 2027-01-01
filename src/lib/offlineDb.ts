@@ -185,6 +185,16 @@ export async function purgeOfflineDataForTenant(tenantKey?: string): Promise<voi
   ]);
 }
 
+export async function clearAllOfflineCaches(): Promise<void> {
+  const db = getDb();
+  if (!db) return;
+  await Promise.all([
+    db.snapshots.clear().catch(() => {}),
+    db.queue.clear().catch(() => {}),
+    db.syncMeta.clear().catch(() => {}),
+  ]);
+}
+
 export async function getSyncMeta(tenantKey = "default"): Promise<OfflineSyncMetaRow> {
   const fallback: OfflineSyncMetaRow = {
     key: tenantKey,

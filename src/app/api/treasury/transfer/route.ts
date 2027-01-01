@@ -44,6 +44,6 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     const msg = error instanceof Error ? error.message : "تعذر تنفيذ التحويل المالي";
     return jsonError(msg, msg.includes("NOT_FOUND") ? 404 : 400);
   }
-  });
+  }, { failClosed: true });
 });
 

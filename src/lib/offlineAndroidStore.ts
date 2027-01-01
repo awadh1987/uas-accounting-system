@@ -87,7 +87,126 @@ export const OFFLINE_DB_DISPATCHES_KEY = "uas_offline_db_dispatches";
 export const OFFLINE_SYNC_QUEUE_KEY = "uas_offline_sync_queue";
 
 export const DEFAULT_LOCAL_ADMIN_EMAIL = "admin@uas-ye.com";
-export const DEFAULT_LOCAL_ADMIN_PASSWORD = "123456";
+export const OFFLINE_PBKDF2_ITERATIONS = 100_000;
+const OFFLINE_PBKDF2_PREFIX = "pbkdf2-sha256";
+
+export function getActiveOfflineTenantSlug(storage?: OfflineStorageLike | null): string {
+  const s = storage ?? getDefaultStorage();
+  const stored = s?.getItem("uas_tenant_id")?.trim().toLowerCase() || "";
+  if (stored && /^[a-z0-9][a-z0-9_-]{0,63}$/.test(stored)) {
+    return stored;
+  }
+  if (typeof window !== "undefined" && window.location?.hostname) {
+    const host = window.location.hostname.toLowerCase();
+    if (host.endsWith(".qat.world")) {
+      const sub = host.slice(0, -".qat.world".length).split(".")[0] || "default";
+      if (/^[a-z0-9][a-z0-9_-]{0,63}$/.test(sub)) return sub;
+    }
+  }
+  return "default";
+}
+
+export function scopeOfflineStorageKey(key: string, storage?: OfflineStorageLike | null): string {
+  if (key.startsWith("uas_offline_android_")) return key;
+  const slug = getActiveOfflineTenantSlug(storage);
+  const suffix = key
+    .replace(/^uas_offline_db_/, "")
+    .replace(/^uas_offline_/, "")
+    .replace(/^[^a-zA-Z0-9_-]+/, "");
+  return `uas_offline_android_${slug}_${suffix}`;
+}
+
+function bytesToHex(bytes: Uint8Array): string {
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function hexToBytes(hex: string): Uint8Array | null {
+  if (!hex || hex.length % 2 !== 0 || !/^[0-9a-fA-F]+$/.test(hex)) return null;
+  const out = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < out.length; i++) {
+    out[i] = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  }
+  return out;
+}
+
+function constantTimeEqualBytes(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length || a.length === 0) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a[i] ^ b[i];
+  }
+  return diff === 0;
+}
+
+function getWebCryptoSubtle(): SubtleCrypto {
+  const c = globalThis.crypto;
+  if (!c || !c.subtle) {
+    throw new Error("WEBCRYPTO_UNAVAILABLE: WebCrypto SubtleCrypto is required for PBKDF2 offline authentication.");
+  }
+  return c.subtle;
+}
+
+export async function hashOfflinePasswordPbkdf2(
+  password: string,
+  iterations = OFFLINE_PBKDF2_ITERATIONS
+): Promise<string> {
+  const subtle = getWebCryptoSubtle();
+  const salt = new Uint8Array(16);
+  globalThis.crypto.getRandomValues(salt);
+  const keyMaterial = await subtle.importKey(
+    "raw",
+    new TextEncoder().encode(password),
+    "PBKDF2",
+    false,
+    ["deriveBits"]
+  );
+  const bits = await subtle.deriveBits(
+    { name: "PBKDF2", salt, iterations, hash: "SHA-256" },
+    keyMaterial,
+    256
+  );
+  return `${OFFLINE_PBKDF2_PREFIX}$${iterations}$${bytesToHex(salt)}$${bytesToHex(new Uint8Array(bits))}`;
+}
+
+export async function verifyOfflinePasswordPbkdf2(
+  password: string,
+  storedVerifier: string | undefined | null
+): Promise<boolean> {
+  if (!password || !password.trim() || !storedVerifier) return false;
+  const parts = storedVerifier.split("$");
+  if (parts.length !== 4 || parts[0] !== OFFLINE_PBKDF2_PREFIX) return false;
+  const iterations = Number.parseInt(parts[1], 10);
+  const salt = hexToBytes(parts[2]);
+  const expected = hexToBytes(parts[3]);
+  if (!Number.isFinite(iterations) || iterations < 10_000 || !salt || !expected) return false;
+
+  const subtle = getWebCryptoSubtle();
+  const keyMaterial = await subtle.importKey(
+    "raw",
+    new TextEncoder().encode(password),
+    "PBKDF2",
+    false,
+    ["deriveBits"]
+  );
+  const bits = await subtle.deriveBits(
+    { name: "PBKDF2", salt: salt as BufferSource, iterations, hash: "SHA-256" },
+    keyMaterial,
+    expected.length * 8
+  );
+  return constantTimeEqualBytes(new Uint8Array(bits), expected);
+}
+
+export async function cacheOfflinePasswordVerifier(
+  email: string,
+  password: string,
+  storage?: OfflineStorageLike | null
+): Promise<void> {
+  const normalizedEmail = String(email || "").trim().toLowerCase();
+  if (!normalizedEmail || !password || !password.trim()) return;
+  const passwords = readPasswordMap(storage);
+  passwords[normalizedEmail] = await hashOfflinePasswordPbkdf2(password);
+  writePasswordMap(passwords, storage);
+}
 
 export interface OfflineStorageLike {
   getItem(key: string): string | null;
@@ -177,23 +296,24 @@ export function loadOfflineAndroidState(storage?: OfflineStorageLike | null): Ua
     return st;
   };
   try {
-    const raw = s.getItem(OFFLINE_DB_STATE_KEY);
+    const stateKey = scopeOfflineStorageKey(OFFLINE_DB_STATE_KEY, s);
+    const raw = s.getItem(stateKey);
     if (!raw) {
       const clean = normalizeStateShape(applyInstalledCreds(createCleanOfflineCompanyState()));
-      s.setItem(OFFLINE_DB_STATE_KEY, JSON.stringify(clean));
+      s.setItem(stateKey, JSON.stringify(clean));
       return clean;
     }
     const parsed = JSON.parse(raw) as UasBootstrapState;
     if (!parsed || !Array.isArray(parsed.users) || parsed.users.length === 0) {
       const clean = normalizeStateShape(applyInstalledCreds(createCleanOfflineCompanyState()));
-      s.setItem(OFFLINE_DB_STATE_KEY, JSON.stringify(clean));
+      s.setItem(stateKey, JSON.stringify(clean));
       return clean;
     }
     return normalizeStateShape(parsed);
   } catch {
     const clean = normalizeStateShape(applyInstalledCreds(createCleanOfflineCompanyState()));
     try {
-      s.setItem(OFFLINE_DB_STATE_KEY, JSON.stringify(clean));
+      s.setItem(scopeOfflineStorageKey(OFFLINE_DB_STATE_KEY, s), JSON.stringify(clean));
     } catch {
       // ignore
     }
@@ -207,14 +327,14 @@ export function saveOfflineAndroidState(
 ): void {
   const s = storage ?? getDefaultStorage();
   if (!s) return;
-  s.setItem(OFFLINE_DB_STATE_KEY, JSON.stringify(state));
+  s.setItem(scopeOfflineStorageKey(OFFLINE_DB_STATE_KEY, s), JSON.stringify(state));
 }
 
 function readCollection<T>(key: string, storage?: OfflineStorageLike | null): T[] {
   const s = storage ?? getDefaultStorage();
   if (!s) return [];
   try {
-    const raw = s.getItem(key);
+    const raw = s.getItem(scopeOfflineStorageKey(key, s));
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? (parsed as T[]) : [];
@@ -226,40 +346,26 @@ function readCollection<T>(key: string, storage?: OfflineStorageLike | null): T[
 function writeCollection<T>(key: string, rows: T[], storage?: OfflineStorageLike | null): void {
   const s = storage ?? getDefaultStorage();
   if (!s) return;
-  s.setItem(key, JSON.stringify(rows));
+  s.setItem(scopeOfflineStorageKey(key, s), JSON.stringify(rows));
 }
 
 function readPasswordMap(storage?: OfflineStorageLike | null): Record<string, string> {
   const s = storage ?? getDefaultStorage();
-  const buildDefaultMap = (): Record<string, string> => {
-    const base: Record<string, string> = { [DEFAULT_LOCAL_ADMIN_EMAIL]: DEFAULT_LOCAL_ADMIN_PASSWORD };
-    const cred = s ? loadOfflineClientLicense(s)?.admin_credentials : undefined;
-    if (cred?.email && cred?.password) {
-      base[cred.email.trim().toLowerCase()] = cred.password;
-    }
-    return base;
-  };
-  if (!s) return buildDefaultMap();
+  if (!s) return {};
   try {
-    const raw = s.getItem(OFFLINE_DB_PASSWORDS_KEY);
-    if (!raw) {
-      const initial = buildDefaultMap();
-      s.setItem(OFFLINE_DB_PASSWORDS_KEY, JSON.stringify(initial));
-      return initial;
-    }
+    const raw = s.getItem(scopeOfflineStorageKey(OFFLINE_DB_PASSWORDS_KEY, s));
+    if (!raw) return {};
     const parsed = JSON.parse(raw) as Record<string, string>;
-    return parsed && typeof parsed === "object"
-      ? parsed
-      : buildDefaultMap();
+    return parsed && typeof parsed === "object" ? parsed : {};
   } catch {
-    return buildDefaultMap();
+    return {};
   }
 }
 
 function writePasswordMap(map: Record<string, string>, storage?: OfflineStorageLike | null): void {
   const s = storage ?? getDefaultStorage();
   if (!s) return;
-  s.setItem(OFFLINE_DB_PASSWORDS_KEY, JSON.stringify(map));
+  s.setItem(scopeOfflineStorageKey(OFFLINE_DB_PASSWORDS_KEY, s), JSON.stringify(map));
 }
 
 export function getOfflineSyncQueue(storage?: OfflineStorageLike | null): OfflineSyncQueueEntry[] {
@@ -1138,7 +1244,7 @@ function handleOfflineScopedReset(
   const state = loadOfflineAndroidState(s) as OfflineResetState;
   const deletedCounts: Record<string, number> = {};
 
-  const backupKey = `uas_offline_prereset_${Date.now()}`;
+  const backupKey = scopeOfflineStorageKey(`uas_offline_prereset_${Date.now()}`, s);
   if (s) {
     try {
       s.setItem(backupKey, JSON.stringify(state));
@@ -1146,7 +1252,8 @@ function handleOfflineScopedReset(
   }
 
   // Purge sync queue entries matching the reset scope to prevent sync loops
-  const syncQueueRaw = s?.getItem("uas_offline_sync_queue");
+  const syncQueueKey = scopeOfflineStorageKey(OFFLINE_SYNC_QUEUE_KEY, s);
+  const syncQueueRaw = s?.getItem(syncQueueKey);
   let syncQueue: OfflineSyncQueueEntry[] = [];
   if (syncQueueRaw) {
     try {
@@ -1292,7 +1399,7 @@ function handleOfflineScopedReset(
 
   if (s) {
     try {
-      s.setItem("uas_offline_sync_queue", JSON.stringify(syncQueue));
+      s.setItem(scopeOfflineStorageKey(OFFLINE_SYNC_QUEUE_KEY, s), JSON.stringify(syncQueue));
     } catch { }
   }
 
@@ -1418,7 +1525,12 @@ async function handleOfflineAndroidApiRequestCore(
     const state = loadOfflineAndroidState(s);
     const identifier = String(body.email || body.username || body.identifier || "").trim().toLowerCase();
     const password = String(body.password || "");
-    const passwords = readPasswordMap(s);
+    if (!password || !password.trim()) {
+      return jsonResponse(
+        { error: "كلمة المرور مطلوبة / Password is required", code: "EMPTY_PASSWORD" },
+        401
+      );
+    }
 
     const found = state.users.find(
       (u) =>
@@ -1432,8 +1544,34 @@ async function handleOfflineAndroidApiRequestCore(
     if (found.archivedAt || !found.active || found.isActive === false) {
       return jsonResponse({ error: "هذا الحساب موقوف أو مؤرشف / Account is suspended or archived" }, 403);
     }
-    const expectedPass = passwords[found.email.toLowerCase()] ?? DEFAULT_LOCAL_ADMIN_PASSWORD;
-    if (password && password !== expectedPass) {
+
+    const emailKey = found.email.toLowerCase();
+    const passwords = readPasswordMap(s);
+    let storedVerifier = passwords[emailKey];
+
+    // Seed PBKDF2 verifier strictly from an installed signed license credential (never a hardcoded default)
+    if (!storedVerifier && s) {
+      const licCred = loadOfflineClientLicense(s)?.admin_credentials;
+      if (licCred?.email && licCred?.password && licCred.email.trim().toLowerCase() === emailKey) {
+        storedVerifier = await hashOfflinePasswordPbkdf2(licCred.password);
+        passwords[emailKey] = storedVerifier;
+        writePasswordMap(passwords, s);
+      }
+    }
+
+    if (!storedVerifier || !storedVerifier.startsWith(`${OFFLINE_PBKDF2_PREFIX}$`)) {
+      return jsonResponse(
+        {
+          error:
+            "لم يتم تهيئة بيانات الدخول دون اتصال لهذا الحساب؛ يرجى تسجيل الدخول أثناء الاتصال بالإنترنت أولاً / Offline credential verifier not configured",
+          code: "OFFLINE_CREDENTIAL_NOT_CONFIGURED",
+        },
+        401
+      );
+    }
+
+    const valid = await verifyOfflinePasswordPbkdf2(password, storedVerifier);
+    if (!valid) {
       return jsonResponse({ error: "كلمة المرور غير صحيحة / Invalid password" }, 401);
     }
     found.lastLoginAt = new Date().toISOString();
@@ -1539,7 +1677,10 @@ async function handleOfflineAndroidApiRequestCore(
       if (!name) return jsonResponse({ error: "يرجى إدخال اسم المستخدم" }, 400);
       const role = normalizeRole(String(body.role || "FIELD_ACCOUNTANT").trim());
       const email = String(body.email || "").trim().toLowerCase() || `user-${Date.now()}@uas-ye.com`;
-      const password = String(body.password || DEFAULT_LOCAL_ADMIN_PASSWORD);
+      const rawPassword = String(body.password || "").trim();
+      const password =
+        rawPassword ||
+        bytesToHex(globalThis.crypto.getRandomValues(new Uint8Array(12)));
       const newUser: UasUser = {
         id: `u-${Date.now()}`,
         username: String(body.username || email.split("@")[0] || `user_${Date.now()}`),
@@ -1566,7 +1707,7 @@ async function handleOfflineAndroidApiRequestCore(
       };
       state.users.push(newUser);
       const passwords = readPasswordMap(s);
-      passwords[email] = password;
+      passwords[email] = await hashOfflinePasswordPbkdf2(password);
       writePasswordMap(passwords, s);
       addLocalAudit(state, actor.userDisplay, "إضافة مستخدم نظام (محلي)", `${name} (${role})`);
       saveOfflineAndroidState(state, s);
@@ -1648,7 +1789,7 @@ async function handleOfflineAndroidApiRequestCore(
       if (Array.isArray(body.assignedProjects)) existing.assignedProjects = body.assignedProjects.map(String);
       if (body.newPassword) {
         const passwords = readPasswordMap(s);
-        passwords[existing.email.toLowerCase()] = String(body.newPassword);
+        passwords[existing.email.toLowerCase()] = await hashOfflinePasswordPbkdf2(String(body.newPassword));
         writePasswordMap(passwords, s);
         existing.passwordUpdatedAt = new Date().toISOString();
       }
@@ -1753,7 +1894,7 @@ async function handleOfflineAndroidApiRequestCore(
       );
     }
     const passwords = readPasswordMap(s);
-    passwords[existing.email.toLowerCase()] = newPass;
+    passwords[existing.email.toLowerCase()] = await hashOfflinePasswordPbkdf2(newPass);
     writePasswordMap(passwords, s);
     const mustChangePassword =
       body.mustChangePassword === false || body.mustChangePassword === "false" ? false : true;
@@ -1803,8 +1944,15 @@ async function handleOfflineAndroidApiRequestCore(
     }
 
     const passwords = readPasswordMap(s);
-    const expectedPass = passwords[currentUser.email.toLowerCase()] ?? DEFAULT_LOCAL_ADMIN_PASSWORD;
-    if (currentPassword !== expectedPass) {
+    const storedVerifier = passwords[currentUser.email.toLowerCase()];
+    if (!storedVerifier || !storedVerifier.startsWith(`${OFFLINE_PBKDF2_PREFIX}$`)) {
+      return jsonResponse(
+        { error: "لم يتم تهيئة كلمة مرور محلية لهذا الحساب", code: "OFFLINE_CREDENTIAL_NOT_CONFIGURED" },
+        401
+      );
+    }
+    const currentValid = await verifyOfflinePasswordPbkdf2(currentPassword, storedVerifier);
+    if (!currentValid) {
       return jsonResponse({ error: "كلمة المرور الحالية غير صحيحة" }, 400);
     }
     if (currentUser.mustChangePassword && newPassword === currentPassword) {
@@ -1812,7 +1960,7 @@ async function handleOfflineAndroidApiRequestCore(
     }
 
     const nowIso = new Date().toISOString();
-    passwords[currentUser.email.toLowerCase()] = newPassword;
+    passwords[currentUser.email.toLowerCase()] = await hashOfflinePasswordPbkdf2(newPassword);
     writePasswordMap(passwords, s);
     currentUser.mustChangePassword = false;
     currentUser.passwordUpdatedAt = nowIso;

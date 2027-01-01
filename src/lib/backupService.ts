@@ -1856,7 +1856,12 @@ export async function restoreFullSchemaJsonBackup(
         }
       }
       if (restoreErrors.length > 0) {
-        console.warn("[BackupService] SQLite restore encountered warnings:", restoreErrors.slice(0, 10));
+        console.error("[BackupService] SQLite restore failed:", restoreErrors.slice(0, 10));
+        throw new Error(
+          `RESTORE_FAILED: SQLite JSON restore encountered ${restoreErrors.length} error(s): ${restoreErrors
+            .slice(0, 5)
+            .join(" | ")}`
+        );
       }
     } finally {
       try {

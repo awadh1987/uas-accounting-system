@@ -899,6 +899,15 @@ export async function reviewClientPaymentReceipt(params: {
   }
 
   if (params.action === "APPROVE") {
+    const roleNorm = String(params.actor.userRole || "").trim().toUpperCase();
+    if (roleNorm === "SALES_COLLECTOR") {
+      throw new Error(
+        "FORBIDDEN_SOD: لا يُسمح لمحصّل المبيعات (SALES_COLLECTOR) باعتماد إيصالات السداد؛ يلزم اعتماد مسؤول الخزينة أو الإدارة"
+      );
+    }
+    if (params.actor.userId && params.actor.userId === existing.clientAccountId) {
+      throw new Error("FORBIDDEN_SOD: لا يمكن اعتماد إيصال سداد مقدم من نفس الحساب");
+    }
     if (existing.status === "REJECTED") {
       throw new Error("لا يمكن اعتماد إيصال سداد مرفوض مسبقاً");
     }

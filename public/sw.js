@@ -35,7 +35,10 @@ self.addEventListener("activate", (event) => {
 });
 
 self.addEventListener("message", (event) => {
-  if (event.data && event.data.type === "UAS_PURGE_CACHES") {
+  if (
+    event.data &&
+    (event.data.type === "UAS_PURGE_CACHES" || event.data.type === "PURGE_AUTH_CACHES")
+  ) {
     event.waitUntil(
       caches.keys().then((keys) => Promise.all(keys.map((key) => caches.delete(key))))
     );

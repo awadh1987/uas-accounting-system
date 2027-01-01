@@ -902,5 +902,5 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       console.error("POST /api/agriculture/claims-returns error:", err);
       return jsonError("تعذر معالجة المطالبة أو المرتجع", 500);
     }
-  });
+  }, { failClosed: true });
 });

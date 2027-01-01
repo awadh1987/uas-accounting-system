@@ -803,7 +803,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       console.error("POST /api/agriculture/trading-dispatch error:", err);
       return jsonError("تعذر تنفيذ عملية التداول أو الترحيل", 500);
     }
-  });
+  }, { failClosed: true });
 });
 
 export const PATCH = withTenantRoute(async function PATCH(req: NextRequest) {

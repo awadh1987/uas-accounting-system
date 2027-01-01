@@ -58,6 +58,8 @@ export async function withIdempotency(
   handler: (req: NextRequest) => Promise<NextResponse>,
   opts?: {
     userId?: string | null;
+    required?: boolean;
+    failClosed?: boolean;
   }
 ): Promise<NextResponse> {
   const method = req.method.toUpperCase();
@@ -67,6 +69,16 @@ export async function withIdempotency(
 
   const rawKey = extractIdempotencyKey(req);
   if (!rawKey) {
+    if (opts?.required) {
+      return NextResponse.json(
+        {
+          success: false,
+          code: "IDEMPOTENCY_KEY_REQUIRED",
+          error: "X-Idempotency-Key header is required for this mutation.",
+        },
+        { status: 400 }
+      );
+    }
     return handler(req);
   }
 
@@ -123,7 +135,18 @@ export async function withIdempotency(
         };
       }
     } catch (err) {
-      console.warn("[idempotencyGuard] DB lookup failed, falling back to handler:", err);
+      console.warn("[idempotencyGuard] DB lookup failed:", err);
+      if (opts?.failClosed) {
+        return {
+          status: 503,
+          bodyText: JSON.stringify({
+            success: false,
+            code: "IDEMPOTENCY_STORE_UNAVAILABLE",
+            error: "تعذر التحقق من مفتاح عدم التكرار في قاعدة البيانات؛ يرجى المحاولة لاحقاً",
+          }),
+          headers: { "Content-Type": "application/json" },
+        };
+      }
     }
 
     const res = await handler(req);

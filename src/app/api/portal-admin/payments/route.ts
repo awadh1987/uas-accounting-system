@@ -8,6 +8,7 @@ import {
   reviewClientPaymentReceipt,
 } from "@/lib/clientPortal/paymentGateService";
 import { canApprove, canEdit, canManageTreasury } from "@/lib/permissions";
+import { withIdempotency } from "@/lib/idempotencyGuard";
 
 export const dynamic = "force-dynamic";
 
@@ -48,71 +49,97 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
 });
 
 export const POST = withTenantRoute(async function POST(req: NextRequest) {
-  try {
-    const scope = resolveRequestTenantScope(req);
-    await ensurePortalSchemaReady(scope.tenantSlug);
-    const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
-    const auth = await authorizeApiAction(body, req, {
-      moduleId: "sales",
-      action: "edit",
-    });
-    if (!auth.ok) return auth.response;
+  return withIdempotency(
+    req,
+    async (guardedReq) => {
+      try {
+        const scope = resolveRequestTenantScope(guardedReq);
+        await ensurePortalSchemaReady(scope.tenantSlug);
+        const body = (await guardedReq.json().catch(() => ({}))) as Record<string, unknown>;
+        const auth = await authorizeApiAction(body, guardedReq, {
+          moduleId: "sales",
+          action: "edit",
+        });
+        if (!auth.ok) return auth.response;
 
-    const actorSubject = auth.actor.user || auth.actor.userRole;
-    if (
-      !canApprove(actorSubject) &&
-      !canManageTreasury(actorSubject) &&
-      !canEdit(actorSubject, "sales")
-    ) {
-      return forbiddenError("⛔ ليس لديك صلاحية مراجعة واعتماد إيصالات سداد العملاء");
-    }
+        const actorSubject = auth.actor.user || auth.actor.userRole;
+        if (
+          !canApprove(actorSubject) &&
+          !canManageTreasury(actorSubject) &&
+          !canEdit(actorSubject, "sales")
+        ) {
+          return forbiddenError("⛔ ليس لديك صلاحية مراجعة واعتماد إيصالات سداد العملاء");
+        }
 
-    const paymentId = String(body.paymentId || body.id || "").trim();
-    const actionRaw = String(body.action || "").trim().toUpperCase();
-    const action =
-      actionRaw === "APPROVE" ||
-      actionRaw === "RETURN_FOR_CLARIFICATION" ||
-      actionRaw === "REJECT"
-        ? actionRaw
-        : null;
+        const paymentId = String(body.paymentId || body.id || "").trim();
+        const actionRaw = String(body.action || "").trim().toUpperCase();
+        const action =
+          actionRaw === "APPROVE" ||
+          actionRaw === "RETURN_FOR_CLARIFICATION" ||
+          actionRaw === "REJECT"
+            ? actionRaw
+            : null;
 
-    if (!paymentId || !action) {
-      return jsonError(
-        "paymentId و action (APPROVE | RETURN_FOR_CLARIFICATION | REJECT) مطلوبان",
-        400
-      );
-    }
+        if (!paymentId || !action) {
+          return jsonError(
+            "paymentId و action (APPROVE | RETURN_FOR_CLARIFICATION | REJECT) مطلوبان",
+            400
+          );
+        }
 
-    const result = await reviewClientPaymentReceipt({
-      tenantSlug: scope.tenantSlug,
-      paymentId,
-      action,
-      staffNotes: body.staffNotes !== undefined ? String(body.staffNotes) : null,
-      reason: body.reason !== undefined ? String(body.reason) : null,
-      actor: {
-        userId: auth.actor.userId,
-        username: auth.actor.user?.username || auth.actor.userDisplay,
-        userDisplay: auth.actor.userDisplay || "المحاسب",
-        userRole: auth.actor.userRole,
-      },
-    });
+        // Separation of Duties (SoD): SALES_COLLECTOR cannot approve payment receipts.
+        const actorRoleNorm = String(auth.actor.userRole || "").trim().toUpperCase();
+        if (action === "APPROVE" && actorRoleNorm === "SALES_COLLECTOR") {
+          return NextResponse.json(
+            {
+              success: false,
+              code: "FORBIDDEN_SOD",
+              error:
+                "⛔ فصل المهام (SoD): لا يُسمح لمحصّل المبيعات باعتماد إيصال السداد؛ يلزم اعتماد مسؤول الخزينة أو الإدارة",
+            },
+            { status: 403 }
+          );
+        }
 
-    const msg = result.idempotentReplay
-      ? "ℹ️ تم اعتماد وترحيل هذا الإيصال مسبقاً (حماية ضد التكرار)"
-      : action === "APPROVE"
-      ? `✅ تم اعتماد الإيصال وترحيل سند القبض (${result.receiptVoucherNumber}) وإعداد مسودة إشعار`
-      : action === "RETURN_FOR_CLARIFICATION"
-      ? "↩️ تم إعادة الإيصال للعميل للتوضيح دون التأثير على الأرصدة"
-      : "❌ تم رفض الإيصال وإغلاقه في سجل المراجعة";
+        const result = await reviewClientPaymentReceipt({
+          tenantSlug: scope.tenantSlug,
+          paymentId,
+          action,
+          staffNotes: body.staffNotes !== undefined ? String(body.staffNotes) : null,
+          reason: body.reason !== undefined ? String(body.reason) : null,
+          actor: {
+            userId: auth.actor.userId,
+            username: auth.actor.user?.username || auth.actor.userDisplay,
+            userDisplay: auth.actor.userDisplay || "المحاسب",
+            userRole: auth.actor.userRole,
+          },
+        });
 
-    return NextResponse.json({
-      success: true,
-      ...result,
-      message: msg,
-    });
-  } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : "تعذر معالجة إيصال السداد";
-    const status = msg.startsWith("NOT_FOUND:") ? 404 : 400;
-    return jsonError(msg.replace(/^NOT_FOUND:\s*/, ""), status);
-  }
+        const msg = result.idempotentReplay
+          ? "ℹ️ تم اعتماد وترحيل هذا الإيصال مسبقاً (حماية ضد التكرار)"
+          : action === "APPROVE"
+          ? `✅ تم اعتماد الإيصال وترحيل سند القبض (${result.receiptVoucherNumber}) وإعداد مسودة إشعار`
+          : action === "RETURN_FOR_CLARIFICATION"
+          ? "↩️ تم إعادة الإيصال للعميل للتوضيح دون التأثير على الأرصدة"
+          : "❌ تم رفض الإيصال وإغلاقه في سجل المراجعة";
+
+        return NextResponse.json({
+          success: true,
+          ...result,
+          message: msg,
+        });
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : "تعذر معالجة إيصال السداد";
+        if (msg.startsWith("FORBIDDEN_SOD:")) {
+          return NextResponse.json(
+            { success: false, code: "FORBIDDEN_SOD", error: msg.replace(/^FORBIDDEN_SOD:\s*/, "") },
+            { status: 403 }
+          );
+        }
+        const status = msg.startsWith("NOT_FOUND:") ? 404 : 400;
+        return jsonError(msg.replace(/^NOT_FOUND:\s*/, ""), status);
+      }
+    },
+    { failClosed: true }
+  );
 });

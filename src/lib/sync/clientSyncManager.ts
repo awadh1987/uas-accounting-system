@@ -15,6 +15,7 @@ import {
 import { getEndpointSyncPriority } from "@/lib/offlineAndroidStore";
 import {
   getOfflineQueue,
+  getOfflineQueueCount,
   getSyncMeta,
   removeOfflineQueueItem,
   saveSyncMeta,
@@ -271,7 +272,13 @@ export async function performManualSyncNow(currentUser: UasUser): Promise<Client
           });
         }
       } else if (res.status === 404) {
-        if (item.id !== undefined) await removeOfflineQueueItem(item.id);
+        const errData = (await res.json().catch(() => ({}))) as { error?: string };
+        if (item.id !== undefined) {
+          await updateOfflineQueueItem(item.id, {
+            status: "FAILED",
+            error: errData.error || "HTTP_404_NOT_FOUND",
+          });
+        }
         failedCount++;
       } else {
         failedCount++;
@@ -378,6 +385,7 @@ export async function performManualSyncNow(currentUser: UasUser): Promise<Client
   );
 
   const refreshed = await fetchBootstrapState();
+  const remainingQueue = await getOfflineQueueCount(tenantId);
   return {
     ok: failedCount === 0,
     syncedCount,
@@ -387,7 +395,7 @@ export async function performManualSyncNow(currentUser: UasUser): Promise<Client
     pulledChangesCount,
     latestCursor,
     pendingConflicts,
-    remainingQueue: refreshed.queueCount,
+    remainingQueue,
     state: refreshed.state,
     deviceStatus,
     syncMode,

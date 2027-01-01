@@ -761,5 +761,5 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       console.error("POST /api/agriculture/advances-settlements error:", err);
       return jsonError("تعذر تنفيذ عملية السلفة أو التسوية", 500);
     }
-  });
+  }, { failClosed: true });
 });
