@@ -123,9 +123,9 @@ export async function generateMetadata({
     ? await resolveTenantStorefrontBranding(lockedTenantSlug, ctx.rootDomain)
     : null;
 
-  const defaultTitle = "السوق التجاري المباشر | عروض الجملة والمخزون المعتمد";
+  const defaultTitle = "السوق الزراعي المباشر | عروض الجملة والمخزون المعتمد";
   const defaultDesc =
-    "تصفح أحدث أحدث قطفات وعروض القات والمنتجات الزراعية مباشرة من المزارع والوكالات المعتمدة على سوق قات وورلد الزراعي بواجهة بانورامية وتحويل فوري للوحدات والطلب عبر واتساب.";
+    "تصفح أحدث قطفات وعروض القات والمنتجات الزراعية مباشرة من المزارع والوكالات المعتمدة على سوق قات وورلد الزراعي بواجهة بانورامية وتحويل فوري للوحدات والطلب عبر واتساب.";
   const defaultOg = `${ctx.origin}/og/default/og-image.png`;
   const canonicalBase = branding
     ? ctx.isLocalHost
@@ -139,7 +139,7 @@ export async function generateMetadata({
     ? `متجر ${branding.nameAr} | عروض الجملة والطلب المباشر`
     : defaultTitle;
   const storeDesc = branding ? branding.descriptionAr : defaultDesc;
-  const storeSiteName = branding ? `متجر ${branding.nameAr}` : "السوق التجاري المباشر";
+  const storeSiteName = branding ? `متجر ${branding.nameAr}` : "السوق الزراعي المباشر";
   const storeOgImage = branding
     ? `${ctx.origin}/api/public/tenant/og-image?slug=${encodeURIComponent(branding.tenantSlug)}`
     : defaultOg;
@@ -393,7 +393,7 @@ export default async function MarketplacePage({
       : {
           "@context": "https://schema.org",
           "@type": "ItemList",
-          name: `السوق التجاري المباشر — ${ctx.rootDomain}`,
+          name: `السوق الزراعي المباشر — ${ctx.rootDomain}`,
           numberOfItems: data.pagination.total,
           itemListElement: data.items.slice(0, 12).map((it, idx) => ({
             "@type": "ListItem",

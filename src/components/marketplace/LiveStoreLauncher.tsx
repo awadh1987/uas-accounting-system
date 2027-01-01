@@ -161,7 +161,7 @@ export function LiveStoreLauncher({
       ? "متجري الإلكتروني"
       : "My Live Store"
     : isAr
-      ? "السوق التجاري"
+      ? "السوق الزراعي"
       : "Marketplace";
 
   return (

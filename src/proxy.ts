@@ -9,6 +9,7 @@ import {
   extractSubdomainSlugFromHost,
   getActiveCustomDomainSlugFromMemory,
   isApexCloudHost,
+  isUnboundExternalCustomHost,
   readUnverifiedSessionTenantFromCookie,
   resolveMarketplaceHostInfo,
 } from "@/lib/tenant/edgeHostRouting";
@@ -32,6 +33,8 @@ const PROTECTED_ERP_PREFIXES = [
   "/commercial",
   "/inbound-outbound",
   "/payments",
+  "/projects",
+  "/mobile",
 ] as const;
 
 function matchesPathPrefix(pathname: string, prefixes: readonly string[]): boolean {
@@ -131,6 +134,88 @@ export function proxy(request: NextRequest) {
     return new NextResponse(null, { status: 204, headers: corsHeaders });
   }
 
+  // CSRF defense-in-depth for browser cookie-authenticated mutating API requests
+  if (
+    isApiRoute &&
+    ["POST", "PUT", "PATCH", "DELETE"].includes(request.method.toUpperCase())
+  ) {
+    const hasAuthCookie = Boolean(
+      request.cookies.get(SESSION_COOKIE_NAME)?.value ||
+      request.cookies.get("uas_client_session")?.value
+    );
+    const hasNonCookieAuth = Boolean(
+      request.headers.get("authorization") ||
+      request.headers.get("x-uas-session-token") ||
+      request.headers.get("x-uas-client-token") ||
+      request.headers.get("x-platform-signature")
+    );
+    if (hasAuthCookie && !hasNonCookieAuth) {
+      const origin = request.headers.get("origin");
+      const referer = request.headers.get("referer");
+      const secFetchSite = (request.headers.get("sec-fetch-site") || "").trim().toLowerCase();
+      let crossSiteBlocked = false;
+      if (secFetchSite === "cross-site") {
+        crossSiteBlocked = true;
+      } else {
+        const expectedHost = String(effectiveHost || "").split(",")[0]?.trim().toLowerCase() || "";
+        const sourceRaw = origin || referer;
+        if (sourceRaw && expectedHost) {
+          try {
+            const sourceUrl = new URL(sourceRaw);
+            const sourceHost = sourceUrl.host.toLowerCase();
+            const isCapacitorOrLocal =
+              sourceRaw === "capacitor://localhost" ||
+              sourceRaw === "https://localhost" ||
+              sourceRaw === "http://localhost";
+            if (sourceHost !== expectedHost && !isCapacitorOrLocal) {
+              crossSiteBlocked = true;
+            }
+          } catch {
+            crossSiteBlocked = true;
+          }
+        }
+      }
+      if (crossSiteBlocked) {
+        return new NextResponse(
+          JSON.stringify({
+            success: false,
+            code: "CSRF_ORIGIN_MISMATCH",
+            error: "تم رفض الطلب لحماية CSRF (مصدر غير مطابق) / Cross-site request blocked",
+          }),
+          {
+            status: 403,
+            headers: {
+              "Content-Type": "application/json",
+              "Cache-Control": "no-store",
+            },
+          }
+        );
+      }
+    }
+  }
+
+  // Fail-closed 404 for unbound external custom hostnames
+  if (!resolvedSlug && isUnboundExternalCustomHost(effectiveHost)) {
+    return new NextResponse(
+      isApiRoute
+        ? JSON.stringify({
+            success: false,
+            code: "CUSTOM_DOMAIN_NOT_ACTIVE",
+            error: "Domain is not bound to an active tenant workspace",
+          })
+        : "Not Found",
+      {
+        status: 404,
+        headers: {
+          "Content-Type": isApiRoute ? "application/json" : "text/plain; charset=utf-8",
+          "Cache-Control": "no-store",
+          Vary: "Host, X-Forwarded-Host",
+          ...corsHeaders,
+        },
+      }
+    );
+  }
+
   // Never serve /admin on marketplace hosts; redirect to owning farm or apex /admin
   if (!isApiRoute && marketHostInfo.isMarketplaceHost && (pathname === "/admin" || pathname.startsWith("/admin/"))) {
     const destOrigin = marketHostInfo.tenantSlug
@@ -186,6 +271,23 @@ export function proxy(request: NextRequest) {
     return applySensitiveAdminHeaders(
       NextResponse.redirect(`https://adminportal.${rootDomain}${pathname}${request.nextUrl.search}`, 307)
     );
+  }
+
+  // Unauthenticated access to /control-panel or /superadmin on apex/adminportal -> redirect to /admin
+  const isPlatformConsolePath =
+    !isApiRoute &&
+    (onAdminPortalHost || (!resolvedSlug && !marketHostInfo.isMarketplaceHost && isApexCloudHost(effectiveHost))) &&
+    (pathname === "/control-panel" ||
+      pathname.startsWith("/control-panel/") ||
+      pathname === "/superadmin" ||
+      pathname.startsWith("/superadmin/"));
+  if (isPlatformConsolePath) {
+    const sessionCookieVal = request.cookies.get(SESSION_COOKIE_NAME)?.value || null;
+    const sessionCookieTid = readUnverifiedSessionTenantFromCookie(sessionCookieVal);
+    const hasPlatformSession = Boolean(sessionCookieVal && (!sessionCookieTid || sessionCookieTid === "default"));
+    if (!hasPlatformSession) {
+      return applySensitiveAdminHeaders(NextResponse.redirect(new URL("/admin", request.url), 307));
+    }
   }
 
   // Unauthenticated access to deep ERP workspace routes

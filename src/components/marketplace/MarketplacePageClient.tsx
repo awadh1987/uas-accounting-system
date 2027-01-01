@@ -187,7 +187,7 @@ export function MarketplacePageClient({
       ? `متجر ${storefrontBranding.nameAr}`
       : `${storefrontBranding.nameEn} Store`
     : isAr
-      ? "السوق التجاري المباشر"
+      ? "السوق الزراعي المباشر"
       : "Live Agricultural & Qat Marketplace";
 
   const storeSubtitle = storefrontBranding
@@ -501,7 +501,7 @@ export function MarketplacePageClient({
                 ? `متجر ${storefrontBranding.nameAr}${storefrontBranding.contactAddress ? ` • ${storefrontBranding.contactAddress}` : ""}`
                 : `${storefrontBranding.nameEn} Store${storefrontBranding.contactAddress ? ` • ${storefrontBranding.contactAddress}` : ""}`
               : isAr
-                ? `السوق التجاري المباشر — ${displayRootDomain}`
+                ? `السوق الزراعي المباشر — ${displayRootDomain}`
                 : `Live Agricultural & Qat Marketplace — ${displayRootDomain}`}
           </span>
           <div className="flex items-center gap-4 font-bold">

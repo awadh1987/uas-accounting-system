@@ -306,7 +306,7 @@ function buildWhatsAppOrderUrl(params: {
   const price = unit?.wholesalePrice || unit?.retailPrice || 0;
   const total = price * qty;
   const text = isAr
-    ? `مرحباً ${item.tenantNameAr}، أرغب في طلب الصنف التالي عبر السوق التجاري:\n• الصنف: ${itemName}\n• الرمز: ${item.sku}\n• الوحدة: ${unitName}\n• الكمية: ${qty}\n• السعر التقديري: ${formatMoney(total, item.currency)}\n• رابط الإعلان: ${deepLink}`
+    ? `مرحباً ${item.tenantNameAr}، أرغب في طلب الصنف التالي عبر السوق الزراعي:\n• الصنف: ${itemName}\n• الرمز: ${item.sku}\n• الوحدة: ${unitName}\n• الكمية: ${qty}\n• السعر التقديري: ${formatMoney(total, item.currency)}\n• رابط الإعلان: ${deepLink}`
     : `Hello ${item.tenantNameEn}, I would like to inquire/order from the Agricultural & Qat Marketplace:\n• Item: ${itemName}\n• SKU: ${item.sku}\n• Unit: ${unitName}\n• Quantity: ${qty}\n• Estimated Total: ${formatMoney(total, item.currency)}\n• Listing: ${deepLink}`;
   const cleanPhone = (item.tenantWhatsAppPhone || fallbackPhone || "").replace(/[^\d]/g, "");
   const base = cleanPhone ? `https://wa.me/${cleanPhone}` : "https://wa.me/";

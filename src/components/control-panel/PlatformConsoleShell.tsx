@@ -206,7 +206,7 @@ export function PlatformConsoleShell({
           </span>
           {!collapsed && (
             <span className="font-black text-sm leading-tight">
-              {isAr ? "منصة التداول" : "Trading platform"}
+              {isAr ? "منصة تسويق المنتجات الزراعية الموحدة (UAS)" : "Unified Agricultural Products Marketing Platform (UAS)"}
               <span className="block text-[11px] font-bold text-slate-600 dark:text-slate-300">{isAr ? "إدارة المنصة" : "Platform admin"}</span>
             </span>
           )}
