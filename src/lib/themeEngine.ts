@@ -136,6 +136,7 @@ export function updateUiAppearance(partial: Partial<UiAppearancePrefs>): UiAppea
       // ignore storage restriction
     }
     applyUiAppearanceToDocument(next);
+    persistAccentPaletteCookie(next.accentPalette);
     window.dispatchEvent(new CustomEvent(UI_APPEARANCE_EVENT, { detail: next }));
   }
   return next;
@@ -269,12 +270,40 @@ export function buildTenantAccentVars(
   };
 }
 
+const CROSS_SUBDOMAIN_THEME_COOKIE = "uas_theme_preset";
+const CROSS_SUBDOMAIN_ACCENT_COOKIE = "uas_theme_accent";
+
+function readCookieValue(name: string): string | null {
+  if (typeof document === "undefined") return null;
+  try {
+    const m = document.cookie.match(new RegExp(`(?:^|;\\s*)${name}=([^;]+)`));
+    return m ? decodeURIComponent(m[1]) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeCrossSubdomainCookie(name: string, value: string): void {
+  if (typeof window === "undefined" || typeof document === "undefined") return;
+  try {
+    const host = window.location.hostname.toLowerCase();
+    const isQatDomain = host === "qat.world" || host.endsWith(".qat.world");
+    const secureFlag = window.location.protocol === "https:" ? "; Secure" : "";
+    const domainFlag = isQatDomain ? "; Domain=.qat.world" : "";
+    document.cookie = `${name}=${encodeURIComponent(value)}; Path=/; Max-Age=31536000; SameSite=Lax${domainFlag}${secureFlag}`;
+  } catch {
+    // Ignore cookie errors in restricted contexts
+  }
+}
+
 export function readStoredThemePreset(
   storageKey: string = THEME_STORAGE_KEY,
   fallback?: ThemeName
 ): ThemeName {
   if (typeof window === "undefined") return normalizeThemePreset(fallback);
   try {
+    const fromCookie = readCookieValue(CROSS_SUBDOMAIN_THEME_COOKIE);
+    if (fromCookie) return normalizeThemePreset(fromCookie);
     const saved = window.localStorage.getItem(storageKey);
     if (saved) return normalizeThemePreset(saved);
   } catch {
@@ -288,11 +317,17 @@ export function persistThemePreset(
   storageKey: string = THEME_STORAGE_KEY
 ): void {
   if (typeof window === "undefined") return;
+  const normalized = normalizeThemePreset(preset);
   try {
-    window.localStorage.setItem(storageKey, normalizeThemePreset(preset));
+    window.localStorage.setItem(storageKey, normalized);
   } catch {
     // ignore storage restriction
   }
+  writeCrossSubdomainCookie(CROSS_SUBDOMAIN_THEME_COOKIE, normalized);
+}
+
+export function persistAccentPaletteCookie(palette: AccentPaletteId): void {
+  writeCrossSubdomainCookie(CROSS_SUBDOMAIN_ACCENT_COOKIE, normalizeAccentPalette(palette));
 }
 
 export function applyThemeToDocument(

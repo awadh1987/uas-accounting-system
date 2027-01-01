@@ -45,6 +45,8 @@ export interface TenantFormConfig {
   allowCustomPickup: boolean;
   allowUnlistedItems: boolean;
   defaultReserveStock: boolean;
+  blockPortalOrdersOnCreditLimit?: boolean;
+  blockPortalOrdersOnOverdueInvoices?: boolean;
   /** Tenant default sector visibility for clients (BOTH | HARVEST_ONLY | COMMERCIAL_ONLY). */
   defaultSectorMode: SectorMode;
   /** Let clients pick their preferred sector during self-registration. */

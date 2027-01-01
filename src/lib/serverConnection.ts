@@ -2,6 +2,7 @@ import { extractSubdomainSlugFromHost } from "@/lib/tenant/tenantSlug";
 
 export const ROOT_CLOUD_URL = "https://qat.world";
 export const ROOT_CLOUD_DOMAIN = "qat.world";
+export const LEGACY_CLOUD_DOMAIN = ROOT_CLOUD_DOMAIN;
 
 /** Resolves the default cloud root domain (`qat.world`) from origin/host, env, or window. */
 export function resolveDefaultCloudDomain(currentOriginOrHost?: string | null): string {

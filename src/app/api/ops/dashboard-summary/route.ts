@@ -158,12 +158,42 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     }
     const soldBundles = salesRows.reduce((s: number, r: { bundlesCount: unknown }) => dAdd(s, toDecimalNumber(r.bundlesCount as number, 0), 2), 0);
     const availableBundles = Math.max(0, dSub(harvestedBundles, dAdd(soldBundles, shrinkageBundles, 2), 2));
+    const shrinkageRatePct =
+      harvestedBundles > 0
+        ? round2Decimal((shrinkageBundles / harvestedBundles) * 100)
+        : 0;
 
     const totalSales = round2Decimal(salesRows.reduce((s: number, r: { totalAmount: unknown }) => dAdd(s, toDecimalNumber(r.totalAmount as number, 0), 2), 0));
     const totalCollected = round2Decimal(salesRows.reduce((s: number, r: { creditPaid: unknown }) => dAdd(s, toDecimalNumber(r.creditPaid as number, 0), 2), 0));
     const totalExpenses = round2Decimal(expenseRows.reduce((s: number, r: { totalAmount: unknown }) => dAdd(s, toDecimalNumber(r.totalAmount as number, 0), 2), 0));
     const totalWages = round2Decimal(workerRows.reduce((s: number, r: { totalWage: unknown }) => dAdd(s, toDecimalNumber(r.totalWage as number, 0), 2), 0));
     const netProfit = round2Decimal(dSub(totalSales, dAdd(totalExpenses, totalWages, 2), 2));
+
+    const [activePortalClients, activeB2bOrders, topFarmRow] = await Promise.all([
+      prisma.clientPortalAccount.count({ where: { status: "ACTIVE" } }).catch(() => 0),
+      prisma.clientGoodsRequest
+        .count({
+          where: {
+            status: { in: ["PENDING_REVIEW", "CONFIRMED", "READY_FOR_PICKUP"] },
+            isArchived: false,
+          },
+        })
+        .catch(() => 0),
+      prisma.project
+        .findMany({
+          select: { id: true, name: true, estimatedValue: true },
+          take: 25,
+        })
+        .then((list) =>
+          list.length > 0
+            ? list.sort(
+                (a, b) =>
+                  toDecimalNumber(b.estimatedValue, 0) - toDecimalNumber(a.estimatedValue, 0)
+              )[0]
+            : null
+        )
+        .catch(() => null),
+    ]);
 
     return NextResponse.json(
       {
@@ -185,7 +215,14 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
           harvestedBundles,
           availableBundles,
           shrinkageBundles,
+          shrinkageRatePct,
           batchCount: harvestBatches.length,
+        },
+        agriHighlights: {
+          topFarmName: topFarmRow?.name || null,
+          topFarmValue: topFarmRow ? round2Decimal(toDecimalNumber(topFarmRow.estimatedValue, 0)) : 0,
+          activeB2bOrders,
+          activePortalClients,
         },
         pnl: {
           totalSales,

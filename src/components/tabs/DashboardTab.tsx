@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ArcElement,
   BarElement,
@@ -73,6 +73,76 @@ export function DashboardTab({
   );
   const [refreshing, setRefreshing] = useState(false);
   const [lastRefreshedAt, setLastRefreshedAt] = useState("");
+  const [filterFarmId, setFilterFarmId] = useState<string>(selectedProjectId || "ALL");
+  const [filterSubId, setFilterSubId] = useState<string>(selectedSubProjectId || "ALL");
+  const [filterHarvest, setFilterHarvest] = useState<string>("ALL");
+  const [filterPeriod, setFilterPeriod] = useState<"all" | "7d" | "30d" | "90d">("all");
+  const [liveSummary, setLiveSummary] = useState<{
+    glHealth: { totalDebitBase: number; totalCreditBase: number; glBalanceDiff: number; isBalanced: boolean };
+    treasury: { totalBalance: number; accountCount: number };
+    receivablesAging: { current: number; d1_30: number; d31_60: number; d60plus: number; total: number };
+    harvestStock: { unitLabelAr: string; harvestedBundles: number; availableBundles: number; shrinkageBundles: number; shrinkageRatePct?: number; batchCount: number };
+    agriHighlights?: { topFarmName: string | null; topFarmValue: number; activeB2bOrders: number; activePortalClients: number };
+    inbox: { unreadNotifications: number; pendingWhatsapp: number; pendingPortalRequests: number };
+    generatedAt: string;
+  } | null>(null);
+
+  const loadExecutiveSummary = useCallback(async () => {
+    const qs = new URLSearchParams();
+    if (filterFarmId && filterFarmId !== "ALL") qs.set("projectId", filterFarmId);
+    if (filterSubId && filterSubId !== "ALL") qs.set("subProjectId", filterSubId);
+    if (filterHarvest && filterHarvest !== "ALL") qs.set("harvest", filterHarvest);
+    if (filterPeriod !== "all") {
+      const days = filterPeriod === "7d" ? 7 : filterPeriod === "30d" ? 30 : 90;
+      const from = new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);
+      qs.set("from", from);
+    }
+    try {
+      const res = await fetch(`/api/ops/dashboard-summary?${qs.toString()}`, {
+        cache: "no-store",
+        credentials: "include",
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data?.success) {
+        setLiveSummary(data);
+        setLastRefreshedAt(data.generatedAt || new Date().toISOString());
+      }
+    } catch {
+      // Non-fatal fallback to local state KPIs
+    }
+  }, [filterFarmId, filterSubId, filterHarvest, filterPeriod]);
+
+  useEffect(() => {
+    void loadExecutiveSummary();
+  }, [loadExecutiveSummary]);
+
+  const availableFilterSubs = useMemo(() => {
+    const target = filterFarmId && filterFarmId !== "ALL"
+      ? state.projects.filter((p) => p.id === filterFarmId)
+      : state.projects;
+    return target.flatMap((p) => p.subProjects || []);
+  }, [state.projects, filterFarmId]);
+
+  const availableFilterHarvests = useMemo(() => {
+    const target = filterFarmId && filterFarmId !== "ALL"
+      ? state.projects.filter((p) => p.id === filterFarmId)
+      : state.projects;
+    return Array.from(new Set(target.flatMap((p) => p.harvests || []).filter(Boolean)));
+  }, [state.projects, filterFarmId]);
+
+  const topLocalFarm = useMemo(() => {
+    let best: { name: string; profit: number } | null = null;
+    for (const p of state.projects) {
+      const s = state.sales.filter((x) => x.projectId === p.id).reduce((a, b) => a + (Number(b.total) || 0), 0);
+      const e = state.expenses.filter((x) => x.projectId === p.id).reduce((a, b) => a + (Number(b.total) || 0), 0);
+      const w = state.workers.filter((x) => x.projectId === p.id).reduce((a, b) => a + (Number(b.total) || 0), 0);
+      const profit = s - (e + w);
+      if (!best || profit > best.profit) best = { name: p.name, profit };
+    }
+    return best;
+  }, [state.projects, state.sales, state.expenses, state.workers]);
+
   const dict = getDict(lang);
   const [searchVal, setSearchVal] = useState("");
 
@@ -338,7 +408,10 @@ export function DashboardTab({
               onClick={async () => {
                 setRefreshing(true);
                 try {
-                  await onRefreshState();
+                  await Promise.all([
+                    onRefreshState ? onRefreshState() : Promise.resolve(),
+                    loadExecutiveSummary(),
+                  ]);
                   setLastRefreshedAt(new Date().toISOString());
                   onToast(lang === "ar" ? "✅ تم تحديث ملخص المشاريع والأرصدة" : "✅ Dashboard refreshed");
                 } catch {
@@ -407,6 +480,174 @@ export function DashboardTab({
           >
             🖨️ <span>{dict.btnExportPDF}</span>
           </button>
+        </div>
+      </div>
+
+      {/* Scoped Executive Filter Strip (Farm / Sub-Sector / Harvest Cycle / Period) */}
+      <div
+        data-testid="dashboard-executive-filters"
+        className="card-surface rounded-2xl p-3 flex flex-wrap items-center gap-2.5 text-xs no-print"
+      >
+        <span className="font-black text-slate-600 dark:text-slate-300 shrink-0">
+          {lang === "ar" ? "تصفية مؤشرات الأداء:" : "KPI Scope:"}
+        </span>
+        <select
+          aria-label={lang === "ar" ? "المزرعة" : "Farm"}
+          value={filterFarmId}
+          onChange={(e) => {
+            setFilterFarmId(e.target.value);
+            setFilterSubId("ALL");
+          }}
+          className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-[11px] font-bold"
+        >
+          <option value="ALL">{lang === "ar" ? "كل المزارع" : "All Farms"}</option>
+          {state.projects.map((p) => (
+            <option key={p.id} value={p.id}>{p.name}</option>
+          ))}
+        </select>
+        <select
+          aria-label={lang === "ar" ? "القطاع الفرعي / البئر" : "Sub-Sector / Well"}
+          value={filterSubId}
+          onChange={(e) => setFilterSubId(e.target.value)}
+          className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-[11px] font-bold"
+        >
+          <option value="ALL">{lang === "ar" ? "كل القطاعات / الآبار" : "All Sub-Sectors / Wells"}</option>
+          {availableFilterSubs.map((s) => (
+            <option key={s.id} value={s.id}>{s.nameAr}</option>
+          ))}
+        </select>
+        <select
+          aria-label={lang === "ar" ? "دورة القطفة / المرشة" : "Harvest Cycle"}
+          value={filterHarvest}
+          onChange={(e) => setFilterHarvest(e.target.value)}
+          className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-[11px] font-bold"
+        >
+          <option value="ALL">{lang === "ar" ? "كل القطفات / المرشات" : "All Harvest Cycles"}</option>
+          {availableFilterHarvests.map((h) => (
+            <option key={h} value={h}>{h}</option>
+          ))}
+        </select>
+        <select
+          aria-label={lang === "ar" ? "الفترة الزمنية" : "Period"}
+          value={filterPeriod}
+          onChange={(e) => setFilterPeriod(e.target.value as "all" | "7d" | "30d" | "90d")}
+          className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-[11px] font-bold"
+        >
+          <option value="all">{lang === "ar" ? "كل الفترات" : "All Time"}</option>
+          <option value="7d">{lang === "ar" ? "آخر 7 أيام" : "Last 7 Days"}</option>
+          <option value="30d">{lang === "ar" ? "آخر 30 يوماً" : "Last 30 Days"}</option>
+          <option value="90d">{lang === "ar" ? "آخر 90 يوماً" : "Last 90 Days"}</option>
+        </select>
+      </div>
+
+      {/* Live Executive & Agricultural KPI Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5" data-testid="dashboard-live-kpis">
+        <div className="card-surface rounded-2xl p-4 border border-emerald-500/25">
+          <div className="text-[11px] font-bold text-slate-500">
+            {lang === "ar" ? "توازن الأستاذ العام (Σ DR = Σ CR)" : "GL Balance Health (Σ DR = Σ CR)"}
+          </div>
+          <div className={`text-lg font-black mt-1 ${liveSummary?.glHealth.isBalanced !== false ? "text-emerald-600" : "text-rose-600"}`}>
+            <bdi dir="ltr">
+              {liveSummary ? (liveSummary.glHealth.isBalanced ? "BALANCED (0.0000)" : `${liveSummary.glHealth.glBalanceDiff.toFixed(4)}`) : "—"}
+            </bdi>
+          </div>
+          <div className="text-[11px] text-slate-500 mt-1">
+            <bdi dir="ltr">DR: {fmtNum(liveSummary?.glHealth.totalDebitBase || 0)} | CR: {fmtNum(liveSummary?.glHealth.totalCreditBase || 0)}</bdi>
+          </div>
+        </div>
+
+        <div className="card-surface rounded-2xl p-4 border border-sky-500/25">
+          <div className="text-[11px] font-bold text-slate-500">
+            {lang === "ar" ? "أرصدة الخزينة والبنوك والمحافظ" : "Treasury & Wallets Balance"}
+          </div>
+          <div className="text-lg font-black mt-1 text-sky-600 dark:text-sky-400">
+            <bdi dir="ltr">{formatAmt(liveSummary?.treasury.totalBalance || 0)}</bdi>
+          </div>
+          <div className="text-[11px] text-slate-500 mt-1">
+            {lang === "ar" ? `${liveSummary?.treasury.accountCount || 0} حساب خزينة نشط` : `${liveSummary?.treasury.accountCount || 0} active accounts`}
+          </div>
+        </div>
+
+        <div className="card-surface rounded-2xl p-4 border border-amber-500/25">
+          <div className="text-[11px] font-bold text-slate-500">
+            {lang === "ar" ? "أعمار الذمم المدينة (AR Aging)" : "Receivables Aging (AR)"}
+          </div>
+          <div className="text-lg font-black mt-1 text-amber-600 dark:text-amber-400">
+            <bdi dir="ltr">{formatAmt(liveSummary?.receivablesAging.total || 0)}</bdi>
+          </div>
+          <div className="text-[11px] text-slate-500 mt-1">
+            {lang === "ar" ? "متأخر +60/+90 يوم: " : "Overdue 60+/90+: "}
+            <bdi dir="ltr">{fmtNum(liveSummary?.receivablesAging.d60plus || 0)}</bdi>
+          </div>
+        </div>
+
+        <div className="card-surface rounded-2xl p-4 border border-indigo-500/25">
+          <div className="text-[11px] font-bold text-slate-500">
+            {lang === "ar" ? "البوابة والإشعارات وواتساب" : "Portal, Alerts & WhatsApp"}
+          </div>
+          <div className="text-lg font-black mt-1 text-indigo-600 dark:text-indigo-400">
+            <bdi dir="ltr">
+              {liveSummary?.agriHighlights?.activePortalClients || 0} / {liveSummary?.inbox.pendingPortalRequests || 0}
+            </bdi>
+          </div>
+          <div className="text-[11px] text-slate-500 mt-1">
+            {lang === "ar" ? "إشعارات: " : "Alerts: "}
+            <bdi dir="ltr">{liveSummary?.inbox.unreadNotifications || 0}</bdi> • {lang === "ar" ? "واتساب: " : "WhatsApp: "}
+            <bdi dir="ltr">{liveSummary?.inbox.pendingWhatsapp || 0}</bdi>
+          </div>
+        </div>
+
+        {/* 3 Agricultural-Specific Live KPI Cards */}
+        <div className="card-surface rounded-2xl p-4 border border-rose-500/25" data-testid="kpi-shrinkage-rate">
+          <div className="text-[11px] font-bold text-slate-500">
+            {lang === "ar" ? "نسبة الهدر والتالف (علاقية / ربطة)" : "Shrinkage & Spoilage Rate %"}
+          </div>
+          <div className="text-lg font-black mt-1 text-rose-600 dark:text-rose-400">
+            <bdi dir="ltr">{fmtNum(liveSummary?.harvestStock.shrinkageRatePct ?? 0)}%</bdi>
+          </div>
+          <div className="text-[11px] text-slate-500 mt-1">
+            {lang === "ar" ? "متاح: " : "Avail: "}
+            <bdi dir="ltr">{fmtNum(liveSummary?.harvestStock.availableBundles || 0)}</bdi> / {lang === "ar" ? "مقطوف: " : "Harvested: "}
+            <bdi dir="ltr">{fmtNum(liveSummary?.harvestStock.harvestedBundles || 0)}</bdi>
+          </div>
+        </div>
+
+        <div className="card-surface rounded-2xl p-4 border border-emerald-500/30" data-testid="kpi-top-farm">
+          <div className="text-[11px] font-bold text-slate-500">
+            {lang === "ar" ? "أعلى مزرعة / بئر إنتاجية" : "Top Farm & Well Yield"}
+          </div>
+          <div className="text-base font-black mt-1 text-emerald-700 dark:text-emerald-300 truncate">
+            {topLocalFarm?.name || liveSummary?.agriHighlights?.topFarmName || "—"}
+          </div>
+          <div className="text-[11px] text-slate-500 mt-1">
+            {lang === "ar" ? "صافي الربح: " : "Net Profit: "}
+            <bdi dir="ltr">{formatAmt(topLocalFarm?.profit ?? liveSummary?.agriHighlights?.topFarmValue ?? 0)}</bdi>
+          </div>
+        </div>
+
+        <div className="card-surface rounded-2xl p-4 border border-teal-500/25 lg:col-span-2" data-testid="kpi-active-b2b-orders">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <div className="text-[11px] font-bold text-slate-500">
+                {lang === "ar" ? "طلبات التوريد B2B النشطة (market.qat.world)" : "Active B2B Farm-to-Merchant Orders"}
+              </div>
+              <div className="text-lg font-black mt-1 text-teal-600 dark:text-teal-400">
+                <bdi dir="ltr">{liveSummary?.agriHighlights?.activeB2bOrders || 0}</bdi>{" "}
+                <span className="text-xs font-bold text-slate-500">
+                  {lang === "ar" ? "طلب توريد نشط بانتظار التنفيذ" : "active supply orders"}
+                </span>
+              </div>
+            </div>
+            {canAccessClientPortal && (
+              <button
+                type="button"
+                onClick={() => (onOpenClientPortal ? onOpenClientPortal() : onSwitchTab("customers"))}
+                className="px-3 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-[11px] font-black transition shrink-0"
+              >
+                {lang === "ar" ? "فتح الطلبات" : "Open Orders"}
+              </button>
+            )}
+          </div>
         </div>
       </div>
 

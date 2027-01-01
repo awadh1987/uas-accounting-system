@@ -235,6 +235,7 @@ export interface GranularActionPermissions {
   canManageTreasury: boolean;
   canManageLandingCms: boolean;
   canManageUsers: boolean;
+  canManageSettings?: boolean;
   canCloseFiscalYear: boolean;
   canFxRevalue: boolean;
   canDecideApprovals: boolean;
@@ -486,7 +487,7 @@ function evaluateActionRight(
     }
   }
 
-  return ROLE_DEFAULT_PERMISSIONS[role][actionKey];
+  return Boolean(ROLE_DEFAULT_PERMISSIONS[role][actionKey]);
 }
 
 export function getRoleMeta(userOrRole?: UasUser | string | null): RoleDefinition {
@@ -723,5 +724,15 @@ export function filterAssignedProjects(user: UasUser | null | undefined, project
   const allowed = new Set(user.assignedProjects);
   const filtered = projects.filter((p) => allowed.has(p.id));
   return filtered.length > 0 ? filtered : projects;
+}
+
+export function canManageSettings(user: UasUser | null | undefined): boolean {
+  if (!user) return false;
+  const role = normalizeRole(user);
+  if (role === "SUPER_ADMIN") return true;
+  if (user.customOverrides?.canManageSettings !== undefined) {
+    return Boolean(user.customOverrides.canManageSettings);
+  }
+  return Boolean(user.customOverrides?.canManageLandingCms);
 }
 

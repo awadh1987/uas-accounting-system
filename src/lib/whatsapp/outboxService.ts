@@ -19,13 +19,21 @@ export type WhatsAppEventType =
   | "CUSTOM";
 
 export interface TenantWhatsAppSettingsPublic {
-  provider: "WHATSAPP_WEB_LINK" | "CLOUD_API" | "CUSTOM_WEBHOOK";
+  provider: "WHATSAPP_WEB_LINK" | "CLOUD_API" | "TWILIO_WHATSAPP" | "CUSTOM_WEBHOOK" | "DISABLED";
   gatewayUrl: string;
   senderPhone: string;
   defaultCountryCode: string;
   hasApiToken: boolean;
   maskedApiToken: string;
   isActive: boolean;
+  dispatchPolicy?: "MANUAL" | "AUTO_DRAFT" | "AUTO_SEND" | string;
+  phoneNumberId?: string;
+  twilioAccountSid?: string;
+  hasWebhookSecret?: boolean;
+  maskedWebhookSecret?: string;
+  hasVerifyToken?: boolean;
+  maskedVerifyToken?: string;
+  webhookPath?: string;
   autoDraftEvents: Record<WhatsAppEventType, boolean>;
   templates: Record<WhatsAppEventType, string>;
 }

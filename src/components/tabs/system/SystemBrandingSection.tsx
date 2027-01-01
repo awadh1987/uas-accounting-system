@@ -29,9 +29,9 @@ import {
 import { sanitizeHeaderValue } from "@/lib/apiClient";
 import { TenantAdminConfigPanel } from "@/components/TenantAdminConfigPanel";
 import { PhoneContactInput } from "@/components/PhoneContactInput";
-import { canManageLandingCms } from "@/lib/permissions";
+import { canManageSettings } from "@/lib/permissions";
 import type { LanguageCode, UasEnterpriseProfile, UasUser } from "@/types/uas";
-import { DEFAULT_PROFILE_DRAFT } from "./systemTabShared";
+import { DEFAULT_PROFILE_DRAFT } from "@/components/tabs/system/systemTabShared";
 
 export interface SystemBrandingSectionProps {
   enterpriseProfile?: UasEnterpriseProfile | null;
@@ -199,7 +199,7 @@ export function SystemBrandingSection({
         <TenantAdminConfigPanel
           lang={lang}
           currentUser={currentUser}
-          readOnly={readOnly || (!canManageUsers && !canManageCms && !canManageLandingCms(currentUser))}
+          readOnly={readOnly || (!canManageUsers && !canManageCms && !canManageSettings(currentUser))}
           onRefreshState={onRefreshState}
           onToast={onToast}
         />
@@ -888,7 +888,7 @@ export function SystemBrandingSection({
               : "https://market.qat.world";
             const storePrimary = cmsDraft.primaryColor || cmsDraft.brandColor || "#059669";
             const storeTagline = isAr
-              ? cmsDraft.taglineAr || "وكالة قات ومزرعة معتمدة • قطفات يومية وطلب واتساب"
+              ? cmsDraft.taglineAr || "متجر جملة وتجزئة معتمد • طلب سريع وواتساب"
               : cmsDraft.taglineEn || "Verified wholesale & retail storefront • Fast cart & WhatsApp";
             return (
               <div
@@ -984,7 +984,7 @@ export function SystemBrandingSection({
                       }
                       placeholder={
                         isAr
-                          ? "وكالة قات ومزرعة معتمدة • قطفات يومية وطلب واتساب"
+                          ? "متجر جملة وتجزئة معتمد • طلب سريع وواتساب"
                           : "Verified wholesale & retail storefront • Fast cart & WhatsApp"
                       }
                       className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2"

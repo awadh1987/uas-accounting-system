@@ -312,7 +312,7 @@ export function QatAiConciergeWidget() {
     {
       id: "welcome_qat",
       role: "assistant",
-      text: "أهلاً بك في **المساعد الذكي والمعلم التفاعلي لمنصة تسويق منتجات القطاعات الزراعية الموحدة (UAS Agri Marketing)** — شريكك لتسويق وإدارة **البن، العسل، الفواكه، الخضروات، الحبوب، والمستلزمات الزراعية** من الكتالوج والشحنات حتى الفواتير والتقارير. كيف أقدر أخدمك اليوم؟",
+      text: "أهلاً بك في **المساعد الذكي والمعلم التفاعلي لمنصة إدارة المزارع والوكالات الزراعية (`qat.world`)** — شريكك لإدارة **المزارع، القطفات، الفرز والتسعير بوحدات (علاقية / ربطة / كرتون / كجم)، بوابة العملاء، والمحاسبة**. كيف أقدر أخدمك اليوم؟",
       subagent: "teacher_ai",
       subagentLabelAr: "المعلم الذكي",
       subagentLabelEn: "Teacher AI",
@@ -429,7 +429,12 @@ export function QatAiConciergeWidget() {
     };
   }, []);
 
-  if (primaryCopilotActive) return null;
+  const isSuppressedAdminRoute =
+    pathname === "/control-panel" ||
+    pathname.startsWith("/control-panel/") ||
+    pathname === "/admin" ||
+    pathname.startsWith("/admin/");
+  if (primaryCopilotActive || isSuppressedAdminRoute) return null;
 
   const stopSpeech = () => {
     sessionRef.current += 1;

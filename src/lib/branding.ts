@@ -137,8 +137,16 @@ export interface EffectiveBrandInfo {
   customLogoUrl: string | null;
   customFaviconUrl: string | null;
   effectiveLogoUrl: string;
+  effectiveLogoLightUrl?: string;
+  effectiveLogoDarkUrl?: string;
   effectiveFaviconUrl: string;
   effectiveBrandColor: string;
+  accentColor?: string;
+  primaryColor?: string;
+  whiteLabelEnabled?: boolean;
+  brandDisplayNameAr?: string;
+  brandDisplayNameEn?: string;
+  brandShortMark?: string;
   derivedFaviconFromLogo: boolean;
   tabTitleEn: string;
   taglineAr: string;

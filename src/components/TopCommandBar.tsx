@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   Bell,
   Bot,
@@ -18,11 +18,18 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Smartphone,
+  Store,
   User,
   UserCheck,
   Wifi,
   WifiOff,
 } from "lucide-react";
+import { useActiveWarehouseScope } from "@/hooks/useActiveWarehouseScope";
+import {
+  buildMarketplaceHubUrl,
+  buildTenantMarketplaceUrl,
+  extractSubdomainSlugFromHost,
+} from "@/lib/tenant/tenantSlug";
 import { SvgAvatar } from "@/components/SvgAvatar";
 import { DualLogoBadge } from "@/components/DualLogoBadge";
 import { ThemeGlassCustomizer } from "@/components/ThemeGlassCustomizer";
@@ -131,7 +138,37 @@ export function TopCommandBar({
   onLogout,
 }: TopCommandBarProps) {
   const isAr = lang === "ar";
+  const formUid = useId();
   const dict = getDict(lang);
+  const [selectedBranchWh, setSelectedBranchWh] = useActiveWarehouseScope();
+  const [branchWarehouses, setBranchWarehouses] = useState<Array<{ id: string; code: string; nameAr: string }>>([]);
+  const [hostSlug] = useState<string | null>(() => {
+    if (typeof window === "undefined") return null;
+    return extractSubdomainSlugFromHost(window.location.host, "qat.world");
+  });
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/inventory/warehouses", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { warehouses?: Array<{ id: string; code: string; nameAr: string; isActive?: boolean }> } | null) => {
+        if (!active || !d?.warehouses) return;
+        setBranchWarehouses(
+          d.warehouses
+            .filter((w) => w.isActive !== false)
+            .map((w) => ({ id: w.id, code: w.code, nameAr: w.nameAr }))
+        );
+      })
+      .catch(() => null);
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const storefrontUrl = hostSlug && hostSlug !== "default"
+    ? buildTenantMarketplaceUrl(hostSlug, "qat.world")
+    : buildMarketplaceHubUrl("qat.world");
+  const isTenantHost = Boolean(hostSlug && hostSlug !== "default");
   const breadcrumb = getBreadcrumb(activeTab, lang);
   const activeGroup = resolveGroupForTab(activeTab);
   const activeSub = activeGroup.subTabs.find((s) => s.id === activeTab);
@@ -289,6 +326,57 @@ export function TopCommandBar({
 
       {/* Trailing: Primary Controls + Workspace Utilities Popover + User Session Menu */}
       <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        {/* Global Farm / Warehouse Scope Selector */}
+        {!mobileSimulatorActive && branchWarehouses.length > 0 && (
+          <div className="hidden 2xl:flex items-center shrink-0">
+            <select
+              id={`${formUid}-wh-scope`}
+              name="select_branch_warehouse_scope"
+              data-testid="topbar-warehouse-scope"
+              aria-label={isAr ? "نطاق المزرعة / المستودع" : "Farm / Warehouse Scope"}
+              value={selectedBranchWh}
+              onChange={(e) => setSelectedBranchWh(e.target.value)}
+              className="rounded-xl border border-emerald-300/70 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 px-2.5 py-1.5 text-[11px] font-bold text-emerald-900 dark:text-emerald-100 focus:outline-none max-w-[155px] truncate"
+            >
+              <option value="ALL">{isAr ? "كل المزارع / المستودعات" : "All Farms / Warehouses"}</option>
+              {branchWarehouses.map((w) => (
+                <option key={w.id} value={w.id}>
+                  {w.nameAr}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
+        {/* Storefront / Marketplace Quick Link Pill */}
+        <a
+          href={storefrontUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          data-testid="topbar-storefront-link"
+          className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-emerald-400/50 dark:border-emerald-700/70 bg-emerald-50/80 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 text-emerald-800 dark:text-emerald-200 text-[11px] font-extrabold transition shrink-0"
+          title={
+            isTenantHost
+              ? isAr
+                ? `متجرنا الإلكتروني: market-${hostSlug}.qat.world`
+                : `Our Storefront: market-${hostSlug}.qat.world`
+              : isAr
+                ? "السوق الزراعي المفتوح: market.qat.world"
+                : "Open Agricultural Marketplace: market.qat.world"
+          }
+        >
+          <Store className="w-3.5 h-3.5 shrink-0" />
+          <span className="hidden lg:inline">
+            {isTenantHost
+              ? isAr
+                ? "متجري الإلكتروني"
+                : "My Storefront"
+              : isAr
+                ? "السوق الزراعي"
+                : "Marketplace"}
+          </span>
+        </a>
+
         {/* Global Project Filter Pill (Desktop >= xl) */}
         {!mobileSimulatorActive && (
           <div className="hidden xl:flex items-center shrink-0">
