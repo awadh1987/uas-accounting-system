@@ -1182,6 +1182,7 @@ model InventoryItem {
   conversions        ItemUnitConversion[]
   balances           StockBalance[]
   movements          StockMovement[]
+  barcodeAliases     BarcodeAlias[]
   createdAt          DateTime             @default(now())
   updatedAt          DateTime             @updatedAt
 
@@ -1199,10 +1200,34 @@ model ItemUnitConversion {
   barcode               String?
   purchasePrice         Decimal?
   sellPrice             Decimal?
-  isDefaultSalesUnit    Boolean       @default(false)
-  isDefaultPurchaseUnit Boolean       @default(false)
+  isDefaultSalesUnit    Boolean        @default(false)
+  isDefaultPurchaseUnit Boolean        @default(false)
+  barcodeAliases        BarcodeAlias[]
 
   @@unique([itemId, unitId])
+}
+
+model BarcodeAlias {
+  id            String              @id @default(cuid())
+  tenantSlug    String              @default("default")
+  itemId        String
+  item          InventoryItem       @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  conversionId  String?
+  conversion    ItemUnitConversion? @relation(fields: [conversionId], references: [id], onDelete: SetNull)
+  variantId     String?
+  barcode       String
+  symbology     String              @default("CODE128") // CODE128 | EAN13 | EAN8 | UPCA | ITF14 | GS1-128 | QR
+  aliasType     String              @default("LEGACY") // SUPPLIER | LEGACY | PACK | HARVEST_LOT | RECODED
+  note          String?
+  isActive      Boolean             @default(true)
+  createdById   String?
+  createdByName String?
+  createdAt     DateTime            @default(now())
+  updatedAt     DateTime            @updatedAt
+
+  @@index([tenantSlug, barcode])
+  @@index([tenantSlug, itemId, isActive])
+  @@index([conversionId])
 }
 
 model StockBalance {

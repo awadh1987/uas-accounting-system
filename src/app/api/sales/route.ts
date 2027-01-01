@@ -2,11 +2,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma, withTenantRoute } from "@/lib/prisma";
 import { computeSaleTotals } from "@/lib/formulas";
 import {
-  ensureCustomerWithAccountTx,
   postCustomerReceipt,
   postSalesInvoice,
   updateSaleTransactionAtomic,
 } from "@/lib/accounting/ledgerService";
+import { resolveDirectSaleCustomerPolicyTx } from "@/lib/sales/walkInCustomerPolicy";
 import {
   appendAuditLogTx,
   findHarvestCycle,
@@ -36,6 +36,13 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     const productGrade = String(body.grade || "رقم 1").trim();
     const customerName = String(body.customer || "").trim();
     const customerPhone = String(body.phone || "").trim();
+    const isWalkIn = Boolean(body.isWalkIn);
+    const customerIdInput = body.customerId ? String(body.customerId).trim() : null;
+    const paymentModeRaw = String(body.paymentMode || "").trim().toUpperCase();
+    const paymentMode: "CASH" | "CREDIT" | "SPLIT" | undefined =
+      paymentModeRaw === "CASH" || paymentModeRaw === "CREDIT" || paymentModeRaw === "SPLIT"
+        ? paymentModeRaw
+        : undefined;
     const bundlesCount = Math.max(0, Math.round(Number(body.bundles) || 0));
     const unitPrice = Number(body.price) || 0;
     const creditPaid = Number(body.credit) || 0;
@@ -44,8 +51,8 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       String(body.voucherNo || "").trim() || `RV-${Math.floor(100 + Math.random() * 900)}`;
     const notes = String(body.notes || "").trim();
 
-    if (!customerName || !projectId || !harvestName) {
-      return jsonError("يرجى إدخال اسم العميل والمشروع والقطفة", 400);
+    if ((!customerName && !isWalkIn && !customerIdInput) || !projectId || !harvestName) {
+      return jsonError("يرجى إدخال اسم العميل (أو تحديد بيع حضوري نقدي) والمشروع والقطفة", 400);
     }
 
     const { totalAmount, debitReceivable } = computeSaleTotals(bundlesCount, unitPrice, creditPaid);
@@ -92,11 +99,24 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
 
       const cycle = await findHarvestCycle(tx, projectId, harvestName);
       const costCenterId = body.costCenterId ? String(body.costCenterId).trim() : null;
-      const customer = await ensureCustomerWithAccountTx(tx, {
-        name: customerName,
-        phone: customerPhone,
+      const customerPolicy = await resolveDirectSaleCustomerPolicyTx(tx, {
+        customerId: customerIdInput,
+        customerName: customerName || null,
+        customerPhone: customerPhone || null,
+        isWalkIn,
+        totalAmount,
+        paidAmount: creditPaid,
+        paymentMode,
         costCenterId,
+        actor,
       });
+      const customer = customerPolicy.customer;
+      const buyerReceiptSuffix =
+        customerPolicy.policyOutcome === "WALKIN_CASH_GUEST" &&
+        (customerPolicy.receiptBuyerName || customerPolicy.receiptBuyerPhone)
+          ? ` | المشتري: ${[customerPolicy.receiptBuyerName, customerPolicy.receiptBuyerPhone].filter(Boolean).join(" - ")}`
+          : "";
+      const finalNotes = `${notes || `${dailyBatchLabel} (${bundlesCount} × ${unitPrice})`}${buyerReceiptSuffix}`;
 
       let journalEntryId: string | null = null;
       let finalRevenueCode = revenueAccountCode || "411101";
@@ -152,7 +172,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
           taxInclusive,
           overrideCreditLimit,
           creditPaidImmediate: creditPaid,
-          notes: notes || `${dailyBatchLabel} (${bundlesCount} × ${unitPrice})`,
+          notes: finalNotes,
           sequenceNumber,
           dailyBatchLabel,
           salesOfficerId,
@@ -221,7 +241,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
           debitReceivable,
           saleDate,
           receiptVoucherNo,
-          notes,
+          notes: finalNotes,
           journalEntryId,
         },
       });
@@ -239,24 +259,42 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         ...actor,
         actionType: "إضافة عملية بيع",
         entityReference: sale.id,
-        details: `${customerName} — ${sequenceNumber} / ${dailyBatchLabel} (${bundlesCount} × ${unitPrice} = ${totalAmount.toLocaleString("en-US")} ريال، سند ${receiptVoucherNo})`,
+        details: `${customerPolicy.receiptBuyerName || customer.name} (${customerPolicy.policyOutcome}) — ${sequenceNumber} / ${dailyBatchLabel} (${bundlesCount} × ${unitPrice} = ${totalAmount.toLocaleString("en-US")} ريال، سند ${receiptVoucherNo})`,
       });
 
       await syncPublishedCatalogStockTx(tx).catch(() => null);
 
-      return { locked: false as const, sale };
+      return {
+        locked: false as const,
+        sale,
+        customerPolicy: {
+          policyOutcome: customerPolicy.policyOutcome,
+          promotedToPermanent: customerPolicy.promotedToPermanent,
+          customerId: customer.id,
+          customerCode: customer.code,
+          receiptBuyerName: customerPolicy.receiptBuyerName,
+          receiptBuyerPhone: customerPolicy.receiptBuyerPhone,
+        },
+      };
     });
 
     if (result.locked) return lockedError();
 
     const state = await getBootstrapState();
-    return NextResponse.json({ createdId: result.sale.id, state }, { status: 201 });
+    return NextResponse.json(
+      { createdId: result.sale.id, customerPolicy: result.customerPolicy, state },
+      { status: 201 }
+    );
   } catch (error) {
     const msg = error instanceof Error ? error.message : "تعذر حفظ عملية البيع";
     if (msg.includes("NEGATIVE_STOCK_OVERRIDE_FORBIDDEN")) {
       return jsonError(msg, 403);
     }
-    if (msg.includes("CREDIT_LIMIT_EXCEEDED") || msg.includes("NEGATIVE_STOCK_BLOCKED")) {
+    if (
+      msg.includes("CREDIT_LIMIT_EXCEEDED") ||
+      msg.includes("NEGATIVE_STOCK_BLOCKED") ||
+      msg.includes("CREDIT_REQUIRES_PERMANENT_CUSTOMER")
+    ) {
       return jsonError(msg, 400);
     }
     console.error("POST /api/sales error:", error);

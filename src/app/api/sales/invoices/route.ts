@@ -10,6 +10,7 @@ import {
 import { dAdd, dMul, dSub } from "@/lib/decimalMath";
 import { mapProjectIdToSalesRevenueCode } from "@/lib/accounting/coaCatalog";
 import { authorizeApiAction, jsonError, lockedError } from "@/lib/apiHelpers";
+import { resolveDirectSaleCustomerPolicyTx } from "@/lib/sales/walkInCustomerPolicy";
 
 export const dynamic = "force-dynamic";
 
@@ -57,7 +58,16 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     if (!auth.ok) return auth.response;
     const actor = auth.actor;
 
-    const customerId = String(body.customerId || "").trim();
+    let customerId = String(body.customerId || "").trim();
+    const isWalkIn = Boolean(body.isWalkIn);
+    const walkInName = body.customerName ? String(body.customerName).trim() : null;
+    const walkInPhone = body.customerPhone ? String(body.customerPhone).trim() : null;
+    const paymentModeRaw = String(body.paymentMode || "").trim().toUpperCase();
+    const paymentMode: "CASH" | "CREDIT" | "SPLIT" | undefined =
+      paymentModeRaw === "CASH" || paymentModeRaw === "CREDIT" || paymentModeRaw === "SPLIT"
+        ? paymentModeRaw
+        : undefined;
+    const paidImmediate = Number(body.paidAmount ?? body.creditPaidImmediate ?? 0) || 0;
     const projectId = String(body.projectId || "").trim();
     const subProjectId = body.subProjectId ? String(body.subProjectId).trim() : null;
     const harvestCycleId = body.harvestCycleId ? String(body.harvestCycleId).trim() : null;
@@ -81,8 +91,23 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     const currency = String(body.currency || "YER").toUpperCase();
     const notes = body.notes ? String(body.notes).trim() : undefined;
 
-    if (!customerId || !projectId || amount <= 0) {
-      return jsonError("يرجى تحديد العميل والمشروع وإدخال المبلغ", 400);
+    if ((!customerId && !isWalkIn && !walkInName) || !projectId || amount <= 0) {
+      return jsonError("يرجى تحديد العميل (أو بيع حضوري نقدي) والمشروع وإدخال المبلغ", 400);
+    }
+
+    if (!customerId) {
+      const policy = await prisma.$transaction((tx) =>
+        resolveDirectSaleCustomerPolicyTx(tx, {
+          customerName: walkInName,
+          customerPhone: walkInPhone,
+          isWalkIn,
+          totalAmount: amount,
+          paidAmount: paymentMode === "CASH" && paidImmediate <= 0 ? amount : paidImmediate,
+          paymentMode,
+          actor,
+        })
+      );
+      customerId = policy.customer.id;
     }
 
     const customAccount =
