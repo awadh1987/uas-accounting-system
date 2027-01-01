@@ -118,7 +118,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
           where: {
             customerId: result.receipt.customerId,
             balanceDue: { gt: 0 },
-            status: { not: "VOIDED" },
+            status: { notIn: ["DRAFT", "VOIDED"] },
           },
           select: { balanceDue: true },
         });

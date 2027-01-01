@@ -20,11 +20,77 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
   if (!auth.ok) return auth.response;
     const { searchParams } = new URL(req.url);
     const projectId = searchParams.get("projectId");
+    const statusParam = (searchParams.get("status") || "").trim().toUpperCase();
+    const draftIdParam = (searchParams.get("draftId") || "").trim();
     const limitParam = Number.parseInt(searchParams.get("limit") || searchParams.get("pageSize") || "200", 10);
     const take = Number.isFinite(limitParam) && limitParam > 0 ? Math.min(limitParam, 500) : 200;
+
+    if (draftIdParam) {
+      const draft = await prisma.salesInvoice.findFirst({
+        where: { id: draftIdParam, status: "DRAFT" },
+        include: {
+          customer: { select: { id: true, code: true, nameAr: true, phone: true } },
+          project: { select: { id: true, code: true, nameAr: true } },
+          subProject: { select: { id: true, code: true, nameAr: true } },
+          harvestCycle: { select: { id: true, name: true } },
+          items: true,
+        },
+      });
+      if (!draft) return jsonError("المسودة غير موجودة", 404);
+      return NextResponse.json({
+        draft: {
+          ...draft,
+          totalAmount: Number(draft.totalAmount),
+          paidAmount: Number(draft.paidAmount),
+          balanceDue: Number(draft.balanceDue),
+          items: draft.items.map((it) => ({
+            ...it,
+            quantity: Number(it.quantity),
+            unitPrice: Number(it.unitPrice),
+            lineTotal: Number(it.totalAmount),
+          })),
+        },
+      });
+    }
+
+    if (statusParam === "DRAFT") {
+      const drafts = await prisma.salesInvoice.findMany({
+        take,
+        where: {
+          status: "DRAFT",
+          ...(projectId && projectId !== "ALL" ? { projectId } : {}),
+        },
+        include: {
+          customer: { select: { id: true, code: true, nameAr: true, phone: true } },
+          project: { select: { id: true, code: true, nameAr: true } },
+          subProject: { select: { id: true, code: true, nameAr: true } },
+          harvestCycle: { select: { id: true, name: true } },
+          items: true,
+        },
+        orderBy: { createdAt: "desc" },
+      });
+      return NextResponse.json({
+        drafts: drafts.map((d) => ({
+          ...d,
+          totalAmount: Number(d.totalAmount),
+          paidAmount: Number(d.paidAmount),
+          balanceDue: Number(d.balanceDue),
+          items: d.items.map((it) => ({
+            ...it,
+            quantity: Number(it.quantity),
+            unitPrice: Number(it.unitPrice),
+            lineTotal: Number(it.totalAmount),
+          })),
+        })),
+      });
+    }
+
     const invoices = await prisma.salesInvoice.findMany({
       take,
-      where: projectId && projectId !== "ALL" ? { projectId } : undefined,
+      where: {
+        status: { not: "DRAFT" },
+        ...(projectId && projectId !== "ALL" ? { projectId } : {}),
+      },
       include: {
         customer: { select: { id: true, code: true, nameAr: true, phone: true } },
         project: { select: { id: true, code: true, nameAr: true } },
@@ -50,6 +116,7 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
 export const POST = withTenantRoute(async function POST(req: NextRequest) {
   try {
     const body = (await req.json()) as Record<string, unknown>;
+    const action = String(body.action || "").trim().toUpperCase();
     const auth = await authorizeApiAction(body, req, {
       moduleId: "sales",
       action: "create",
@@ -57,6 +124,117 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     });
     if (!auth.ok) return auth.response;
     const actor = auth.actor;
+
+    // Park / update a tenant-scoped DRAFT invoice (no GL posting, no stock deduction)
+    if (action === "SAVE_DRAFT") {
+      const existingDraftId = body.draftId ? String(body.draftId).trim() : null;
+      const projectId = String(body.projectId || "").trim();
+      const subProjectId = body.subProjectId ? String(body.subProjectId).trim() : null;
+      const harvestCycleId = body.harvestCycleId ? String(body.harvestCycleId).trim() : null;
+      const currency = String(body.currency || "YER").toUpperCase();
+      const draftNotes = body.notes ? String(body.notes).trim() : null;
+      const draftOfficerTitle = body.salesOfficerTitle ? String(body.salesOfficerTitle).trim() : actor.userDisplay || "مسؤول المبيعات";
+      const draftBatchLabel = body.dailyBatchLabel ? String(body.dailyBatchLabel).trim() : null;
+      const rawItems = Array.isArray(body.items) ? (body.items as Array<Record<string, unknown>>) : [];
+      const parsedItems = rawItems
+        .map((it) => {
+          const qty = Math.max(0, Number(it.quantity) || 0) || 1;
+          const price = Math.max(0, Number(it.unitPrice) || 0);
+          const total = qty * price;
+          return {
+            description: String(it.description || "صنف زراعي").trim(),
+            quantity: qty,
+            unitPrice: price,
+            netAmount: total,
+            totalAmount: total,
+            itemId: it.itemId ? String(it.itemId).trim() : null,
+            warehouseId: it.warehouseId ? String(it.warehouseId).trim() : null,
+            unitId: it.unitId ? String(it.unitId).trim() : null,
+          };
+        })
+        .filter((it) => it.description.length > 0);
+      const totalAmount = parsedItems.reduce((s, it) => s + it.totalAmount, 0);
+      if (!projectId) {
+        return jsonError("يرجى اختيار المشروع الزراعي / المزرعة لحفظ المسودة", 400);
+      }
+
+      let customerId = String(body.customerId || "").trim();
+      if (!customerId) {
+        const policy = await prisma.$transaction((tx) =>
+          resolveDirectSaleCustomerPolicyTx(tx, {
+            customerName: body.customerName ? String(body.customerName).trim() : null,
+            customerPhone: body.customerPhone ? String(body.customerPhone).trim() : null,
+            isWalkIn: true,
+            totalAmount,
+            paidAmount: totalAmount,
+            paymentMode: "CASH",
+            actor,
+          })
+        );
+        customerId = policy.customer.id;
+      }
+
+      const saved = await prisma.$transaction(async (tx) => {
+        if (existingDraftId) {
+          const found = await tx.salesInvoice.findFirst({ where: { id: existingDraftId, status: "DRAFT" } });
+          if (found) {
+            await tx.salesInvoiceItem.deleteMany({ where: { invoiceId: found.id } });
+            return tx.salesInvoice.update({
+              where: { id: found.id },
+              data: {
+                customerId,
+                projectId,
+                subProjectId,
+                harvestCycleId,
+                dailyBatchLabel: draftBatchLabel,
+                salesOfficerTitle: draftOfficerTitle,
+                currency,
+                currencyCode: currency,
+                subTotal: totalAmount,
+                totalAmount,
+                balanceDue: totalAmount,
+                notes: draftNotes,
+                items: { create: parsedItems },
+              },
+              include: { items: true, customer: true, project: true, harvestCycle: true },
+            });
+          }
+        }
+        const draftNumber = `DRF-${Date.now().toString(36).toUpperCase()}-${Math.floor(10 + Math.random() * 89)}`;
+        return tx.salesInvoice.create({
+          data: {
+            invoiceNumber: draftNumber,
+            status: "DRAFT",
+            customerId,
+            projectId,
+            subProjectId,
+            harvestCycleId,
+            dailyBatchLabel: draftBatchLabel,
+            salesOfficerId: actor.userId || null,
+            salesOfficerTitle: draftOfficerTitle,
+            currency,
+            currencyCode: currency,
+            subTotal: totalAmount,
+            totalAmount,
+            paidAmount: 0,
+            balanceDue: totalAmount,
+            notes: draftNotes,
+            items: { create: parsedItems },
+          },
+          include: { items: true, customer: true, project: true, harvestCycle: true },
+        });
+      });
+
+      return NextResponse.json({
+        success: true,
+        draft: {
+          ...saved,
+          totalAmount: Number(saved.totalAmount),
+          paidAmount: Number(saved.paidAmount),
+          balanceDue: Number(saved.balanceDue),
+        },
+      }, { status: 201 });
+    }
 
     let customerId = String(body.customerId || "").trim();
     const isWalkIn = Boolean(body.isWalkIn);
@@ -367,5 +545,27 @@ export const PATCH = withTenantRoute(async function PATCH(req: NextRequest) {
 
 export const PUT = withTenantRoute(async function PUT(req: NextRequest) {
   return handleInvoiceUpdate(req);
+});
+
+export const DELETE = withTenantRoute(async function DELETE(req: NextRequest) {
+  try {
+    const auth = await authorizeApiAction({}, req, { moduleId: "sales", action: "delete" });
+    if (!auth.ok) return auth.response;
+    const id = new URL(req.url).searchParams.get("id") || "";
+    if (!id) return jsonError("معرف المسودة مطلوب", 400);
+    const existing = await prisma.salesInvoice.findFirst({ where: { id } });
+    if (!existing) return jsonError("المسودة غير موجودة", 404);
+    if (existing.status !== "DRAFT") {
+      return jsonError("لا يمكن حذف فاتورة مرحلة؛ يُسمح بحذف المسودات فقط", 400);
+    }
+    await prisma.$transaction(async (tx) => {
+      await tx.salesInvoiceItem.deleteMany({ where: { invoiceId: id } });
+      await tx.salesInvoice.delete({ where: { id } });
+    });
+    return NextResponse.json({ success: true, deletedId: id });
+  } catch (error) {
+    console.error("DELETE /api/sales/invoices error:", error);
+    return jsonError("تعذر حذف المسودة", 500);
+  }
 });
 

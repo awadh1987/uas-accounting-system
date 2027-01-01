@@ -26,6 +26,7 @@ import { ActionOverflowMenu } from "@/components/ActionOverflowMenu";
 import { useConfirmAction } from "@/components/ui/useConfirmAction";
 import { makeClientIdempotencyKey } from "@/lib/idempotencyKey";
 import { TenantClientPortalAdminPanel } from "@/components/portal-admin/TenantClientPortalAdminPanel";
+import { DirectSalesInvoiceComposer } from "@/components/sales/DirectSalesInvoiceComposer";
 import { UasDateInput } from "@/components/UasDateInput";
 import { PhoneContactInput } from "@/components/PhoneContactInput";
 import {
@@ -173,7 +174,7 @@ export function SalesTab({
       : selectedGradePreset;
 
   const [costCenterId, setCostCenterId] = useState("");
-  const [salesSubView, setSalesSubView] = useState<"sales" | "portal">("sales");
+  const [salesSubView, setSalesSubView] = useState<"sales" | "composer" | "portal">("sales");
 
   // Filters
   const [filterProject, setFilterProject] = useState("ALL");
@@ -297,38 +298,8 @@ export function SalesTab({
 
   function openCreateDrawer() {
     setEditingId(null);
-    const defProj = projects[0];
-    setProjectId(defProj?.id || "");
-    setSubProjectId("");
-    setHarvest(defProj?.harvests[0] || "");
-
-    const year = new Date().getFullYear();
-    const nextSeq = `SO-${year}-${String(sales.length + 1).padStart(4, "0")}`;
-    setSequenceNumber(nextSeq);
-    setDailyBatchLabel("");
-    setBatch(nextSeq);
-
-    const defaultTitle = currentUser?.name
-      ? `${currentUser.name} (${currentUser.role || "مسؤول"})`
-      : "مسؤول المبيعات";
-    setSalesOfficerId(currentUser?.id || "");
-    setSalesOfficerTitle(defaultTitle);
-
-    setRevenueAccountCode("411101");
-    setCustomRevenueAccount(undefined);
-    setTreasuryAccountId(treasuryAccounts[0]?.id || "t1");
-
-    setSelectedGradePreset("رقم 1");
-    setCustomGradeText("");
-    setCustomer("");
-    setPhone("");
-    setBundles("");
-    setPrice("");
-    setCredit("");
-    setDate(new Date().toISOString().slice(0, 10));
-    setVoucherNo(`RV-${Math.floor(100 + Math.random() * 900)}`);
-    setNotes("");
-    setDrawerOpen(true);
+    setDrawerOpen(false);
+    setSalesSubView("composer");
   }
 
   function openEditDrawer(s: UasSaleTransaction) {
@@ -533,8 +504,23 @@ export function SalesTab({
             }`}
           >
             <TrendingUp className="w-3.5 h-3.5" />
-            <span>فواتير المبيعات</span>
+            <span>سجل فواتير المبيعات</span>
           </button>
+          {!readOnly && (
+            <button
+              type="button"
+              data-testid="sales-subview-composer"
+              onClick={() => setSalesSubView("composer")}
+              className={`px-3.5 py-2 rounded-xl transition inline-flex items-center gap-1.5 ${
+                salesSubView === "composer"
+                  ? "accent-bg shadow-sm"
+                  : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+              }`}
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>بيع جديد / فاتورة مباشر</span>
+            </button>
+          )}
           <button
             type="button"
             data-testid="sales-subview-portal"
@@ -560,7 +546,20 @@ export function SalesTab({
         )}
       </div>
 
-      {salesSubView === "portal" ? (
+      {salesSubView === "composer" ? (
+        <DirectSalesInvoiceComposer
+          projects={projects}
+          sales={sales}
+          inventoryBatches={inventoryBatches}
+          treasuryAccounts={treasuryAccounts}
+          currentUser={currentUser}
+          enterpriseProfile={enterpriseProfile}
+          readOnly={readOnly}
+          canEditDate={canEditDate}
+          onRefreshState={onRefreshState}
+          onToast={onToast}
+        />
+      ) : salesSubView === "portal" ? (
         <div data-testid="sales-embedded-client-portal" className="card-surface rounded-2xl p-5 border border-slate-200 dark:border-slate-800">
           <TenantClientPortalAdminPanel
             initialSection="requests"
@@ -768,10 +767,10 @@ export function SalesTab({
         }}
         title={
           editingId
-            ? `تعديل عملية البيع (${sequenceNumber || batch})`
-            : "تسجيل عملية بيع فورية متعددة المسؤولين (Concurrent Sale)"
+            ? `تعديل عملية بيع مسجلة (${sequenceNumber || batch}) / Edit Sale Transaction`
+            : "تعديل عملية بيع مسجلة / Edit Sale Transaction"
         }
-        subtitle="دعم العمليات المفتوحة، الترقيم التسلسلي الآلي، واختيار الحساب الإيرادي والخزينة"
+        subtitle="تعديل بيانات عملية بيع مرحلة مسبقاً (لإنشاء بيع جديد أو متعدد الأصناف استخدم: بيع جديد / فاتورة مباشر)"
       >
         <form onSubmit={handleSubmit} className="space-y-3.5 text-xs">
           {/* Multi-Officer Shift & Sequence Banner */}

@@ -60,6 +60,7 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
         where: {
           ...(scopedProject ? { projectId: scopedProject } : {}),
           ...(scopedSub ? { subProjectId: scopedSub } : {}),
+          status: { notIn: ["DRAFT", "VOIDED"] },
           balanceDue: { gt: 0 },
         },
         select: { balanceDue: true, dueDate: true, date: true },

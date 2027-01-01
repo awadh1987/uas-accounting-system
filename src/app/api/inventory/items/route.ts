@@ -35,6 +35,7 @@ import {
   SectorIsolationError,
 } from "@/lib/agriculture/agriSectorEngine";
 import { getActiveTenantSectorConfig } from "@/lib/agriculture/sectorWorkspaceServer";
+import { searchTenantCatalogTypeahead } from "@/lib/catalog/catalogSearchEngine";
 
 export const dynamic = "force-dynamic";
 
@@ -59,6 +60,28 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
 
     if (sectorFilter && isAgricultureSectorCode(sectorFilter) && sectorCfg.strictSectorIsolation) {
       assertInternalSectorAccess(sectorCfg.scope, sectorFilter, "inventory_items:GET");
+    }
+
+    const mode = (req.nextUrl.searchParams.get("mode") || "").trim().toLowerCase();
+    if (mode === "typeahead") {
+      const q = req.nextUrl.searchParams.get("q") || "";
+      const warehouseId = req.nextUrl.searchParams.get("warehouseId") || null;
+      const limit = Number.parseInt(req.nextUrl.searchParams.get("limit") || "20", 10);
+      const typeaheadSector: "COMMERCIAL" | "HARVEST" | null =
+        sectorFilter === "COMMERCIAL"
+          ? "COMMERCIAL"
+          : sectorFilter === "HARVEST"
+            ? "HARVEST"
+            : null;
+      const result = await searchTenantCatalogTypeahead({
+        query: q,
+        warehouseId,
+        sectorType: typeaheadSector,
+        includeOutOfStock: req.nextUrl.searchParams.get("includeOutOfStock") !== "0",
+        allowEmptyQuery: req.nextUrl.searchParams.get("allowEmpty") === "1",
+        limit: Number.isFinite(limit) && limit > 0 ? Math.min(limit, 50) : 20,
+      });
+      return NextResponse.json(result);
     }
 
     let sectorWhere: Prisma.InventoryItemWhereInput | undefined;
