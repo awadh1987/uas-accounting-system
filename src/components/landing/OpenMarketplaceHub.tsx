@@ -427,17 +427,17 @@ export function OpenMarketplaceHub({
                   <span>{isAr ? "السوق الزراعي المفتوح" : "Open Agricultural & Qat Marketplace"}</span>
                 </div>
                 <h3 dir="auto" className="text-xl sm:text-2xl font-black">
-                  {isAr ? "دليل التجار والمنشآت المسجلة" : "Registered Merchants & Storefronts"}
+                  {isAr ? "دليل المزارع ووكالات القات المعتمدة" : "Verified Farms & Qat Agencies"}
                 </h3>
                 <p dir="auto" className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                   {isAr
-                    ? "تصفح المنشآت النشطة، قارن الأصناف عبر جميع التجار، أو ادخل مباشرة إلى بوابة كل منشأة"
-                    : "Browse active merchants, filter live products across storefronts, or open any tenant workspace directly"}
+                    ? "اكتشف عروض القطفات والمحاصيل الطازجة من جميع الوكالات والمزارع المعتمدة"
+                    : "Discover fresh harvest lots and daily qat offers from all verified farms and agencies"}
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2 shrink-0">
                 <span className="px-3 py-1 rounded-full accent-badge text-[11px] font-black">
-                  {effectiveMerchants.length} {isAr ? "تاجر نشط" : "Active Merchants"}
+                  {effectiveMerchants.length} {isAr ? "وكالة نشطة" : "Active Agencies"}
                 </span>
                 {b2bBuyerSlug && (
                   <button
@@ -453,7 +453,7 @@ export function OpenMarketplaceHub({
                     }`}
                   >
                     <Briefcase className="w-3.5 h-3.5" />
-                    <span>{isAr ? "وضع المشتري (B2B)" : "B2B Buyer Mode"}</span>
+                    <span>{isAr ? "طلبات التوريد B2B" : "B2B Supply Orders"}</span>
                   </button>
                 )}
                 <button
@@ -465,7 +465,7 @@ export function OpenMarketplaceHub({
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-black transition"
                 >
                   <ClipboardList className="w-3.5 h-3.5 text-emerald-600" />
-                  <span>{isAr ? "طلباتي لدى التجار" : "My Orders"}</span>
+                  <span>{isAr ? "طلباتي لدى الوكالات" : "My Orders"}</span>
                 </button>
                 <button
                   type="button"
@@ -477,7 +477,7 @@ export function OpenMarketplaceHub({
                   className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black shadow-sm transition"
                 >
                   <ShoppingCart className="w-3.5 h-3.5" />
-                  <span>{isAr ? "سلة السوق" : "Marketplace Cart"}</span>
+                  <span>{isAr ? "سلة السوق الزراعي" : "Marketplace Cart"}</span>
                   <span className="px-1.5 py-0.5 rounded-full bg-white/20 text-[10px]">
                     {totalCartUnits}
                   </span>
@@ -642,7 +642,7 @@ export function OpenMarketplaceHub({
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
             <h3 dir="auto" className="text-xl sm:text-2xl font-black">
-              {isAr ? "كتالوج الأصناف الموحد عبر التجار" : "Live Cross-Merchant Product Catalog"}
+              {isAr ? "كتالوج القطفات والأصناف عبر الوكالات والمزارع" : "Live Harvest Catalog Across Farms & Agencies"}
             </h3>
             <p dir="auto" className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
               {isAr
@@ -687,7 +687,7 @@ export function OpenMarketplaceHub({
                 className="w-full px-3.5 py-2.5 rounded-xl text-xs font-bold bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 focus:outline-none focus:border-emerald-500"
               >
                 <option value="">
-                  {isAr ? "جميع التجار المسجلين" : "All Registered Merchants"}
+                  {isAr ? "جميع المزارع والوكالات" : "All Farms & Agencies"}
                 </option>
                 {effectiveMerchants.map((m) => (
                   <option key={m.slug} value={m.slug}>

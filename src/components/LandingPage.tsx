@@ -19,6 +19,7 @@ import {
   QrCode,
   Search,
   ShieldCheck,
+  ShoppingBag,
   Sparkles,
   TrendingUp,
   UserPlus,
@@ -31,7 +32,12 @@ import { getApiBaseUrl } from "@/lib/apiClient";
 import { resolveEffectiveTagline } from "@/lib/branding";
 import { fmtNum } from "@/lib/formulas";
 import { openExternalOrWhatsApp } from "@/lib/nativeBridge";
-import { extractSubdomainSlugFromHost } from "@/lib/tenant/tenantSlug";
+import {
+  buildMarketplaceHubUrl,
+  buildTenantMarketplaceUrl,
+  extractSubdomainSlugFromHost,
+} from "@/lib/tenant/tenantSlug";
+import { OpenMarketplaceHub } from "@/components/landing/OpenMarketplaceHub";
 import type { LanguageCode, TabId, ThemeName, UasBootstrapState, UasUser } from "@/types/uas";
 import { SubscriptionSignup } from "@/components/SubscriptionSignup";
 import { MotionModeToggle, SlideIn, Tilt3DCard, type SlideDirection } from "@/components/SlideMotion";
@@ -385,6 +391,19 @@ export function LandingPage({
               </>
             )}
 
+            <a
+              href={
+                isTenantBranded && activeTenantSlug
+                  ? buildTenantMarketplaceUrl(activeTenantSlug, "qat.world")
+                  : buildMarketplaceHubUrl("qat.world")
+              }
+              data-testid="landing-nav-marketplace-cta"
+              className="shrink-0 whitespace-nowrap px-3 py-2 rounded-xl border border-amber-500/50 bg-amber-50 dark:bg-amber-950/35 text-amber-800 dark:text-amber-200 text-xs font-extrabold flex items-center gap-1.5 hover:bg-amber-100 dark:hover:bg-amber-950/60 transition"
+            >
+              <ShoppingBag className="w-3.5 h-3.5 shrink-0" />
+              <span>{isAr ? "السوق الزراعي" : "Agri Market"}</span>
+            </a>
+
             <MotionModeToggle lang={lang} />
 
             <button
@@ -440,6 +459,46 @@ export function LandingPage({
                   : profile?.heroSubtitleEn ||
                   "Integrated double-entry general ledger connecting projects, supply chains, treasury, and partners with immutable audit trails and real-time financial statements."}
               </p>
+            </SlideIn>
+
+            {/* Primary Public Hero CTAs */}
+            <SlideIn direction="blur-rise" immediate delayMs={240} durationMs={640}>
+              <div className="flex flex-wrap items-center gap-3 pt-1" data-testid="landing-hero-ctas">
+                <a
+                  href={
+                    isTenantBranded && activeTenantSlug
+                      ? buildTenantMarketplaceUrl(activeTenantSlug, "qat.world")
+                      : buildMarketplaceHubUrl("qat.world")
+                  }
+                  data-testid="hero-marketplace-cta"
+                  className="px-5 py-3 rounded-2xl accent-bg text-xs sm:text-sm font-black shadow-md hover:opacity-95 transition inline-flex items-center gap-2"
+                >
+                  <ShoppingBag className="w-4 h-4 shrink-0" />
+                  <span>
+                    {isTenantBranded
+                      ? isAr
+                        ? "تصفح متجر الوكالة المباشر"
+                        : "Visit Agency Storefront"
+                      : isAr
+                        ? "تصفح السوق الزراعي المباشر"
+                        : "Browse Live Agri Market"}
+                  </span>
+                </a>
+                {!isTenantBranded && (
+                  <a
+                    href="#subscribe"
+                    data-testid="hero-free-trial-cta"
+                    className="px-5 py-3 rounded-2xl border border-amber-500/45 bg-amber-50/85 dark:bg-amber-950/35 text-amber-800 dark:text-amber-200 text-xs sm:text-sm font-extrabold hover:bg-amber-100 dark:hover:bg-amber-950/60 transition inline-flex items-center gap-2"
+                  >
+                    <TrendingUp className="w-4 h-4 shrink-0" />
+                    <span>
+                      {isAr
+                        ? "ابدأ التجربة المجانية (30 يوماً)"
+                        : "Start Free 30-Day Trial"}
+                    </span>
+                  </a>
+                )}
+              </div>
             </SlideIn>
 
             {welcomeNotice && (
@@ -816,6 +875,22 @@ export function LandingPage({
               );
             })()}
           </section>
+        )}
+
+        {/* Open Agricultural & Qat Marketplace Hub (Apex qat.world) */}
+        {!isTenantBranded && (
+          <div id="marketplace" className="pb-10">
+            <OpenMarketplaceHub
+              isAr={isAr}
+              displayRootDomain="qat.world"
+              fallbackTenants={activeTenants.map((t) => ({
+                slug: t.slug,
+                nameAr: t.nameAr,
+                nameEn: t.nameEn,
+                tenantUrl: t.tenantUrl,
+              }))}
+            />
+          </div>
         )}
 
         {/* Active UAS Tenants Directory (Root apex qat.world only — placed directly above UAS Architecture) */}
