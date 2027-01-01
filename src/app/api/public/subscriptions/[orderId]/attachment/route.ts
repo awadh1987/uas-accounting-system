@@ -32,10 +32,20 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ orderId: s
     if (rateLimited(`att:${clientIp(req)}`, 30, 60 * 60 * 1000)) {
       return billingJson({ success: false, error: "Too many requests", code: "RATE_LIMITED" }, 429);
     }
-    const { file, fields } = await readUpload(req);
-    if (!verifyOrderAccessToken(orderId, fields.token)) {
+    const MAX_ATTACHMENT_REQUEST_BYTES = 10 * 1024 * 1024;
+    const contentLengthHeader = req.headers.get("content-length");
+    if (contentLengthHeader) {
+      const contentLength = Number(contentLengthHeader);
+      if (Number.isFinite(contentLength) && contentLength > MAX_ATTACHMENT_REQUEST_BYTES) {
+        return billingJson({ success: false, error: "Attachment payload too large", code: "PAYLOAD_TOO_LARGE" }, 413);
+      }
+    }
+    const headerOrQueryToken =
+      req.headers.get("x-order-token") || req.nextUrl.searchParams.get("token") || "";
+    if (!verifyOrderAccessToken(orderId, headerOrQueryToken)) {
       return billingJson({ success: false, error: "Invalid order token" }, 403);
     }
+    const { file, fields } = await readUpload(req);
     if (!file) return billingJson({ success: false, error: "file is required", code: "FILE_REQUIRED" }, 400);
     const order = await getSubscriptionOrder(orderId);
     if (!order) return billingJson({ success: false, error: "Order not found" }, 404);

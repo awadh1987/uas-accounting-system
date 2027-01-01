@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma, withTenantRoute } from "@/lib/prisma";
 import { corsOptionsResponse, jsonError } from "@/lib/apiHelpers";
 import { ensurePortalSchemaReady } from "@/lib/clientPortal/ensurePortalSchema";
-import { resolveRequestTenantScope } from "@/lib/clientPortal/clientAuth";
+import { resolveAuthenticatedClient, resolveRequestTenantScope } from "@/lib/clientPortal/clientAuth";
 import { computeClientCatalogBoardStats, listPublishedClientCatalogBoard } from "@/lib/clientPortal/catalogBoard";
 import { getTenantFormConfig } from "@/lib/clientPortal/portalConfig";
 import { resolveEffectiveBrandInfo } from "@/lib/branding";
@@ -26,6 +26,13 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
   try {
     await ensurePortalSchemaReady();
     const scope = resolveRequestTenantScope(req);
+    const authClient = await resolveAuthenticatedClient(req).catch(() => null);
+    const portalAccount = authClient && "account" in authClient ? authClient.account : null;
+    const canUseWholesalePricing = Boolean(
+      portalAccount &&
+      ["ACTIVE", "APPROVED"].includes(String(portalAccount.status || "").toUpperCase()) &&
+      String(portalAccount.clientType || "").toUpperCase() === "WHOLESALE"
+    );
     const [formConfig, profile, catalogItemsRaw, publishedBoard, sectorCfg] = await Promise.all([
       getTenantFormConfig(),
       prisma.enterpriseProfile.findUnique({ where: { id: "default" } }).catch(() => null),
@@ -69,6 +76,7 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     return NextResponse.json({
       success: true,
       tenantSlug: scope.tenantSlug,
+      pricingTier: canUseWholesalePricing ? "WHOLESALE" : "RETAIL",
       enabledSectors: sectorCfg.enabledSectors,
       primarySector: sectorCfg.primarySector,
       isSpecializedSingleSector: sectorCfg.scope.isSpecializedSingleSector,
@@ -82,7 +90,9 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
       boardItems: filteredBoardItems,
       boardStats: computeClientCatalogBoardStats(filteredBoardItems),
       items: catalogItems.map((it) => {
-        const basePrice = Number(it.wholesalePrice || it.retailPrice || 0);
+        const retail = Number(it.retailPrice || 0);
+        const wholesale = Number(it.wholesalePrice || 0);
+        const basePrice = canUseWholesalePricing ? wholesale || retail : retail;
         const unitPrices: Record<string, number> = {};
         if (it.baseUnit?.code && basePrice > 0) {
           unitPrices[it.baseUnit.code.toUpperCase()] = basePrice;

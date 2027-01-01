@@ -285,10 +285,13 @@ export async function registerClientPortalAccount(params: {
   }
 
   const formCfg = await getTenantFormConfig();
-  const autoApprove = formCfg.approvalPolicy === "AUTO";
   const passwordHash = preHashedPassword || hashPassword(rawPassword);
   const tradeName = params.tradeName?.trim() || null;
-  const clientType = String(params.clientType || "DIRECT_CLIENT").trim().toUpperCase();
+  const rawClientType = String(params.clientType || "RETAIL").trim().toUpperCase();
+  const clientType =
+    rawClientType === "WHOLESALE" || rawClientType === "RETAIL" ? rawClientType : "RETAIL";
+  // Wholesale self-registrations must always undergo manual approval before unlocking wholesale pricing.
+  const autoApprove = formCfg.approvalPolicy === "AUTO" && clientType !== "WHOLESALE";
   const customClientType = params.customClientType?.trim() || null;
   const preferredPickup = String(params.preferredPickup || "السوق").trim() || "السوق";
   const customFieldsJson = JSON.stringify(params.customFields || {});
@@ -619,7 +622,7 @@ export async function authenticateClientPortalAccount(params: {
 
   async function prepareValidatedRequestLines(
     rawLines: RawClientRequestLineInput[],
-    opts?: { allowProposedPrice?: boolean; allowedLineIds?: Set<string> }
+    opts?: { allowProposedPrice?: boolean; allowedLineIds?: Set<string>; isWholesaleApproved?: boolean }
   ) {
     if (!Array.isArray(rawLines) || rawLines.length === 0) {
       throw new Error("يرجى إضافة صنف واحد على الأقل للطلب");
@@ -706,7 +709,9 @@ export async function authenticateClientPortalAccount(params: {
         });
         if (catItem) {
           itemTitle = itemTitle || catItem.nameAr;
-          const basePrice = Number(catItem.wholesalePrice || catItem.retailPrice || 0);
+          const retail = Number(catItem.retailPrice || 0);
+          const wholesale = Number(catItem.wholesalePrice || 0);
+          const basePrice = opts?.isWholesaleApproved ? wholesale || retail : retail;
           unitPrice = basePrice;
           const conv = catItem.conversions.find((c) => c.unit?.code?.toUpperCase() === unitCode);
           if (conv && Number(conv.sellPrice || 0) > 0) {
@@ -721,17 +726,10 @@ export async function authenticateClientPortalAccount(params: {
 
       if (opts?.allowProposedPrice && rawPricePresent && Number(raw.unitPrice) > 0) {
         unitPrice = round4(Number(raw.unitPrice));
-      } else if (!boardItem) {
-        if (unitPrice <= 0 && unitOption?.defaultUnitPrice && Number(unitOption.defaultUnitPrice) > 0) {
-          unitPrice = round4(Number(unitOption.defaultUnitPrice));
-        }
-        if (unitPrice <= 0 && raw.unitPrice !== undefined && raw.unitPrice !== null) {
-          const candidatePrice = Number(raw.unitPrice);
-          if (Number.isFinite(candidatePrice) && candidatePrice > 0) {
-            unitPrice = round4(candidatePrice);
-          }
-        }
+      } else if (!boardItem && !itemId && unitPrice <= 0 && unitOption?.defaultUnitPrice && Number(unitOption.defaultUnitPrice) > 0) {
+        unitPrice = round4(Number(unitOption.defaultUnitPrice));
       }
+      // Standard catalog orders never accept arbitrary client-supplied unitPrice; unpriced items stay 0 (pending quote).
 
       if (!itemTitle) {
         throw new Error(`يرجى تحديد اسم الصنف في السطر ${i + 1}`);
@@ -814,8 +812,13 @@ export async function authenticateClientPortalAccount(params: {
       throw new Error("يرجى تحديد موقع الاستلام (أو كتابة الموقع عند اختيار أخرى)");
     }
 
+    const isWholesaleApproved =
+      ["ACTIVE", "APPROVED"].includes(String(account.status || "").toUpperCase()) &&
+      String(account.clientType || "").toUpperCase() === "WHOLESALE";
+
     const preparedLines = await prepareValidatedRequestLines(params.lines, {
       allowProposedPrice: submissionType === "client_goods_registration",
+      isWholesaleApproved,
     });
 
     const totalEstimated = preparedLines.reduce((s, l) => dAdd(s, l.lineTotal, 4), 0);
@@ -950,9 +953,13 @@ export async function authenticateClientPortalAccount(params: {
     }
 
     const allowedLineIds = new Set(existing.lines.map((l) => l.id));
+    const isWholesaleApproved =
+      ["ACTIVE", "APPROVED"].includes(String(existing.clientAccount.status || "").toUpperCase()) &&
+      String(existing.clientAccount.clientType || "").toUpperCase() === "WHOLESALE";
     const preparedLines = await prepareValidatedRequestLines(params.lines, {
-      allowProposedPrice: true,
+      allowProposedPrice: existing.submissionType === "client_goods_registration",
       allowedLineIds,
+      isWholesaleApproved,
     });
     const totalEstimated = round4(preparedLines.reduce((s, l) => dAdd(s, l.lineTotal, 4), 0));
     const nextPickupType =

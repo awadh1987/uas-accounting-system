@@ -421,6 +421,13 @@ export async function createSubscriptionOrder(
     const orders = readOrders();
     const existing = orders.find((o) => o.idempotencyKey === key);
     if (existing) {
+      if (String(existing.contactEmail || "").trim().toLowerCase() !== contactEmail) {
+        throw new SubscriptionError(
+          "Idempotency key is already bound to a different contact email",
+          "IDEMPOTENCY_EMAIL_MISMATCH",
+          409
+        );
+      }
       return { order: existing, accessToken: computeOrderAccessToken(existing.id), created: false };
     }
 

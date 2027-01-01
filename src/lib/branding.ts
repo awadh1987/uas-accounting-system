@@ -138,6 +138,7 @@ export interface EffectiveBrandInfo {
   customFaviconUrl: string | null;
   effectiveLogoUrl: string;
   effectiveFaviconUrl: string;
+  effectiveBrandColor: string;
   derivedFaviconFromLogo: boolean;
   tabTitleEn: string;
   taglineAr: string;
@@ -193,6 +194,9 @@ export function resolveEffectiveBrandInfo(
 
   const tabTitleEn = buildEnglishTabTitle(profile, effectiveSlug);
 
+  const rawColor = String(profile?.brandColor || "").trim();
+  const effectiveBrandColor = /^#[0-9a-fA-F]{6}$/.test(rawColor) ? rawColor : "#059669";
+
   return {
     hasCustomLogo,
     hasCustomFavicon,
@@ -201,6 +205,7 @@ export function resolveEffectiveBrandInfo(
     customFaviconUrl,
     effectiveLogoUrl,
     effectiveFaviconUrl,
+    effectiveBrandColor,
     derivedFaviconFromLogo,
     tabTitleEn,
     taglineAr: resolveEffectiveTagline(profile, "ar"),

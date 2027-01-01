@@ -14,7 +14,7 @@ import {
   reduceProcessing,
   type ProcessingLabel,
 } from "@/lib/processing/processingOverlayCore";
-import { TradingYeProcessingOverlay } from "./TradingYeProcessingOverlay";
+import { UasProcessingOverlay } from "./UasProcessingOverlay";
 
 export interface ProcessingApi {
   /** Starts a task; returns an idempotent `end` function. Auto-ends after the failsafe timeout. */
@@ -152,7 +152,7 @@ export function ProcessingOverlayProvider({ children }: { children: React.ReactN
   return (
     <ProcessingContext.Provider value={api}>
       {children}
-      <TradingYeProcessingOverlay phase={state.phase} label={state.label ?? DEFAULT_PROCESSING_LABEL} reducedMotion={reduced} />
+      <UasProcessingOverlay phase={state.phase} label={state.label ?? DEFAULT_PROCESSING_LABEL} reducedMotion={reduced} />
     </ProcessingContext.Provider>
   );
 }

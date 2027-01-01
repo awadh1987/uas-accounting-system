@@ -172,6 +172,12 @@ async function handleUpdateBranding(req: NextRequest) {
       deleteTenantBrandAssetFile(tenantKey, "logo");
     }
 
+    const rawColorInput = strOpt("brandColor") || strOpt("primaryColor");
+    const validatedBrandColor =
+      rawColorInput && /^#[0-9a-fA-F]{6}$/.test(rawColorInput.trim())
+        ? rawColorInput.trim()
+        : undefined;
+
     const updateData = {
       isConfigured: true,
       ...(strOpt("legalNameAr") ? { legalNameAr: strOpt("legalNameAr") } : {}),
@@ -188,7 +194,7 @@ async function handleUpdateBranding(req: NextRequest) {
       ...(resolvedFaviconUrl !== undefined ? { faviconUrl: resolvedFaviconUrl } : {}),
       ...(strOpt("taglineAr") !== undefined ? { taglineAr: strOpt("taglineAr") } : {}),
       ...(strOpt("taglineEn") !== undefined ? { taglineEn: strOpt("taglineEn") } : {}),
-      ...(strOpt("brandColor") ? { brandColor: strOpt("brandColor") } : {}),
+      ...(validatedBrandColor ? { brandColor: validatedBrandColor } : {}),
       ...(boolOpt("showUasLogo") !== undefined ? { showUasLogo: boolOpt("showUasLogo") } : {}),
       ...(strOpt("uasLogoStyle") ? { uasLogoStyle: strOpt("uasLogoStyle") } : {}),
       ...(nullableStrOpt("uasLogoCustomUrl") !== undefined
@@ -243,7 +249,7 @@ async function handleUpdateBranding(req: NextRequest) {
           legalNameEn:
             strOpt("legalNameEn") || "Enterprise Name",
           currencyCode: strOpt("currencyCode") || "YER",
-          brandColor: strOpt("brandColor") || "#059669",
+          brandColor: validatedBrandColor || "#059669",
           ...updateData,
         },
       });

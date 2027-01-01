@@ -3,6 +3,7 @@ import { computeNetOperatingProfit } from "@/lib/formulas";
 import { reconcileHarvestInventory } from "@/lib/harvestReconciliation";
 import { exportOrShareBinaryFile } from "@/lib/nativeBridge";
 import { sanitizeSpreadsheetRows } from "@/lib/security/csvFormulaGuard";
+import { safeReadSpreadsheetWorkbook, sanitizeSpreadsheetRow } from "@/lib/security/safeSpreadsheetParse";
 import {
   getActiveClientExportActor,
   resolveExportSignature,
@@ -778,11 +779,11 @@ export function parseExcelImport<T = Record<string, unknown>>(
   moduleName?: string
 ): T[] {
   if (moduleName === "__validate_only__" && fileBuffer.byteLength === 0) return [];
-  const wb = XLSX.read(fileBuffer, { type: "array" });
+  const wb = safeReadSpreadsheetWorkbook(fileBuffer);
   const sheetName = wb.SheetNames[0];
   if (!sheetName) return [];
   const ws = wb.Sheets[sheetName];
   const rawRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(ws, { defval: "" });
-  return rawRows.map((r) => normalizeExcelRow(r) as T);
+  return rawRows.slice(0, 5000).map((r) => normalizeExcelRow(sanitizeSpreadsheetRow(r)) as T);
 }
 

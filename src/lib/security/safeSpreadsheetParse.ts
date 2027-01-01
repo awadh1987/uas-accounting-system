@@ -10,10 +10,18 @@ import * as XLSX from "xlsx";
  *   max 50 columns, and max 2,000 chars per cell.
  */
 const MAX_SPREADSHEET_BYTES = 2 * 1024 * 1024;
+const MAX_SHEETS = 10;
 const MAX_ROWS = 5000;
 const MAX_COLS = 50;
 const MAX_CELL_CHARS = 2000;
 const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+function containsXmlEntityDeclaration(bytes: Uint8Array): boolean {
+  const sample = Buffer.from(bytes.subarray(0, Math.min(bytes.length, 4096)))
+    .toString("latin1")
+    .toUpperCase();
+  return sample.includes("<!ENTITY") || sample.includes("<!DOCTYPE");
+}
 
 function isAllowedSpreadsheetBytes(bytes: Uint8Array): boolean {
   if (bytes.length < 4) return false;
@@ -61,7 +69,10 @@ export function safeReadSpreadsheetWorkbook(input: Uint8Array | ArrayBuffer): XL
   if (!isAllowedSpreadsheetBytes(bytes)) {
     throw new Error("SPREADSHEET_INVALID_FORMAT: Unsupported or corrupted spreadsheet file.");
   }
-  return XLSX.read(bytes, {
+  if (containsXmlEntityDeclaration(bytes)) {
+    throw new Error("SPREADSHEET_XXE_REJECTED: XML DTD/ENTITY declarations are not permitted.");
+  }
+  const wb = XLSX.read(bytes, {
     type: "array",
     cellFormula: false,
     cellHTML: false,
@@ -70,6 +81,10 @@ export function safeReadSpreadsheetWorkbook(input: Uint8Array | ArrayBuffer): XL
     dense: true,
     sheetRows: MAX_ROWS + 1,
   });
+  if (wb.SheetNames.length > MAX_SHEETS) {
+    throw new Error(`SPREADSHEET_TOO_MANY_SHEETS: Max allowed sheets is ${MAX_SHEETS}.`);
+  }
+  return wb;
 }
 
 export function safeParseSpreadsheetRows(

@@ -1,5 +1,5 @@
 /**
- * Pure state machine + timing constants for the branded trading-ye processing overlay.
+ * Pure state machine + timing constants for the branded UAS processing overlay.
  * No React / DOM imports so the behaviour is unit-testable in Node.
  */
 

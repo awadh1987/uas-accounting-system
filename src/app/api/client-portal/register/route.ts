@@ -22,6 +22,16 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     await ensurePortalSchemaReady(scope.tenantSlug);
     const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
 
+    const rawPassword = String(body.password || "");
+    if (rawPassword.length < 8) {
+      return jsonError("يرجى تعيين كلمة مرور من 8 أحرف/أرقام على الأقل", 400);
+    }
+
+    const rawClientType = body.clientType ? String(body.clientType).trim().toUpperCase() : "RETAIL";
+    if (rawClientType !== "RETAIL" && rawClientType !== "WHOLESALE") {
+      return jsonError("نوع الحساب غير مسموح به للتسجيل الذاتي (RETAIL أو WHOLESALE فقط)", 400);
+    }
+
     const portalUrl = `${resolveTenantCloudUrl(scope.tenantSlug)}/portal`;
 
     const account = await registerClientPortalAccount({
@@ -29,8 +39,8 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       tradeName: body.tradeName ? String(body.tradeName) : undefined,
       phone: String(body.phone || ""),
       email: String(body.email || ""),
-      password: String(body.password || ""),
-      clientType: body.clientType ? String(body.clientType) : undefined,
+      password: rawPassword,
+      clientType: rawClientType,
       customClientType: body.customClientType ? String(body.customClientType) : undefined,
       preferredPickup: body.preferredPickup ? String(body.preferredPickup) : undefined,
       customFields:

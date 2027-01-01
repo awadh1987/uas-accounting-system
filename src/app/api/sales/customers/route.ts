@@ -228,7 +228,7 @@ async function handleUpdateCustomer(req: NextRequest) {
       return updated;
     });
 
-    return NextResponse.json({ customer });
+    return NextResponse.json({ success: true, customer });
   } catch (error) {
     console.error("PATCH /api/sales/customers error:", error);
     return jsonError("تعذر تحديث بيانات العميل", 500);
