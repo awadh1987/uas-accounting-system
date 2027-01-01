@@ -3802,7 +3802,7 @@ export function UasAiCopilot({
                                   </span>
                                 </div>
                                 <div>
-                                  <span className="text-slate-400">{isAr ? "الحسابات (الجيل 6):" : "Gen-6 Accounts:"}</span>{" "}
+                                  <span className="text-slate-400">{isAr ? "الحسابات التفصيلية:" : "Detailed Accounts:"}</span>{" "}
                                   <span className="font-bold text-emerald-600 dark:text-emerald-400">
                                     {msg.confirmationCard.lines.map((l) => l.accountCode).join(", ")}
                                   </span>

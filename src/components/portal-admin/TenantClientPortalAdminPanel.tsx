@@ -187,6 +187,7 @@ interface TenantClientPortalAdminPanelProps {
   | "whatsapp"
   | "accounts"
   | "settings";
+  mode?: "full_admin" | "sales_desk";
   canManageSettings?: boolean;
   staffSignature?: string;
   onRefreshState?: () => Promise<void>;
@@ -195,6 +196,7 @@ interface TenantClientPortalAdminPanelProps {
 
 export function TenantClientPortalAdminPanel({
   initialSection = "requests",
+  mode = "full_admin",
   canManageSettings = true,
   staffSignature,
   onRefreshState,
@@ -681,14 +683,18 @@ export function TenantClientPortalAdminPanel({
             { id: "requests" as const, label: `طلبات العملاء الواردة (${openRequestsCount})`, Icon: PackageCheck },
             { id: "threads" as const, label: "محادثات الطلبات والمرفقات", Icon: MessageSquare },
             { id: "payments" as const, label: `إيصالات السداد (${pendingPaymentsCount})`, Icon: CreditCard },
-            { id: "catalog" as const, label: "لوحة الأصناف والفرز والأسعار", Icon: Layers },
             { id: "registrations" as const, label: `تسجيلات العملاء (${pendingClientsCount} معلق)`, Icon: UserCheck },
-            { id: "whatsapp" as const, label: `الإشعارات (${pendingWaCount})`, Icon: MessageSquare },
-            { id: "accounts" as const, label: "إدارة حسابات العملاء والقطاعات", Icon: UserCheck },
-            ...(canManageSettings
+            ...(mode === "full_admin"
               ? [
-                { id: "payment_channels" as const, label: "بوابات وحسابات الاستلام", Icon: Wallet },
-                { id: "settings" as const, label: "تخصيص النماذج والإشعارات", Icon: Settings },
+                { id: "catalog" as const, label: "لوحة الأصناف والفرز والأسعار", Icon: Layers },
+                { id: "whatsapp" as const, label: `الإشعارات (${pendingWaCount})`, Icon: MessageSquare },
+                { id: "accounts" as const, label: "إدارة حسابات العملاء والقطاعات", Icon: UserCheck },
+                ...(canManageSettings
+                  ? [
+                    { id: "payment_channels" as const, label: "بوابات وحسابات الاستلام", Icon: Wallet },
+                    { id: "settings" as const, label: "تخصيص النماذج والإشعارات", Icon: Settings },
+                  ]
+                  : []),
               ]
               : []),
           ].map(({ id, label, Icon }) => (

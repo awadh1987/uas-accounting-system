@@ -479,32 +479,11 @@ export function TopCommandBar({
               </div>
 
               {/* Workflows: Team Chat, Approvals & Shared Drafts */}
-              {(onOpenTeamChat || onOpenApprovalsCenter || onOpenDraftsCenter) && (
+              {(onOpenApprovalsCenter || onOpenDraftsCenter) && (
                 <div className="space-y-1.5 pt-2 border-t border-slate-100 dark:border-slate-800">
                   <div className="text-[10px] font-black uppercase tracking-wider text-slate-400 px-1">
-                    {isAr ? "التواصل والاعتمادات والمسودات" : "Collaboration, Approvals & Drafts"}
+                    {isAr ? "الاعتمادات والمسودات" : "Approvals & Drafts"}
                   </div>
-                  {onOpenTeamChat && (
-                    <button
-                      type="button"
-                      data-testid="topbar-utilities-team-chat-btn"
-                      onClick={() => {
-                        setUtilitiesOpen(false);
-                        onOpenTeamChat();
-                      }}
-                      className="w-full px-2.5 py-2 rounded-xl border border-indigo-500/50 bg-indigo-50/80 dark:bg-indigo-950/35 hover:bg-indigo-100/80 text-indigo-800 dark:text-indigo-200 text-[11px] font-extrabold flex items-center justify-between gap-2 transition"
-                    >
-                      <span className="inline-flex items-center gap-1.5 truncate">
-                        <MessageSquare className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
-                        <span className="truncate">
-                          {isAr ? "محادثات الفريق والمرفقات" : "Team Chat & Attachments"}
-                        </span>
-                      </span>
-                      <span className="px-1.5 py-0.5 rounded-full bg-indigo-600 text-white text-[10px] font-black tabular-nums leading-none">
-                        {unreadChatCount}
-                      </span>
-                    </button>
-                  )}
                   {(onOpenApprovalsCenter || onOpenDraftsCenter) && (
                     <div className="grid grid-cols-2 gap-2">
                     {onOpenApprovalsCenter && (

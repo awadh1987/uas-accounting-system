@@ -258,6 +258,67 @@ export function DashboardTab({
         </div>
       )}
 
+      {/* Role-Adaptive Agricultural Quick-Action Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 no-print" data-testid="dashboard-agri-quick-actions">
+        <button
+          type="button"
+          onClick={() => onSwitchTab("projects")}
+          className="card-surface rounded-2xl p-3.5 text-start border border-emerald-500/25 hover:border-emerald-500/60 transition space-y-1"
+        >
+          <div className="text-xs font-black text-emerald-700 dark:text-emerald-300">
+            {lang === "ar" ? "قطفة / فرز جديد" : "New Harvest / Grading"}
+          </div>
+          <div className="text-[11px] text-slate-500">
+            {lang === "ar" ? "إدارة المزارع والقطفات والفرز والفاقد" : "Manage farms, lots & shrinkage"}
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onSwitchTab("sales")}
+          className="card-surface rounded-2xl p-3.5 text-start border border-amber-500/25 hover:border-amber-500/60 transition space-y-1"
+        >
+          <div className="text-xs font-black text-amber-700 dark:text-amber-300">
+            {lang === "ar" ? "فاتورة بيع مباشر" : "Direct Market Sale"}
+          </div>
+          <div className="text-[11px] text-slate-500">
+            {lang === "ar" ? "بيع حضوري نقدي أو آجل (علاقية / ربطة)" : "Walk-in cash or credit sales"}
+          </div>
+        </button>
+
+        {canAccessClientPortal && (
+          <button
+            type="button"
+            onClick={() => (onOpenClientPortal ? onOpenClientPortal() : onSwitchTab("customers"))}
+            className="card-surface rounded-2xl p-3.5 text-start border border-indigo-500/25 hover:border-indigo-500/60 transition space-y-1"
+          >
+            <div className="text-xs font-black text-indigo-700 dark:text-indigo-300">
+              {lang === "ar" ? "بوابة الطلبات والمحادثات" : "Client Portal & Orders"}
+            </div>
+            <div className="text-[11px] text-slate-500">
+              {lang === "ar" ? "متابعة طلبات السوق والعملاء وكشوفاتهم" : "Triage orders, threads & receipts"}
+            </div>
+          </button>
+        )}
+
+        <button
+          type="button"
+          onClick={() => onSwitchTab("reports")}
+          className="card-surface rounded-2xl p-3.5 text-start border border-slate-300 dark:border-slate-700 hover:border-emerald-500/50 transition space-y-1"
+        >
+          <div className="text-xs font-black text-slate-800 dark:text-slate-100">
+            {lang === "ar" ? "مؤشرات الأداء الزراعي والمالي" : "Agri & Financial KPIs"}
+          </div>
+          <div className="text-[11px] text-slate-500">
+            {lang === "ar" ? (
+              <span>توازن الأستاذ العام <bdi dir="ltr">Σ DR = Σ CR</bdi> والتقارير</span>
+            ) : (
+              <span>GL Health <bdi dir="ltr">Σ DR = Σ CR</bdi> & statements</span>
+            )}
+          </div>
+        </button>
+      </div>
+
       {/* Top Action & Export Bar */}
       <div className="card-surface rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
         <div>

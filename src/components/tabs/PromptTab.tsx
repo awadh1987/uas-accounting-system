@@ -3,6 +3,14 @@
 import { masterAgentPromptText } from "@/lib/agentPrompt";
 
 export function PromptTab({ onToast }: { onToast: (msg: string) => void }) {
+  if (process.env.NODE_ENV !== "development") {
+    return (
+      <section className="card-surface rounded-2xl p-6 text-center text-xs font-bold text-slate-500">
+        هذه الأداة متاحة في بيئة التطوير فقط.
+      </section>
+    );
+  }
+
   async function copyPrompt() {
     try {
       await navigator.clipboard.writeText(masterAgentPromptText);
@@ -18,14 +26,14 @@ export function PromptTab({ onToast }: { onToast: (msg: string) => void }) {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="text-base font-extrabold">
-              أمر وكيل البرمجة لبناء النظام الكامل (Coding Agent Master Prompt)
+              أمر وكيل البرمجة (وضع التطوير فقط)
             </h3>
             <p className="text-xs text-slate-500">
-              انسخ هذا الوصف الهندسي الشامل وألصقه في وكيل البرمجة (Cursor / Claude Code / Copilot / Windsurf) لبناء نسخة الإنتاج الكاملة
+              متاح محلياً في بيئة التطوير فقط (NODE_ENV=development).
             </p>
           </div>
           <button onClick={copyPrompt} className="px-4 py-2 rounded-xl accent-bg text-xs font-bold shadow">
-            📋 نسخ أمر وكيل البرمجة (Copy Prompt)
+            نسخ الأمر
           </button>
         </div>
         <textarea
@@ -39,4 +47,3 @@ export function PromptTab({ onToast }: { onToast: (msg: string) => void }) {
     </section>
   );
 }
-

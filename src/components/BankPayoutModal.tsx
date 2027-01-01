@@ -194,7 +194,7 @@ export function BankPayoutModal({
                 تنفيذ التحويل البنكي / المحفظة (Live Payment Gateway)
               </h3>
               <p className="text-[11px] text-slate-500">
-                تسديد فوري عبر الربط البنكي مع الترحيل المزدوج لدفتر الأستاذ (Gen-6)
+                تسديد فوري عبر الربط البنكي مع الترحيل المزدوج لدفتر الأستاذ التفصيلي
               </p>
             </div>
           </div>

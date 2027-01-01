@@ -19,109 +19,104 @@ export interface ErpGroupDef {
   subTabs: ErpSubTabDef[];
 }
 
+/**
+ * Single source of truth across 7 Agricultural-First ERP Domains (`HARVEST` / `QAT_BUNCH`).
+ */
 export const ERP_GROUPS: ErpGroupDef[] = [
   {
     id: "public",
-    domainPath: "public/dashboard",
+    domainPath: "dashboard",
     defaultTab: "dashboard",
-    labelAr: "لوحة المشاريع والملخصات",
-    labelEn: "Projects Dashboard",
-    descriptionAr: "مؤشرات الأداء التنفيذية وملخصات الأرباح والمشاريع",
-    descriptionEn: "Projects Dashboard & Executive KPIs",
+    labelAr: "الرئيسية والمؤشرات",
+    labelEn: "Dashboard & KPIs",
+    descriptionAr: "مؤشرات الأداء الزراعي والمالي، توازن الأستاذ، والأرباح لكل قطفة",
+    descriptionEn: "Agricultural & Financial KPIs, GL Health & Per-Harvest Profit",
     subTabs: [],
   },
   {
     id: "projects",
-    domainPath: "projects/portfolio",
+    domainPath: "projects",
     defaultTab: "projects",
-    labelAr: "المشاريع والاستحواذ والقطفات",
-    labelEn: "Projects & Acquisitions",
-    descriptionAr: "المشاريع الرئيسية والفرعية وعقود الاستحواذ وإقفال القطفات",
-    descriptionEn: "Main/Sub Projects, Owner Acquisition Cycles & Harvest Locks",
-    subTabs: [],
+    labelAr: "المزارع والقطفات والفرز",
+    labelEn: "Farms, Harvests & Grading",
+    descriptionAr: "المزارع والقطاعات الفرعية والآبار ودورات القطف والفرز والفاقد",
+    descriptionEn: "Farms, Sub-Sectors/Wells, Harvest/Spray Cycles & Grading",
+    subTabs: [
+      { id: "projects", subdomain: "projects", labelAr: "المزارع ودورات القطفة", labelEn: "Farms & Harvest Cycles" },
+      { id: "expenses", subdomain: "expenses", labelAr: "مصروفات الري والتشغيل", labelEn: "Irrigation & Field Ops" },
+      { id: "workers", subdomain: "workers", labelAr: "العمال وأجور الحصاد", labelEn: "Workers & Harvest Wages" },
+    ],
   },
   {
     id: "commercial",
-    domainPath: "commercial/procurement",
+    domainPath: "sales",
     defaultTab: "sales",
-    labelAr: "المبيعات والمشتريات وبوابة العملاء",
-    labelEn: "Sales, Procurement & Client Portal",
-    descriptionAr: "المبيعات وبوابة العملاء والطلبات، كشوفات العملاء، والمشتريات والموردون",
-    descriptionEn: "Sales & Client Portal, Client Ledgers, and Procurement & Vendors",
+    labelAr: "المبيعات وبوابة العملاء",
+    labelEn: "Sales & Client Portal",
+    descriptionAr: "مبيعات السوق والمزرعة المباشرة، النقدي والآجل، كشوفات العملاء، وبوابة الطلبات",
+    descriptionEn: "Direct Market/Farm Sales, Walk-In Cash/Credit, Ledgers & Portal",
     subTabs: [
-      { id: "sales", subdomain: "sales/invoices", labelAr: "المبيعات وبوابة العملاء", labelEn: "Sales & Client Portal" },
-      { id: "procurement", subdomain: "procurement", labelAr: "المشتريات والموردون", labelEn: "Procurement & Vendors" },
+      { id: "sales", subdomain: "sales/invoices", labelAr: "المبيعات والفواتير", labelEn: "Sales & Invoices" },
+      { id: "customers", subdomain: "sales/ledgers", labelAr: "كشوفات العملاء والبوابة", labelEn: "Client Ledgers & Portal" },
     ],
   },
   {
     id: "inventory",
-    domainPath: "commercial/inventory",
+    domainPath: "inventory",
     defaultTab: "inventory",
-    labelAr: "المخزون وفرز المحصول",
-    labelEn: "Inventory & Harvest Sorting",
-    descriptionAr: "مطابقة مخزون القطفات والفرز والمستودعات وربطه المباشر بقائمة أسعار العملاء",
-    descriptionEn: "Harvest Batch Sorting, Multi-Unit Warehouses & Live Catalog Sync",
+    labelAr: "المخزون والمستودعات والتجهيز",
+    labelEn: "Harvest Stock & Dispatch",
+    descriptionAr: "مخزون القطفات متعدد الوحدات (علاقية / ربطة / كرتون / كجم)، التشغيلات، والباركود",
+    descriptionEn: "Multi-Unit Harvest Stock, Lot/FEFO Tracking, Barcodes & Dispatch",
     subTabs: [],
   },
   {
     id: "operations",
-    domainPath: "operations/expenses",
-    defaultTab: "expenses",
-    labelAr: "العمليات الميدانية والعمالة",
-    labelEn: "Field Ops & Labor",
-    descriptionAr: "المصروفات التشغيلية وسجلات العمال والأجور اليومية",
-    descriptionEn: "Operating Expenses & Daily Worker Wages",
-    subTabs: [
-      { id: "expenses", subdomain: "operations/expenses", labelAr: "المصروفات التشغيلية", labelEn: "Operating Expenses" },
-      { id: "workers", subdomain: "operations/workers", labelAr: "العمال والأجور اليومية", labelEn: "Workers & Daily Wages" },
-    ],
+    domainPath: "procurement",
+    defaultTab: "procurement",
+    labelAr: "المشتريات والموردون",
+    labelEn: "Suppliers & Inputs",
+    descriptionAr: "الموردون، أوامر شراء مدخلات المزرعة والأسمدة، وسندات الاستلام",
+    descriptionEn: "Suppliers, Farm Input POs & Goods Receipts",
+    subTabs: [],
   },
   {
     id: "finance",
-    domainPath: "finance/treasury",
+    domainPath: "finance",
     defaultTab: "coa",
-    labelAr: "المحاسبة والخزينة والبنوك",
-    labelEn: "Finance, Treasury & Banks",
-    descriptionAr: "شجرة الحسابات الخماسية، دفتر اليومية العام، الصندوق والبنوك والمحافظ",
-    descriptionEn: "5-Tier COA, General Ledger, Vaults, Banks & Digital Wallets",
+    labelAr: "المحاسبة والخزينة والتقارير",
+    labelEn: "Accounting, Treasury & Reports",
+    descriptionAr: "شجرة الحسابات، دفتر اليومية، الصناديق والبنوك والمحافظ، والتقارير المجمّعة",
+    descriptionEn: "COA, General Ledger, Cashboxes/Banks/Wallets & Financial Reports",
     subTabs: [
-      { id: "coa", subdomain: "finance/coa", labelAr: "شجرة الحسابات (5-Tier COA)", labelEn: "Chart of Accounts (5-Tier)" },
-      { id: "ledger", subdomain: "finance/ledger", labelAr: "دفتر اليومية العام", labelEn: "General Ledger" },
-      { id: "treasury", subdomain: "finance/treasury", labelAr: "الخزينة والبنوك والمحافظ", labelEn: "Treasury, Banks & Wallets" },
-    ],
-  },
-  {
-    id: "intelligence",
-    domainPath: "intelligence/reports",
-    defaultTab: "reports",
-    labelAr: "التقارير والرقابة المالية",
-    labelEn: "Intelligence & Audit",
-    descriptionAr: "القوائم المالية والموازنة وسجل التدقيق غير القابل للتعديل",
-    descriptionEn: "Financial Statements, Budgets & Immutable Audit Trail",
-    subTabs: [
-      { id: "reports", subdomain: "intelligence/reports", labelAr: "القوائم المالية والموازنة", labelEn: "Financial Statements" },
-      { id: "audit", subdomain: "intelligence/audit", labelAr: "الرقابة وسجل التدقيق", labelEn: "Audit Trail & Adjustments" },
+      { id: "coa", subdomain: "accounting", labelAr: "شجرة الحسابات", labelEn: "Chart of Accounts" },
+      { id: "ledger", subdomain: "ledger", labelAr: "دفتر اليومية العام", labelEn: "General Ledger" },
+      { id: "treasury", subdomain: "payments", labelAr: "الخزينة والبنوك والمحافظ", labelEn: "Treasury & Wallets" },
+      { id: "reports", subdomain: "reports", labelAr: "التقارير المالية المجمّعة", labelEn: "Financial Reports" },
+      { id: "audit", subdomain: "audit", labelAr: "الرقابة وسجل التدقيق", labelEn: "Audit Trail" },
     ],
   },
   {
     id: "admin",
-    domainPath: "admin/system",
+    domainPath: "system",
     defaultTab: "system",
-    labelAr: "إدارة النظام والهوية",
-    labelEn: "Admin, Branding & CMS",
-    descriptionAr: "الهوية المؤسسية، إدارة الصفحة العامة، مصفوفة الصلاحيات، ومزامنة PWA",
-    descriptionEn: "Dual Logo Branding, Landing CMS, RBAC Matrix & Mobile PWA",
+    labelAr: "المتجر الإلكتروني والإعدادات",
+    labelEn: "Storefront & Settings",
+    descriptionAr: "هوية متجر الوكالة، اعتماد الأجهزة، المستخدمين والصلاحيات، والنسخ الاحتياطي",
+    descriptionEn: "Agency Storefront Branding, Devices, Users/RBAC & Backups",
     subTabs: [
-      { id: "system", subdomain: "admin/branding", labelAr: "الهوية والصلاحيات وCMS", labelEn: "Branding, RBAC & CMS" },
-      { id: "mobile", subdomain: "admin/mobile", labelAr: "تطبيق الجوال والمزامنة", labelEn: "Mobile App & PWA Sync" },
-      { id: "prompt", subdomain: "admin/prompt", labelAr: "موجه الوكيل الذكي", labelEn: "Agent Prompt" },
+      { id: "system", subdomain: "system", labelAr: "المتجر والإعدادات والصلاحيات", labelEn: "Storefront & Settings" },
+      { id: "mobile", subdomain: "system/mobile", labelAr: "تطبيق الجوال والمزامنة", labelEn: "Mobile App & Sync" },
+      ...(process.env.NODE_ENV === "development"
+        ? [{ id: "prompt" as TabId, subdomain: "admin/prompt", labelAr: "موجه التطوير", labelEn: "Dev Prompt" }]
+        : []),
     ],
   },
 ];
 
 export function resolveGroupForTab(tab: TabId): ErpGroupDef {
-  if (tab === "customers") {
-    return ERP_GROUPS.find((g) => g.id === "commercial")!;
+  if (tab === "commercial") {
+    return ERP_GROUPS.find((g) => g.id === "inventory")!;
   }
   if (tab === "accounting") {
     return ERP_GROUPS.find((g) => g.id === "finance")!;
@@ -136,7 +131,6 @@ export function resolveEffectiveTab(tab: TabId, user?: UasUser | null): TabId {
   if (tab === "commercial") {
     return "inventory";
   }
-  // Map group IDs to their default sub-tab (taking user permissions into account)
   const group = ERP_GROUPS.find((g) => g.id === tab);
   if (group && group.subTabs.length > 0) {
     const allowedSub = group.subTabs.find((s) => !user || canAccessModule(user, s.id));
@@ -149,16 +143,11 @@ export function getBreadcrumb(tab: TabId, lang: LanguageCode): { groupLabel: str
   const isAr = lang === "ar";
   const group = resolveGroupForTab(tab);
   const groupLabel = isAr ? group.labelAr : group.labelEn;
-  if (tab === "customers") {
-    return {
-      groupLabel,
-      subLabel: isAr ? "المبيعات والعملاء — كشوفات العملاء" : "Sales & Clients — Ledgers",
-    };
-  }
   const sub = group.subTabs.find((s) => s.id === tab);
-  return {
-    groupLabel,
-    subLabel: sub ? (isAr ? sub.labelAr : sub.labelEn) : undefined,
-  };
+  const subLabel = sub ? (isAr ? sub.labelAr : sub.labelEn) : undefined;
+  // Eliminate duplicate domain names in breadcrumb
+  if (subLabel && subLabel.trim() === groupLabel.trim()) {
+    return { groupLabel };
+  }
+  return { groupLabel, subLabel };
 }
-
