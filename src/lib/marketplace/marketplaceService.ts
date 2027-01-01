@@ -748,3 +748,16 @@ export async function resolveTenantStorefrontBranding(
     };
   });
 }
+
+export async function listMarketplaceMerchantsSummary(
+  rootDomain = "qat.world",
+  bypassCache = false
+): Promise<MarketplaceMerchantDto[]> {
+  const result = await queryPublicMarketplace({
+    rootDomain,
+    page: 1,
+    pageSize: 1,
+    ...(bypassCache ? { refresh: true } : {}),
+  } as Parameters<typeof queryPublicMarketplace>[0]);
+  return result.merchants;
+}

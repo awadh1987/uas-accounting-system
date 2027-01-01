@@ -3,6 +3,27 @@ import { extractSubdomainSlugFromHost } from "@/lib/tenant/tenantSlug";
 export const ROOT_CLOUD_URL = "https://qat.world";
 export const ROOT_CLOUD_DOMAIN = "qat.world";
 
+/** Resolves the default cloud root domain (`qat.world`) from origin/host, env, or window. */
+export function resolveDefaultCloudDomain(currentOriginOrHost?: string | null): string {
+  const fromOrigin = extractCloudRootDomainFromOriginOrHost(currentOriginOrHost);
+  if (fromOrigin) return fromOrigin;
+
+  const fromEnv =
+    extractCloudRootDomainFromOriginOrHost(process.env.APP_DOMAIN) ||
+    extractCloudRootDomainFromOriginOrHost(process.env.NEXT_PUBLIC_APP_DOMAIN) ||
+    extractCloudRootDomainFromOriginOrHost(process.env.NEXT_PUBLIC_APP_URL);
+  if (fromEnv) return fromEnv;
+
+  if (typeof window !== "undefined") {
+    const fromWindow = extractCloudRootDomainFromOriginOrHost(
+      window.location?.host || window.location?.origin
+    );
+    if (fromWindow) return fromWindow;
+  }
+
+  return ROOT_CLOUD_DOMAIN;
+}
+
 /**
  * Extracts the cloud root domain (`qat.world`) from an Origin or Host header value.
  * Returns null for localhost, raw IP addresses, or unrelated origins.

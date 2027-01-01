@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useId, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import {
   ArrowRight,
@@ -19,11 +19,16 @@ import {
 } from "@/lib/apiClient";
 import { PlatformConsoleShell } from "@/components/control-panel/PlatformConsoleShell";
 import { isPlatformAdminSurfaceEnabled } from "@/lib/buildTarget";
+import { resolveDefaultCloudDomain } from "@/lib/serverConnection";
 
 export default function ControlPanelPage() {
+  const formUid = useId();
   const [lang, setLang] = useState<"ar" | "en">("ar");
   const isAr = lang === "ar";
   const surfaceEnabled = isPlatformAdminSurfaceEnabled();
+  const rootDomain = resolveDefaultCloudDomain();
+  const defaultOwnerHint =
+    rootDomain === "qat.world" ? "system_owner" : `admin@${rootDomain}`;
 
   const [authState, setAuthState] = useState<
     "checking" | "authorized" | "unauthenticated" | "forbidden"
@@ -31,31 +36,16 @@ export default function ControlPanelPage() {
   const [authError, setAuthError] = useState<string | null>(null);
   const [actorEmail, setActorEmail] = useState("");
 
-  const [loginId, setLoginId] = useState("admin@qat.world");
+  const [loginId, setLoginId] = useState(defaultOwnerHint);
   const [loginPassword, setLoginPassword] = useState("");
   const [loginBusy, setLoginBusy] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
-  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  useEffect(() => {
-    return () => {
-      if (toastTimerRef.current) {
-        clearTimeout(toastTimerRef.current);
-        toastTimerRef.current = null;
-      }
-    };
-  }, []);
-
   const showToast = useCallback((msg: string) => {
     setToast(msg);
-    if (toastTimerRef.current) {
-      clearTimeout(toastTimerRef.current);
-    }
-    toastTimerRef.current = setTimeout(() => {
+    setTimeout(() => {
       setToast((prev) => (prev === msg ? null : prev));
-      toastTimerRef.current = null;
     }, 3200);
   }, []);
 
@@ -64,7 +54,7 @@ export default function ControlPanelPage() {
       return {
         ok: false,
         status: 403,
-        data: { error: "Restricted to cloud root platform (qat.world)" },
+        data: { error: `Restricted to cloud root platform (${rootDomain})` },
       } as Awaited<ReturnType<typeof safeFetchJson<{ success?: boolean; actor?: { email?: string }; error?: string }>>>;
     }
     return safeFetchJson<{
@@ -75,12 +65,12 @@ export default function ControlPanelPage() {
       cache: "no-store",
       credentials: "include",
     });
-  }, [surfaceEnabled]);
+  }, [surfaceEnabled, rootDomain]);
 
   const applySessionResult = useCallback(
     (res: Awaited<ReturnType<typeof checkSession>>, fallbackErr: string) => {
       if (res.ok && res.data?.success) {
-        setActorEmail(res.data.actor?.email || "admin@qat.world");
+        setActorEmail(res.data.actor?.email || defaultOwnerHint);
         setAuthState("authorized");
         return;
       }
@@ -91,7 +81,7 @@ export default function ControlPanelPage() {
       setAuthError(res.data?.error || fallbackErr);
       setAuthState("forbidden");
     },
-    []
+    [defaultOwnerHint]
   );
 
   const verifySession = useCallback(async () => {
@@ -148,6 +138,40 @@ export default function ControlPanelPage() {
     }
   }
 
+  async function handleSignOut() {
+    try {
+      await safeFetchJson("/api/auth/logout", { method: "POST", credentials: "include" });
+    } finally {
+      setStoredSessionToken(null);
+      setActorEmail("");
+      setAuthState("unauthenticated");
+      if (typeof window !== "undefined") {
+        // Full navigation clears React state and sends cleared HttpOnly cookie to proxy.
+        // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+        window.location.assign(`${window.location.origin}/admin`);
+      }
+    }
+  }
+
+  if (surfaceEnabled && authState === "authorized") {
+    return (
+      <>
+        <PlatformConsoleShell
+          lang={lang}
+          onLangChangeAction={setLang}
+          actorEmail={actorEmail}
+          onSignOutAction={() => void handleSignOut()}
+          onToastAction={showToast}
+        />
+        {toast && (
+          <div role="status" className="fixed bottom-4 inset-x-4 sm:inset-x-auto sm:end-6 z-50 max-w-md rounded-xl bg-slate-900 text-white px-4 py-3 text-xs font-bold shadow-xl border border-slate-700">
+            {toast}
+          </div>
+        )}
+      </>
+    );
+  }
+
   return (
     <div
       dir={isAr ? "rtl" : "ltr"}
@@ -164,7 +188,7 @@ export default function ControlPanelPage() {
                 {isAr ? "لوحة تحكم منصة UAS" : "UAS Platform Control Panel"}
               </h1>
               <p className="text-[11px] text-slate-500 truncate" dir="ltr">
-                {actorEmail || "qat.world"}
+                {actorEmail || rootDomain}
               </p>
             </div>
           </div>
@@ -186,7 +210,7 @@ export default function ControlPanelPage() {
               <span>{isAr ? "EN" : "عربي"}</span>
             </button>
             <Link
-              href="/"
+              href={typeof window !== "undefined" && window.location.hostname.startsWith("adminportal.") ? `https://${window.location.hostname.replace(/^adminportal\./, "")}` : "/"}
               className="min-h-[38px] px-3 rounded-xl bg-slate-900 dark:bg-slate-800 text-white text-xs font-bold inline-flex items-center gap-1.5 hover:bg-slate-800"
             >
               <ArrowRight className={`w-3.5 h-3.5 ${isAr ? "" : "rotate-180"}`} />
@@ -205,16 +229,16 @@ export default function ControlPanelPage() {
             </h2>
             <p className="text-xs text-rose-700 dark:text-rose-300">
               {isAr
-                ? "لوحة تحكم المنصة متاحة حصرياً على الخادم السحابي الرئيسي (qat.world)."
+                ? `لوحة تحكم المنصة متاحة حصرياً على الخادم السحابي الرئيسي (${rootDomain}).`
                 : "The Platform Control Panel is excluded from standalone desktop and mobile builds."}
             </p>
             <div className="pt-2">
-              <a
-                href="https://qat.world"
+              <Link
+                href="/"
                 className="inline-flex items-center justify-center min-h-[42px] px-4 rounded-xl bg-slate-900 text-white text-xs font-bold"
               >
                 {isAr ? "العودة للصفحة الرئيسية" : "Return Home"}
-              </a>
+              </Link>
             </div>
           </div>
         ) : (
@@ -238,15 +262,15 @@ export default function ControlPanelPage() {
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400">
               {isAr
-                ? "سجّل الدخول بحساب مالك المنصة (admin@qat.world) للوصول إلى لوحة التحكم الشاملة."
-                : "Sign in as the platform owner (admin@qat.world) to access the full governance control panel."}
+                ? `سجّل الدخول بحساب مالك المنصة (${defaultOwnerHint}) للوصول إلى لوحة التحكم الشاملة.`
+                : `Sign in as the platform owner (${defaultOwnerHint}) to access the full governance control panel.`}
             </p>
             <form onSubmit={handleLogin} className="space-y-3">
               <div>
-                <label className="block text-xs font-bold mb-1">
+                <label htmlFor={`${formUid}-f1`} className="block text-xs font-bold mb-1">
                   {isAr ? "البريد الإلكتروني أو اسم المستخدم" : "Email or Username"}
                 </label>
-                <input
+                <input id={`${formUid}-f1`} name="text_field_1"
                   type="text"
                   dir="ltr"
                   required
@@ -256,10 +280,10 @@ export default function ControlPanelPage() {
                 />
               </div>
               <div>
-                <label className="block text-xs font-bold mb-1">
+                <label htmlFor={`${formUid}-f2`} className="block text-xs font-bold mb-1">
                   {isAr ? "كلمة المرور" : "Password"}
                 </label>
-                <input
+                <input id={`${formUid}-f2`} name="password_field_2"
                   type="password"
                   required
                   value={loginPassword}
@@ -292,19 +316,16 @@ export default function ControlPanelPage() {
             </h2>
             <p className="text-xs text-rose-700 dark:text-rose-300">{authError}</p>
             <div className="pt-2">
-              <a
-                href="https://qat.world"
+              <Link
+                href="/"
                 className="inline-flex items-center justify-center min-h-[42px] px-4 rounded-xl bg-slate-900 text-white text-xs font-bold"
               >
                 {isAr ? "العودة للصفحة الرئيسية" : "Return Home"}
-              </a>
+              </Link>
             </div>
           </div>
         )}
 
-        {authState === "authorized" && (
-          <PlatformConsoleShell lang={lang} onToast={showToast} />
-        )}
         </>
         )}
       </main>

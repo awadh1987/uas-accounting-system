@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useId, useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   Activity,
@@ -14,6 +14,7 @@ import {
   Download,
   ExternalLink,
   FileText,
+  Globe,
   History,
   KeyRound,
   Laptop,
@@ -33,27 +34,19 @@ import {
   UserX,
   X,
 } from "lucide-react";
+import { PlatformBillingPanel } from "@/components/PlatformBillingPanel";
+import { CmsMasterSettingsSection } from "@/components/control-panel/CmsMasterSettingsSection";
 import { getStoredSessionToken, safeFetchJson } from "@/lib/apiClient";
+import { resolveDefaultCloudDomain } from "@/lib/serverConnection";
 import {
-  DEFAULT_ROOT_DOMAIN,
   transliterateArabicToAscii,
   validateTenantSlug,
 } from "@/lib/tenant/tenantSlug";
+import type { LicenseStatusData } from "@/components/LicenseActivationModal";
 import type {
   IssuedSuperadminLicenseView,
   LicensePlanId,
 } from "@/components/SuperadminLicenseGeneratorPanel";
-import {
-  AGRICULTURE_SECTOR_CODES,
-  AGRICULTURE_SECTOR_PROFILES,
-  MARKETPLACE_PARTICIPANT_ROLE_LABELS,
-  MARKETPLACE_PARTICIPANT_ROLES,
-  TENANT_BUSINESS_TYPE_LABELS,
-  TENANT_BUSINESS_TYPES,
-  type AgricultureSectorCode,
-  type MarketplaceParticipantRole,
-  type TenantBusinessType,
-} from "@/lib/agriculture/agriSectorEngine";
 
 export interface ControlPanelTenantItem {
   slug: string;
@@ -83,6 +76,9 @@ export interface ControlPanelTenantItem {
   hasTxtFile: boolean;
   logoUrl?: string | null;
   hasCustomLogo?: boolean;
+  dbHealth?: "ok" | "unreachable" | "unprovisioned";
+  customDomainCount?: number;
+  primaryCustomDomain?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -149,9 +145,12 @@ export interface ControlPanelAuditItem {
   actorRole: string;
   actionType: string;
   targetTenantSlug: string | null;
-  targetEntityType: "TENANT" | "LICENSE" | "DEVICE" | "USER";
+  targetEntityType: "TENANT" | "LICENSE" | "DEVICE" | "USER" | "PLATFORM" | "POLICY" | "BROADCAST" | "COMMUNICATIONS";
   targetEntityId: string;
   details: string;
+  reason?: string | null;
+  beforeJson?: string | null;
+  afterJson?: string | null;
 }
 
 interface ConfirmDialogState {
@@ -167,6 +166,10 @@ interface PlatformControlPanelProps {
   lang?: "ar" | "en";
   onToast?: (msg: string) => void;
   showStandaloneLinks?: boolean;
+  /** Hide the built-in header/KPIs/tab bar (used inside the Platform Console shell). */
+  embedded?: boolean;
+  /** Controlled section when embedded. */
+  section?: "tenants" | "issue" | "audit" | "license" | "billing" | "master-settings" | "landing-cms" | "cms";
 }
 
 function formatDateShort(raw?: string | null): string {
@@ -269,15 +272,31 @@ function PlatformIcon({ platform }: { platform: string }) {
   return <Monitor className="w-4 h-4 text-sky-600 shrink-0" />;
 }
 
+const CP_RUNTIME_MODES: Array<{
+  id: "local" | "lan" | "cloud";
+  labelAr: string;
+  labelEn: string;
+}> = [
+  { id: "local", labelAr: "محلي (Local)", labelEn: "Local" },
+  { id: "lan", labelAr: "شبكة محلية (LAN)", labelEn: "LAN" },
+  { id: "cloud", labelAr: "سحابي (Cloud)", labelEn: "Cloud" },
+];
+
 export function PlatformControlPanel({
   lang = "ar",
   onToast,
   showStandaloneLinks = true,
+  embedded = false,
+  section,
 }: PlatformControlPanelProps) {
+  const formUid = useId();
   const isAr = lang === "ar";
   const dir = isAr ? "rtl" : "ltr";
 
-  const [mainTab, setMainTab] = useState<"tenants" | "issue" | "audit">("tenants");
+  const [rootDomain, setRootDomain] = useState<string>(() => resolveDefaultCloudDomain());
+  const [mainTabState, setMainTab] = useState<"tenants" | "issue" | "audit" | "license" | "billing" | "master-settings" | "landing-cms" | "cms">("tenants");
+  // When embedded in the Platform Console shell, the sidebar controls which section is shown.
+  const mainTab = section ?? mainTabState;
   const [tenants, setTenants] = useState<ControlPanelTenantItem[]>([]);
   const [loadingTenants, setLoadingTenants] = useState(true);
   const [listError, setListError] = useState<string | null>(null);
@@ -301,6 +320,16 @@ export function PlatformControlPanel({
   // Lifecycle config form state
   const [editPlan, setEditPlan] = useState<LicensePlanId>("enterprise");
   const [editMaxSeats, setEditMaxSeats] = useState("7");
+  const [editWinPerUser, setEditWinPerUser] = useState("1");
+  const [editAndroidPerUser, setEditAndroidPerUser] = useState("1");
+  const [editMaxBranches, setEditMaxBranches] = useState("3");
+  const [editMaxLanSeats, setEditMaxLanSeats] = useState("10");
+  const [editHwid, setEditHwid] = useState("*");
+  const [editAllowedModes, setEditAllowedModes] = useState<Array<"local" | "lan" | "cloud">>([
+    "local",
+    "lan",
+    "cloud",
+  ]);
   const [editExpiresAt, setEditExpiresAt] = useState("2027-12-31");
   const [rotateGraceHours, setRotateGraceHours] = useState("0");
   const [rotateImmediateRevoke, setRotateImmediateRevoke] = useState(true);
@@ -321,16 +350,41 @@ export function PlatformControlPanel({
   const [newAdminEmailTouched, setNewAdminEmailTouched] = useState(false);
   const [newPlan, setNewPlan] = useState<LicensePlanId>("enterprise");
   const [newExpiresAt, setNewExpiresAt] = useState("2027-12-31");
-  const [newTenantType, setNewTenantType] = useState<TenantBusinessType>("MARKET_COMMISSION_AGENT");
-  const [newParticipantRole, setNewParticipantRole] = useState<MarketplaceParticipantRole>("TRADER");
-  const [newEnabledSectors, setNewEnabledSectors] = useState<AgricultureSectorCode[]>(["QAT"]);
+  const [newHwid, setNewHwid] = useState("*");
+  const [newAllowedModes, setNewAllowedModes] = useState<Array<"local" | "lan" | "cloud">>([
+    "local",
+    "lan",
+    "cloud",
+  ]);
+  const [newMaxUsers, setNewMaxUsers] = useState("7");
+  const [newWinPerUser, setNewWinPerUser] = useState("1");
+  const [newAndroidPerUser, setNewAndroidPerUser] = useState("1");
+  const [newMaxBranches, setNewMaxBranches] = useState("3");
+  const [newMaxLanSeats, setNewMaxLanSeats] = useState("10");
+  const [newProvisionTenant, setNewProvisionTenant] = useState(true);
   const [issuing, setIssuing] = useState(false);
   const [issuedResult, setIssuedResult] = useState<IssuedSuperadminLicenseView | null>(null);
+
+  // Platform License Status & Activation tab
+  const [licenseStatus, setLicenseStatus] = useState<LicenseStatusData | null>(null);
+  const [loadingLicenseStatus, setLoadingLicenseStatus] = useState(false);
+  const [licenseStatusError, setLicenseStatusError] = useState<string | null>(null);
+  const [activationPayloadText, setActivationPayloadText] = useState("");
+  const [activatingLicense, setActivatingLicense] = useState(false);
 
   // Platform audit feed
   const [platformAuditLogs, setPlatformAuditLogs] = useState<ControlPanelAuditItem[]>([]);
   const [auditSearch, setAuditSearch] = useState("");
   const [auditEntityFilter, setAuditEntityFilter] = useState("ALL");
+  const [auditTenantFilter, setAuditTenantFilter] = useState("");
+  const [auditPage, setAuditPage] = useState(1);
+  const [auditPagination, setAuditPagination] = useState<{ page: number; pageSize: number; total: number; totalPages: number }>({
+    page: 1,
+    pageSize: 50,
+    total: 0,
+    totalPages: 1,
+  });
+  const [auditSource, setAuditSource] = useState<string>("");
   const [loadingAudit, setLoadingAudit] = useState(false);
 
   // Confirm modal & busy state
@@ -364,6 +418,7 @@ export function PlatformControlPanel({
   const fetchTenantsRequest = useCallback(async () => {
     return safeFetchJson<{
       success?: boolean;
+      rootDomain?: string;
       tenants?: ControlPanelTenantItem[];
       error?: string;
     }>("/api/control-panel/tenants", {
@@ -383,6 +438,9 @@ export function PlatformControlPanel({
             (isAr ? "تعذر تحميل بيانات لوحة التحكم" : "Failed to load control panel tenants")
         );
         return;
+      }
+      if (typeof res.data.rootDomain === "string" && res.data.rootDomain.trim()) {
+        setRootDomain(res.data.rootDomain.trim());
       }
       setTenants(Array.isArray(res.data.tenants) ? res.data.tenants : []);
     } finally {
@@ -421,6 +479,12 @@ export function PlatformControlPanel({
         );
         setEditMaxSeats(String(t.maxSeats || 7));
         setEditExpiresAt(formatDateShort(t.expiresAt) !== "—" ? formatDateShort(t.expiresAt) : "2027-12-31");
+        const modes = Array.isArray(t.allowedModes)
+          ? t.allowedModes.filter((m): m is "local" | "lan" | "cloud" =>
+              ["local", "lan", "cloud"].includes(m)
+            )
+          : [];
+        setEditAllowedModes(modes.length > 0 ? modes : ["local", "lan", "cloud"]);
       } finally {
         setLoadingDetail(false);
       }
@@ -428,25 +492,32 @@ export function PlatformControlPanel({
     [isAr, notify]
   );
 
-  const fetchAuditRequest = useCallback(async () => {
+  const fetchAuditRequest = useCallback(async (pageOverride?: number) => {
     const qs = new URLSearchParams();
     if (auditEntityFilter !== "ALL") qs.set("entityType", auditEntityFilter);
+    if (auditTenantFilter.trim()) qs.set("slug", auditTenantFilter.trim());
     if (auditSearch.trim()) qs.set("search", auditSearch.trim());
+    qs.set("page", String(pageOverride ?? auditPage));
+    qs.set("pageSize", "50");
     return safeFetchJson<{
       success?: boolean;
       auditLogs?: ControlPanelAuditItem[];
+      pagination?: { page: number; pageSize: number; total: number; totalPages: number };
+      source?: string;
     }>(`/api/control-panel/audit?${qs.toString()}`, {
       cache: "no-store",
       credentials: "include",
     });
-  }, [auditEntityFilter, auditSearch]);
+  }, [auditEntityFilter, auditTenantFilter, auditSearch, auditPage]);
 
-  const loadPlatformAudit = useCallback(async () => {
+  const loadPlatformAudit = useCallback(async (pageOverride?: number) => {
     setLoadingAudit(true);
     try {
-      const res = await fetchAuditRequest();
+      const res = await fetchAuditRequest(pageOverride);
       if (res.ok && res.data?.success) {
         setPlatformAuditLogs(res.data.auditLogs || []);
+        if (res.data.pagination) setAuditPagination(res.data.pagination);
+        if (res.data.source) setAuditSource(res.data.source);
       }
     } finally {
       setLoadingAudit(false);
@@ -465,6 +536,9 @@ export function PlatformControlPanel({
         setLoadingTenants(false);
         return;
       }
+      if (typeof res.data.rootDomain === "string" && res.data.rootDomain.trim()) {
+        setRootDomain(res.data.rootDomain.trim());
+      }
       setTenants(Array.isArray(res.data.tenants) ? res.data.tenants : []);
       setListError(null);
       setLoadingTenants(false);
@@ -473,6 +547,51 @@ export function PlatformControlPanel({
       cancelled = true;
     };
   }, [fetchTenantsRequest]);
+
+  const fetchLicenseStatusRequest = useCallback(async () => {
+    return safeFetchJson<LicenseStatusData & { error?: string }>("/api/licensing/status", {
+      cache: "no-store",
+      credentials: "include",
+    });
+  }, []);
+
+  const loadLicenseStatus = useCallback(async () => {
+    setLoadingLicenseStatus(true);
+    setLicenseStatusError(null);
+    try {
+      const res = await fetchLicenseStatusRequest();
+      if (!res.ok || !res.data) {
+        setLicenseStatusError(
+          res.data?.error ||
+            "تعذر تحميل حالة الترخيص / Failed to load license status"
+        );
+        return;
+      }
+      setLicenseStatus(res.data);
+    } finally {
+      setLoadingLicenseStatus(false);
+    }
+  }, [fetchLicenseStatusRequest]);
+
+  useEffect(() => {
+    if (mainTab !== "license") return;
+    let cancelled = false;
+    void fetchLicenseStatusRequest().then((res) => {
+      if (cancelled) return;
+      if (!res.ok || !res.data) {
+        setLicenseStatusError(
+          res.data?.error ||
+            "تعذر تحميل حالة الترخيص / Failed to load license status"
+        );
+        return;
+      }
+      setLicenseStatus(res.data);
+      setLicenseStatusError(null);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [mainTab, fetchLicenseStatusRequest]);
 
   useEffect(() => {
     if (mainTab !== "audit") return;
@@ -561,7 +680,12 @@ export function PlatformControlPanel({
     payload: Record<string, unknown>,
     successMsg: string
   ) {
-    const res = await safeFetchJson<{ success?: boolean; error?: string }>(
+    const res = await safeFetchJson<{
+      success?: boolean;
+      error?: string;
+      tenantDbSynced?: boolean;
+      warnings?: string[];
+    }>(
       `/api/control-panel/tenants/${encodeURIComponent(slug)}`,
       {
         method: "PATCH",
@@ -574,7 +698,15 @@ export function PlatformControlPanel({
       notify(res.data?.error || (isAr ? "فشل تحديث حالة المنشأة" : "Failed to update tenant"));
       return;
     }
-    notify(successMsg);
+    if (res.data.tenantDbSynced === false || (res.data.warnings && res.data.warnings.length > 0)) {
+      notify(
+        isAr
+          ? `⚠️ ${successMsg} — تحذير: تعذر مزامنة قاعدة بيانات المنشأة (${res.data.warnings?.join("; ") || "DB unreachable"})`
+          : `⚠️ ${successMsg} — Warning: tenant DB sync failed (${res.data.warnings?.join("; ") || "DB unreachable"})`
+      );
+    } else {
+      notify(successMsg);
+    }
     await Promise.all([loadTenants(), loadTenantDetail(slug)]);
   }
 
@@ -583,6 +715,8 @@ export function PlatformControlPanel({
       success?: boolean;
       license?: IssuedSuperadminLicenseView;
       error?: string;
+      tenantDbSynced?: boolean;
+      warnings?: string[];
     }>(`/api/control-panel/tenants/${encodeURIComponent(slug)}/rotate`, {
       method: "POST",
       credentials: "include",
@@ -590,6 +724,12 @@ export function PlatformControlPanel({
       body: JSON.stringify({
         plan: editPlan,
         maxSeats: Number(editMaxSeats) || 7,
+        winPerUser: Math.max(0, Number(editWinPerUser) || 0),
+        androidPerUser: Math.max(0, Number(editAndroidPerUser) || 0),
+        maxBranches: Math.max(1, Number(editMaxBranches) || 3),
+        maxLanSeats: Math.max(1, Number(editMaxLanSeats) || 10),
+        hwid: editHwid.trim() || "*",
+        allowedModes: editAllowedModes,
         expiresAt: editExpiresAt,
         revokePriorKeyImmediately: rotateImmediateRevoke,
         graceHours: rotateImmediateRevoke ? 0 : Number(rotateGraceHours) || 24,
@@ -602,11 +742,19 @@ export function PlatformControlPanel({
       return;
     }
     setRotatedResult(res.data.license);
-    notify(
-      isAr
-        ? `✅ تم إصدار مفتاح جديد (${res.data.license.licenseId})`
-        : `✅ Rotated license key (${res.data.license.licenseId})`
-    );
+    if (res.data.tenantDbSynced === false || (res.data.warnings && res.data.warnings.length > 0)) {
+      notify(
+        isAr
+          ? `⚠️ تم إصدار مفتاح جديد (${res.data.license.licenseId}) ولكن تعذر مزامنة قاعدة بيانات المنشأة`
+          : `⚠️ Rotated (${res.data.license.licenseId}) — Warning: tenant DB sync failed`
+      );
+    } else {
+      notify(
+        isAr
+          ? `✅ تم إصدار مفتاح جديد (${res.data.license.licenseId})`
+          : `✅ Rotated license key (${res.data.license.licenseId})`
+      );
+    }
     await Promise.all([loadTenants(), loadTenantDetail(slug)]);
   }
 
@@ -682,12 +830,17 @@ export function PlatformControlPanel({
         body: JSON.stringify({
           slug: cleanSlug,
           companyName: newCompanyName.trim(),
-          adminEmail: newAdminEmail.trim() || `admin@${cleanSlug}.${DEFAULT_ROOT_DOMAIN}`,
+          adminEmail: newAdminEmail.trim() || `admin@${cleanSlug}.${rootDomain}`,
           plan: newPlan,
           expiresAt: newExpiresAt,
-          tenantType: newTenantType,
-          participantRole: newParticipantRole,
-          enabledSectors: newEnabledSectors,
+          provisionTenant: newProvisionTenant,
+          hwid: newHwid.trim() || "*",
+          allowedModes: newAllowedModes,
+          maxUsers: Math.max(1, Number(newMaxUsers) || 7),
+          winPerUser: Math.max(0, Number(newWinPerUser) || 0),
+          androidPerUser: Math.max(0, Number(newAndroidPerUser) || 0),
+          maxBranches: Math.max(1, Number(newMaxBranches) || 3),
+          maxLanSeats: Math.max(1, Number(newMaxLanSeats) || 10),
         }),
       });
       if (!res.ok || !res.data?.success || !res.data.license) {
@@ -706,8 +859,54 @@ export function PlatformControlPanel({
     }
   }
 
+  async function handleActivatePlatformLicense(e: React.FormEvent) {
+    e.preventDefault();
+    const raw = activationPayloadText.trim();
+    if (!raw) {
+      notify(isAr ? "يرجى لصق مفتاح UASKEY أو محتوى ملف .uas" : "Paste UASKEY or .uas content first");
+      return;
+    }
+    setActivatingLicense(true);
+    try {
+      const payload = raw.includes("UASKEY-")
+        ? { activationKey: raw }
+        : { licenseFileContent: raw };
+      const res = await safeFetchJson<{
+        success?: boolean;
+        error?: string;
+      }>("/api/licensing/activate", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok || !res.data?.success) {
+        notify(res.data?.error || (isAr ? "فشل تفعيل الترخيص" : "License activation failed"));
+        return;
+      }
+      notify(isAr ? "✅ تم تفعيل الترخيص والتحقق من التوقيع بنجاح" : "✅ License activated successfully");
+      setActivationPayloadText("");
+      await loadLicenseStatus();
+    } finally {
+      setActivatingLicense(false);
+    }
+  }
+
+  async function handleReadUasFileUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      setActivationPayloadText(text);
+    } catch {
+      notify(isAr ? "تعذر قراءة ملف الترخيص" : "Failed to read uploaded license file");
+    }
+  }
+
   return (
     <div dir={dir} className="space-y-5 w-full max-w-full overflow-x-hidden text-xs sm:text-sm">
+      {!embedded && (
+      <>
       {/* Header */}
       <div className="rounded-2xl border border-emerald-500/30 bg-gradient-to-br from-emerald-600/10 via-emerald-500/5 to-transparent p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div className="space-y-1">
@@ -806,7 +1005,69 @@ export function PlatformControlPanel({
           <History className="w-4 h-4" />
           <span>{isAr ? "سجل التدقيق الشامل" : "Platform Audit Log"}</span>
         </button>
+
+        <button
+          type="button"
+          onClick={() => setMainTab("license")}
+          className={`min-h-[40px] px-4 rounded-xl font-extrabold text-xs inline-flex items-center gap-2 transition ${
+            mainTab === "license"
+              ? "bg-emerald-600 text-white shadow-xs"
+              : "card-surface border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+          }`}
+        >
+          <CheckCircle2 className="w-4 h-4" />
+          <span>{isAr ? "حالة وتفعيل الترخيص" : "Status & Activation"}</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setMainTab("billing")}
+          data-testid="control-panel-billing-tab"
+          className={`min-h-[40px] px-4 rounded-xl font-extrabold text-xs inline-flex items-center gap-2 transition ${
+            mainTab === "billing"
+              ? "bg-emerald-600 text-white shadow-xs"
+              : "card-surface border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+          }`}
+        >
+          <Sliders className="w-4 h-4" />
+          <span>{isAr ? "الاشتراكات والأسعار" : "Billing & Pricing"}</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setMainTab("master-settings")}
+          data-testid="control-panel-master-settings-tab"
+          className={`min-h-[40px] px-4 rounded-xl font-extrabold text-xs inline-flex items-center gap-2 transition ${
+            mainTab === "master-settings" || mainTab === "cms"
+              ? "bg-emerald-600 text-white shadow-xs"
+              : "card-surface border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+          }`}
+        >
+          <Sliders className="w-4 h-4" />
+          <span>{isAr ? "الإعدادات الرئيسية للمنصة" : "Master Settings"}</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setMainTab("landing-cms")}
+          data-testid="control-panel-landing-cms-tab"
+          className={`min-h-[40px] px-4 rounded-xl font-extrabold text-xs inline-flex items-center gap-2 transition ${
+            mainTab === "landing-cms"
+              ? "bg-emerald-600 text-white shadow-xs"
+              : "card-surface border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+          }`}
+        >
+          <Globe className="w-4 h-4" />
+          <span>{isAr ? "استوديو الواجهة والسياسات" : "Landing CMS Studio"}</span>
+        </button>
       </div>
+
+      </>
+      )}
+
+      {(mainTab === "master-settings" || mainTab === "cms") && (
+        <CmsMasterSettingsSection key="cp-ms" mode="master-settings" lang={lang} onToastAction={onToast} />
+      )}
+      {mainTab === "landing-cms" && (
+        <CmsMasterSettingsSection key="cp-lcms" mode="landing-cms" lang={lang} onToastAction={onToast} />
+      )}
 
       {/* TAB 1: TENANTS LIST OR TENANT DETAIL */}
       {mainTab === "tenants" && !selectedSlug && (
@@ -814,7 +1075,7 @@ export function PlatformControlPanel({
           <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
             <div className="relative flex-1 max-w-md">
               <Search className="w-4 h-4 text-slate-400 absolute top-1/2 -translate-y-1/2 start-3 pointer-events-none" />
-              <input
+              <input id={`${formUid}-f11`} name="search_field_11" aria-label="بحث"
                 type="search"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
@@ -824,7 +1085,7 @@ export function PlatformControlPanel({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              <select
+              <select id={`${formUid}-f12`} name="select_field_12" aria-label="اختيار قيمة"
                 value={statusFilter}
                 onChange={(e) => setStatusFilter(e.target.value)}
                 className="min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 text-xs font-bold"
@@ -836,7 +1097,7 @@ export function PlatformControlPanel({
                 <option value="expired">{isAr ? "منتهي" : "Expired"}</option>
               </select>
 
-              <select
+              <select id={`${formUid}-f13`} name="select_field_13" aria-label="اختيار قيمة"
                 value={planFilter}
                 onChange={(e) => setPlanFilter(e.target.value)}
                 className="min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 text-xs font-bold"
@@ -896,7 +1157,7 @@ export function PlatformControlPanel({
                         <div className="min-w-0">
                           <div className="font-black text-sm truncate">{t.companyName}</div>
                           <div dir="ltr" className="font-mono text-[11px] text-emerald-600 dark:text-emerald-400 truncate">
-                            {t.slug}.qat.world
+                            {t.workspaceUrl?.replace(/^https?:\/\//i, "") || `${t.slug}.${rootDomain}`}
                           </div>
                         </div>
                       </div>
@@ -963,13 +1224,25 @@ export function PlatformControlPanel({
                             <div className="min-w-0">
                               <div className="font-bold">{t.companyName}</div>
                               <div dir="ltr" className="font-mono text-[11px] text-emerald-600 dark:text-emerald-400">
-                                {t.slug}.qat.world
+                                {t.workspaceUrl?.replace(/^https?:\/\//i, "") || `${t.slug}.${rootDomain}`}
                               </div>
                             </div>
                           </div>
                         </td>
                         <td className="py-3 px-3">
-                          <StatusBadge status={t.effectiveStatus} isAr={isAr} />
+                          <div className="flex flex-col items-start gap-1">
+                            <StatusBadge status={t.effectiveStatus} isAr={isAr} />
+                            {t.dbHealth === "unreachable" && (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300 text-[10px] font-bold">
+                                ⚠ DB
+                              </span>
+                            )}
+                            {t.primaryCustomDomain && (
+                              <span dir="ltr" className="text-[10px] font-mono text-sky-700 dark:text-sky-300">
+                                {t.primaryCustomDomain}
+                              </span>
+                            )}
+                          </div>
                         </td>
                         <td className="py-3 px-3">
                           <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-bold uppercase text-[10px]">
@@ -1111,9 +1384,9 @@ export function PlatformControlPanel({
                   <label className="min-h-[38px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer">
                     {uploadingLogo ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
                     <span>{isAr ? "رفع شعار المنشأة" : "Upload Logo"}</span>
-                    <input
+                    <input id="fld-platformcontrolpanel-1" name="fld_platformcontrolpanel_2"
                       type="file"
-                      accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                      accept="image/png,image/jpeg,image/webp"
                       className="hidden"
                       disabled={uploadingLogo}
                       onChange={async (e) => {
@@ -1296,10 +1569,10 @@ export function PlatformControlPanel({
 
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                       <div>
-                        <label className="block text-[11px] font-bold mb-1">
+                        <label htmlFor={`${formUid}-f1`} className="block text-[11px] font-bold mb-1">
                           {isAr ? "الباقة" : "Plan"}
                         </label>
-                        <select
+                        <select id={`${formUid}-f1`} name="select_field_1"
                           value={editPlan}
                           onChange={(e) => setEditPlan(e.target.value as LicensePlanId)}
                           className="w-full min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 text-xs font-bold"
@@ -1311,10 +1584,10 @@ export function PlatformControlPanel({
                       </div>
 
                       <div>
-                        <label className="block text-[11px] font-bold mb-1">
+                        <label htmlFor={`${formUid}-f2`} className="block text-[11px] font-bold mb-1">
                           {isAr ? "حد المقاعد (المستخدمون)" : "Max Seats"}
                         </label>
-                        <input
+                        <input id={`${formUid}-f2`} name="number_field_2"
                           type="number"
                           min={1}
                           max={10000}
@@ -1325,16 +1598,125 @@ export function PlatformControlPanel({
                       </div>
 
                       <div>
-                        <label className="block text-[11px] font-bold mb-1">
+                        <label htmlFor={`${formUid}-f3`} className="block text-[11px] font-bold mb-1">
                           {isAr ? "تاريخ الانتهاء" : "Expires At"}
                         </label>
-                        <input
+                        <input id={`${formUid}-f3`} name="date_field_3"
                           type="date"
                           dir="ltr"
                           value={editExpiresAt}
                           onChange={(e) => setEditExpiresAt(e.target.value)}
                           className="w-full min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 text-xs font-mono"
                         />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label htmlFor={`${formUid}-edit-hwid`} className="block text-[11px] font-bold mb-1">
+                          {isAr ? "ربط HWID / رمز الطلب" : "HWID Lock / Request Code"}
+                        </label>
+                        <input
+                          id={`${formUid}-edit-hwid`}
+                          name="editHwid"
+                          type="text"
+                          dir="ltr"
+                          value={editHwid}
+                          onChange={(e) => setEditHwid(e.target.value)}
+                          placeholder="* or REQ-..."
+                          className="w-full min-h-[38px] rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 text-xs font-mono"
+                        />
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label htmlFor={`${formUid}-edit-branches`} className="block text-[11px] font-bold mb-1">
+                            {isAr ? "الفروع" : "Branches"}
+                          </label>
+                          <input
+                            id={`${formUid}-edit-branches`}
+                            name="editMaxBranches"
+                            type="number"
+                            min={1}
+                            max={1000}
+                            value={editMaxBranches}
+                            onChange={(e) => setEditMaxBranches(e.target.value)}
+                            className="w-full min-h-[38px] rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2 text-xs font-mono"
+                          />
+                        </div>
+                        <div>
+                          <label htmlFor={`${formUid}-edit-lan-seats`} className="block text-[11px] font-bold mb-1">
+                            {isAr ? "مقاعد LAN" : "LAN Seats"}
+                          </label>
+                          <input
+                            id={`${formUid}-edit-lan-seats`}
+                            name="editMaxLanSeats"
+                            type="number"
+                            min={1}
+                            max={10000}
+                            value={editMaxLanSeats}
+                            onChange={(e) => setEditMaxLanSeats(e.target.value)}
+                            className="w-full min-h-[38px] rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2 text-xs font-mono"
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 items-end">
+                      <div>
+                        <label htmlFor={`${formUid}-edit-win`} className="block text-[11px] font-bold mb-1">
+                          {isAr ? "ويندوز/مستخدم" : "Win/User"}
+                        </label>
+                        <input
+                          id={`${formUid}-edit-win`}
+                          name="editWinPerUser"
+                          type="number"
+                          min={0}
+                          max={10}
+                          value={editWinPerUser}
+                          onChange={(e) => setEditWinPerUser(e.target.value)}
+                          className="w-full min-h-[38px] rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2 text-xs font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label htmlFor={`${formUid}-edit-android`} className="block text-[11px] font-bold mb-1">
+                          {isAr ? "أندرويد/مستخدم" : "Android/User"}
+                        </label>
+                        <input
+                          id={`${formUid}-edit-android`}
+                          name="editAndroidPerUser"
+                          type="number"
+                          min={0}
+                          max={10}
+                          value={editAndroidPerUser}
+                          onChange={(e) => setEditAndroidPerUser(e.target.value)}
+                          className="w-full min-h-[38px] rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2 text-xs font-mono"
+                        />
+                      </div>
+                      <div className="col-span-2 sm:col-span-3 flex flex-wrap gap-2">
+                        {CP_RUNTIME_MODES.map((m) => (
+                          <label
+                            key={m.id}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-[11px] font-bold cursor-pointer"
+                          >
+                            <input
+                              id={`${formUid}-edit-mode-${m.id}`}
+                              name={`editAllowedMode_${m.id}`}
+                              type="checkbox"
+                              checked={editAllowedModes.includes(m.id)}
+                              onChange={() =>
+                                setEditAllowedModes((prev) =>
+                                  prev.includes(m.id)
+                                    ? prev.length > 1
+                                      ? prev.filter((x) => x !== m.id)
+                                      : prev
+                                    : [...prev, m.id]
+                                )
+                              }
+                              className="rounded border-slate-300"
+                            />
+                            <span>{m.id.toUpperCase()}</span>
+                          </label>
+                        ))}
                       </div>
                     </div>
 
@@ -1355,6 +1737,7 @@ export function PlatformControlPanel({
                                   action: "update_config",
                                   plan: editPlan,
                                   maxSeats: Number(editMaxSeats) || 7,
+                                  allowedModes: editAllowedModes,
                                   expiresAt: editExpiresAt,
                                   reason,
                                 },
@@ -1402,7 +1785,7 @@ export function PlatformControlPanel({
 
                     <div className="space-y-2.5 text-xs">
                       <label className="flex items-center gap-2 font-semibold cursor-pointer">
-                        <input
+                        <input id={`${formUid}-f14`} name="checkbox_field_14"
                           type="checkbox"
                           checked={rotateImmediateRevoke}
                           onChange={(e) => setRotateImmediateRevoke(e.target.checked)}
@@ -1417,10 +1800,10 @@ export function PlatformControlPanel({
 
                       {!rotateImmediateRevoke && (
                         <div>
-                          <label className="block text-[11px] font-bold mb-1">
+                          <label htmlFor={`${formUid}-f4`} className="block text-[11px] font-bold mb-1">
                             {isAr ? "فترة سماح المفتاح السابق (ساعات)" : "Prior Key Grace Period (hours)"}
                           </label>
-                          <input
+                          <input id={`${formUid}-f4`} name="number_field_4"
                             type="number"
                             min={1}
                             max={720}
@@ -1432,7 +1815,7 @@ export function PlatformControlPanel({
                       )}
 
                       <label className="flex items-center gap-2 font-semibold cursor-pointer">
-                        <input
+                        <input id={`${formUid}-f15`} name="checkbox_field_15"
                           type="checkbox"
                           checked={rotateResetAdminPass}
                           onChange={(e) => setRotateResetAdminPass(e.target.checked)}
@@ -1912,10 +2295,10 @@ export function PlatformControlPanel({
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-bold mb-1">
+              <label htmlFor={`${formUid}-f5`} className="block text-xs font-bold mb-1">
                 {isAr ? "اسم المنشأة *" : "Company Name *"}
               </label>
-              <input
+              <input id={`${formUid}-f5`} name="text_field_5"
                 type="text"
                 required
                 value={newCompanyName}
@@ -1926,7 +2309,7 @@ export function PlatformControlPanel({
                     const s = suggestSlug(v);
                     setNewSlug(s);
                     if (!newAdminEmailTouched) {
-                      setNewAdminEmail(s ? `admin@${s}.${DEFAULT_ROOT_DOMAIN}` : "");
+                      setNewAdminEmail(s ? `admin@${s}.${rootDomain}` : "");
                     }
                   }
                 }}
@@ -1935,10 +2318,10 @@ export function PlatformControlPanel({
             </div>
 
             <div>
-              <label className="block text-xs font-bold mb-1">
+              <label htmlFor={`${formUid}-f6`} className="block text-xs font-bold mb-1">
                 {isAr ? "النطاق الفرعي (Slug) *" : "Tenant Slug *"}
               </label>
-              <input
+              <input id={`${formUid}-f6`} name="text_field_6"
                 type="text"
                 required
                 dir="ltr"
@@ -1948,7 +2331,7 @@ export function PlatformControlPanel({
                   const cleaned = e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, "").slice(0, 32);
                   setNewSlug(cleaned);
                   if (!newAdminEmailTouched) {
-                    setNewAdminEmail(cleaned ? `admin@${cleaned}.${DEFAULT_ROOT_DOMAIN}` : "");
+                    setNewAdminEmail(cleaned ? `admin@${cleaned}.${rootDomain}` : "");
                   }
                 }}
                 className="w-full min-h-[42px] rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 text-sm font-mono"
@@ -1961,10 +2344,10 @@ export function PlatformControlPanel({
             </div>
 
             <div>
-              <label className="block text-xs font-bold mb-1">
+              <label htmlFor={`${formUid}-f7`} className="block text-xs font-bold mb-1">
                 {isAr ? "بريد المدير" : "Admin Email"}
               </label>
-              <input
+              <input id={`${formUid}-f7`} name="email_field_7"
                 type="email"
                 dir="ltr"
                 value={newAdminEmail}
@@ -1978,10 +2361,26 @@ export function PlatformControlPanel({
 
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-bold mb-1">{isAr ? "الباقة" : "Plan"}</label>
-                <select
+                <label htmlFor={`${formUid}-f8`} className="block text-xs font-bold mb-1">{isAr ? "الباقة" : "Plan"}</label>
+                <select id={`${formUid}-f8`} name="select_field_8"
                   value={newPlan}
-                  onChange={(e) => setNewPlan(e.target.value as LicensePlanId)}
+                  onChange={(e) => {
+                    const p = e.target.value as LicensePlanId;
+                    setNewPlan(p);
+                    if (p === "enterprise") {
+                      setNewMaxUsers("7");
+                      setNewMaxBranches("3");
+                      setNewMaxLanSeats("10");
+                    } else if (p === "pro") {
+                      setNewMaxUsers("5");
+                      setNewMaxBranches("2");
+                      setNewMaxLanSeats("7");
+                    } else {
+                      setNewMaxUsers("2");
+                      setNewMaxBranches("1");
+                      setNewMaxLanSeats("3");
+                    }
+                  }}
                   className="w-full min-h-[42px] rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 text-xs font-bold"
                 >
                   <option value="enterprise">Enterprise (7 users)</option>
@@ -1990,8 +2389,8 @@ export function PlatformControlPanel({
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-bold mb-1">{isAr ? "الانتهاء" : "Expires At"}</label>
-                <input
+                <label htmlFor={`${formUid}-f9`} className="block text-xs font-bold mb-1">{isAr ? "الانتهاء" : "Expires At"}</label>
+                <input id={`${formUid}-f9`} name="date_field_9"
                   type="date"
                   dir="ltr"
                   value={newExpiresAt}
@@ -2002,76 +2401,149 @@ export function PlatformControlPanel({
             </div>
           </div>
 
-          <div className="rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/40 dark:bg-emerald-950/20 p-3.5 space-y-3">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-bold mb-1">
-                  {isAr ? "نوع نشاط المنشأة" : "Tenant Business Type"}
-                </label>
-                <select
-                  value={newTenantType}
-                  onChange={(e) => setNewTenantType(e.target.value as TenantBusinessType)}
-                  className="w-full min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-xs font-bold"
-                >
-                  {TENANT_BUSINESS_TYPES.map((bt) => (
-                    <option key={bt} value={bt}>
-                      {isAr ? TENANT_BUSINESS_TYPE_LABELS[bt].ar : TENANT_BUSINESS_TYPE_LABELS[bt].en}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-bold mb-1">
-                  {isAr ? "صفة المشارك" : "Participant Role"}
-                </label>
-                <select
-                  value={newParticipantRole}
-                  onChange={(e) => setNewParticipantRole(e.target.value as MarketplaceParticipantRole)}
-                  className="w-full min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-xs font-bold"
-                >
-                  {MARKETPLACE_PARTICIPANT_ROLES.map((pr) => (
-                    <option key={pr} value={pr}>
-                      {isAr ? MARKETPLACE_PARTICIPANT_ROLE_LABELS[pr].ar : MARKETPLACE_PARTICIPANT_ROLE_LABELS[pr].en}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-bold mb-1.5">
-                {isAr ? "القطاعات المفعّلة للمنشأة" : "Enabled Agricultural Sectors"}
+              <label htmlFor={`${formUid}-issue-hwid`} className="block text-xs font-bold mb-1">
+                {isAr ? "معرف الجهاز / رمز الطلب (HWID أو *)" : "Hardware ID / Request Code (HWID or *)"}
               </label>
+              <input
+                id={`${formUid}-issue-hwid`}
+                name="issueHwid"
+                type="text"
+                dir="ltr"
+                value={newHwid}
+                onChange={(e) => setNewHwid(e.target.value)}
+                placeholder="* or REQ-..."
+                className="w-full min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 text-xs font-mono"
+              />
+            </div>
+
+            <div>
+              <div className="block text-xs font-bold mb-1">
+                {isAr ? "أنماط التشغيل المسموحة" : "Allowed Runtime Modes"}
+              </div>
               <div className="flex flex-wrap gap-2">
-                {AGRICULTURE_SECTOR_CODES.map((secCode) => {
-                  const prof = AGRICULTURE_SECTOR_PROFILES[secCode];
-                  const active = newEnabledSectors.includes(secCode);
-                  return (
-                    <button
-                      key={secCode}
-                      type="button"
-                      onClick={() =>
-                        setNewEnabledSectors((prev) =>
-                          prev.includes(secCode)
+                {CP_RUNTIME_MODES.map((m) => (
+                  <label
+                    key={m.id}
+                    className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold cursor-pointer"
+                  >
+                    <input
+                      id={`${formUid}-issue-mode-${m.id}`}
+                      name={`issueAllowedMode_${m.id}`}
+                      type="checkbox"
+                      checked={newAllowedModes.includes(m.id)}
+                      onChange={() =>
+                        setNewAllowedModes((prev) =>
+                          prev.includes(m.id)
                             ? prev.length > 1
-                              ? prev.filter((s) => s !== secCode)
+                              ? prev.filter((x) => x !== m.id)
                               : prev
-                            : [...prev, secCode]
+                            : [...prev, m.id]
                         )
                       }
-                      className={`px-3 py-1.5 rounded-xl border text-xs font-extrabold transition inline-flex items-center gap-1.5 ${
-                        active
-                          ? "border-emerald-600 bg-emerald-600 text-white"
-                          : "border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
-                      }`}
-                    >
-                      {active && <Check className="w-3.5 h-3.5 shrink-0" />}
-                      <span>{isAr ? prof.arName : prof.enName}</span>
-                    </button>
-                  );
-                })}
+                      className="rounded border-slate-300"
+                    />
+                    <span>{isAr ? m.labelAr : m.labelEn}</span>
+                  </label>
+                ))}
               </div>
             </div>
           </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+            <div>
+              <label htmlFor={`${formUid}-issue-users`} className="block text-[11px] font-bold mb-1">
+                {isAr ? "المستخدمون" : "Max Users"}
+              </label>
+              <input
+                id={`${formUid}-issue-users`}
+                name="issueMaxUsers"
+                type="number"
+                min={1}
+                max={10000}
+                value={newMaxUsers}
+                onChange={(e) => setNewMaxUsers(e.target.value)}
+                className="w-full min-h-[38px] rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 text-xs font-mono"
+              />
+            </div>
+            <div>
+              <label htmlFor={`${formUid}-issue-win`} className="block text-[11px] font-bold mb-1">
+                {isAr ? "ويندوز/مستخدم" : "Win/User"}
+              </label>
+              <input
+                id={`${formUid}-issue-win`}
+                name="issueWinPerUser"
+                type="number"
+                min={0}
+                max={10}
+                value={newWinPerUser}
+                onChange={(e) => setNewWinPerUser(e.target.value)}
+                className="w-full min-h-[38px] rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 text-xs font-mono"
+              />
+            </div>
+            <div>
+              <label htmlFor={`${formUid}-issue-android`} className="block text-[11px] font-bold mb-1">
+                {isAr ? "أندرويد/مستخدم" : "Android/User"}
+              </label>
+              <input
+                id={`${formUid}-issue-android`}
+                name="issueAndroidPerUser"
+                type="number"
+                min={0}
+                max={10}
+                value={newAndroidPerUser}
+                onChange={(e) => setNewAndroidPerUser(e.target.value)}
+                className="w-full min-h-[38px] rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 text-xs font-mono"
+              />
+            </div>
+            <div>
+              <label htmlFor={`${formUid}-issue-branches`} className="block text-[11px] font-bold mb-1">
+                {isAr ? "الفروع" : "Branches"}
+              </label>
+              <input
+                id={`${formUid}-issue-branches`}
+                name="issueMaxBranches"
+                type="number"
+                min={1}
+                max={1000}
+                value={newMaxBranches}
+                onChange={(e) => setNewMaxBranches(e.target.value)}
+                className="w-full min-h-[38px] rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 text-xs font-mono"
+              />
+            </div>
+            <div>
+              <label htmlFor={`${formUid}-issue-lan`} className="block text-[11px] font-bold mb-1">
+                {isAr ? "مقاعد LAN" : "LAN Seats"}
+              </label>
+              <input
+                id={`${formUid}-issue-lan`}
+                name="issueMaxLanSeats"
+                type="number"
+                min={1}
+                max={10000}
+                value={newMaxLanSeats}
+                onChange={(e) => setNewMaxLanSeats(e.target.value)}
+                className="w-full min-h-[38px] rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 text-xs font-mono"
+              />
+            </div>
+          </div>
+
+          <label className="flex items-center gap-2 text-xs font-bold cursor-pointer">
+            <input
+              id={`${formUid}-issue-provision`}
+              name="issueProvisionTenant"
+              type="checkbox"
+              checked={newProvisionTenant}
+              onChange={(e) => setNewProvisionTenant(e.target.checked)}
+              className="rounded border-slate-300"
+            />
+            <span>
+              {isAr
+                ? "تهيئة مساحة عمل سحابية معزولة تلقائياً (عند الإلغاء يتم توليد .uas و UASKEY فقط)"
+                : "Auto-provision isolated cloud workspace (uncheck for standalone .uas & UASKEY only)"}
+            </span>
+          </label>
 
           <button
             type="submit"
@@ -2120,12 +2592,14 @@ export function PlatformControlPanel({
       )}
 
       {/* TAB 3: PLATFORM AUDIT LOG */}
+      {mainTab === "billing" && <PlatformBillingPanel isAr={isAr} />}
+
       {mainTab === "audit" && (
         <div className="card-surface rounded-2xl border border-slate-200 dark:border-slate-800 p-4 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
             <div className="relative flex-1 max-w-md">
               <Search className="w-4 h-4 text-slate-400 absolute top-1/2 -translate-y-1/2 start-3 pointer-events-none" />
-              <input
+              <input id={`${formUid}-f16`} name="search_field_16" aria-label={isAr ? "بحث في سجل التدقيق..." : "Search audit events..."}
                 type="search"
                 value={auditSearch}
                 onChange={(e) => setAuditSearch(e.target.value)}
@@ -2134,10 +2608,25 @@ export function PlatformControlPanel({
               />
             </div>
 
-            <div className="flex items-center gap-2">
-              <select
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                aria-label={isAr ? "تصفية بمعرف المنشأة" : "Filter by tenant slug"}
+                value={auditTenantFilter}
+                onChange={(e) => {
+                  setAuditTenantFilter(e.target.value);
+                  setAuditPage(1);
+                }}
+                placeholder={isAr ? "معرف المنشأة (slug)" : "Tenant slug"}
+                dir="ltr"
+                className="min-h-[38px] w-36 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 text-xs font-mono"
+              />
+              <select id={`${formUid}-f17`} name="select_field_17" aria-label={isAr ? "نوع الكيان" : "Entity Type"}
                 value={auditEntityFilter}
-                onChange={(e) => setAuditEntityFilter(e.target.value)}
+                onChange={(e) => {
+                  setAuditEntityFilter(e.target.value);
+                  setAuditPage(1);
+                }}
                 className="min-h-[38px] rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 text-xs font-bold"
               >
                 <option value="ALL">{isAr ? "كل الكيانات" : "All Entities"}</option>
@@ -2145,6 +2634,7 @@ export function PlatformControlPanel({
                 <option value="TENANT">{isAr ? "المنشآت" : "Tenants"}</option>
                 <option value="DEVICE">{isAr ? "الأجهزة" : "Devices"}</option>
                 <option value="USER">{isAr ? "المستخدمون" : "Users"}</option>
+                <option value="PLATFORM">{isAr ? "المنصة" : "Platform"}</option>
               </select>
 
               <button
@@ -2159,6 +2649,40 @@ export function PlatformControlPanel({
             </div>
           </div>
 
+          <div className="flex items-center justify-between text-[11px] text-slate-500">
+            <span>
+              {isAr ? "الإجمالي:" : "Total:"} <bdi className="font-mono font-bold">{auditPagination.total}</bdi>
+              {auditSource && <span className="ms-2 px-1.5 py-0.5 rounded bg-emerald-100/70 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 font-mono text-[10px]">{auditSource}</span>}
+            </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={auditPage <= 1 || loadingAudit}
+                onClick={() => {
+                  const p = Math.max(1, auditPage - 1);
+                  setAuditPage(p);
+                  void loadPlatformAudit(p);
+                }}
+                className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 font-bold disabled:opacity-40"
+              >
+                {isAr ? "السابق" : "Prev"}
+              </button>
+              <span className="font-mono tabular-nums">{auditPagination.page} / {auditPagination.totalPages}</span>
+              <button
+                type="button"
+                disabled={auditPage >= auditPagination.totalPages || loadingAudit}
+                onClick={() => {
+                  const p = Math.min(auditPagination.totalPages, auditPage + 1);
+                  setAuditPage(p);
+                  void loadPlatformAudit(p);
+                }}
+                className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 font-bold disabled:opacity-40"
+              >
+                {isAr ? "التالي" : "Next"}
+              </button>
+            </div>
+          </div>
+
           {platformAuditLogs.length === 0 ? (
             <div className="py-8 text-center text-xs text-slate-500">
               {isAr ? "لا توجد سجلات مطابقة." : "No audit entries found."}
@@ -2168,26 +2692,196 @@ export function PlatformControlPanel({
               {platformAuditLogs.map((a) => (
                 <div
                   key={a.id}
-                  className="rounded-xl border border-slate-200 dark:border-slate-800 p-3 text-xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2"
+                  className="rounded-xl border border-slate-200 dark:border-slate-800 p-3 text-xs space-y-1.5"
                 >
-                  <div>
-                    <div className="font-bold">
-                      <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-mono text-[10px] me-2">
-                        {a.actionType}
-                      </span>
-                      <span>{a.details}</span>
+                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                    <div>
+                      <div className="font-bold">
+                        <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-mono text-[10px] me-2">
+                          {a.actionType}
+                        </span>
+                        <span>{a.details}</span>
+                      </div>
+                      <div className="text-[11px] text-slate-400 mt-0.5">
+                        {a.actorEmail} · {a.targetTenantSlug || "platform"} · {a.targetEntityType}:{a.targetEntityId}
+                        {a.reason ? ` · ${isAr ? "السبب" : "Reason"}: ${a.reason}` : ""}
+                      </div>
                     </div>
-                    <div className="text-[11px] text-slate-400 mt-0.5">
-                      {a.actorEmail} · {a.targetTenantSlug || "platform"} · {a.targetEntityType}:{a.targetEntityId}
+                    <div dir="ltr" className="font-mono text-[11px] text-slate-400 shrink-0">
+                      {formatDateTime(a.timestamp)}
                     </div>
                   </div>
-                  <div dir="ltr" className="font-mono text-[11px] text-slate-400 shrink-0">
-                    {formatDateTime(a.timestamp)}
-                  </div>
+                  {(a.beforeJson || a.afterJson) && (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2 pt-1.5 border-t border-slate-100 dark:border-slate-800 text-[10px] font-mono">
+                      {a.beforeJson && (
+                        <div className="rounded-lg bg-rose-50/70 dark:bg-rose-950/30 p-2 overflow-x-auto">
+                          <div className="font-sans font-bold text-rose-700 dark:text-rose-300 mb-0.5">{isAr ? "قبل التعديل" : "Before"}</div>
+                          <bdi dir="ltr">{a.beforeJson}</bdi>
+                        </div>
+                      )}
+                      {a.afterJson && (
+                        <div className="rounded-lg bg-emerald-50/70 dark:bg-emerald-950/30 p-2 overflow-x-auto">
+                          <div className="font-sans font-bold text-emerald-700 dark:text-emerald-300 mb-0.5">{isAr ? "بعد التعديل" : "After"}</div>
+                          <bdi dir="ltr">{a.afterJson}</bdi>
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               ))}
             </div>
           )}
+        </div>
+      )}
+
+      {/* TAB 4: LICENSE STATUS & ACTIVATION */}
+      {mainTab === "license" && (
+        <div className="space-y-4">
+          <div className="card-surface rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
+              <div className="flex items-center gap-2 font-black text-sm">
+                <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                <span>{isAr ? "حالة ترخيص المنصة الحالية" : "Active Platform License Status"}</span>
+              </div>
+              <button
+                type="button"
+                disabled={loadingLicenseStatus}
+                onClick={() => void loadLicenseStatus()}
+                className="min-h-[36px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold inline-flex items-center gap-1.5 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${loadingLicenseStatus ? "animate-spin" : ""}`} />
+                <span>{isAr ? "تحديث الحالة" : "Refresh"}</span>
+              </button>
+            </div>
+
+            {licenseStatusError && (
+              <div className="rounded-xl border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/30 p-3 text-xs text-rose-700 dark:text-rose-300">
+                {licenseStatusError}
+              </div>
+            )}
+
+            {licenseStatus ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3 space-y-0.5">
+                  <div className="text-[11px] text-slate-500">{isAr ? "الحالة" : "Status"}</div>
+                  <div className="font-black text-emerald-600">
+                    {licenseStatus.license_status}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3 space-y-0.5">
+                  <div className="text-[11px] text-slate-500">{isAr ? "رقم الترخيص" : "License ID"}</div>
+                  <div dir="ltr" className="font-mono font-bold">
+                    {licenseStatus.license_id || "—"}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3 space-y-0.5">
+                  <div className="text-[11px] text-slate-500">{isAr ? "المنشأة المرخصة" : "Licensed Company"}</div>
+                  <div className="font-bold truncate">
+                    {licenseStatus.company_name || licenseStatus.customer_name || "—"}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3 space-y-0.5">
+                  <div className="text-[11px] text-slate-500">{isAr ? "الصلاحية المتبقية" : "Expires / Remaining"}</div>
+                  <div dir="ltr" className="font-mono font-bold">
+                    {formatDateShort(licenseStatus.expires_at)} ({licenseStatus.remaining_days}d)
+                  </div>
+                </div>
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3 space-y-0.5">
+                  <div className="text-[11px] text-slate-500">{isAr ? "معرف الجهاز (HWID)" : "Hardware ID"}</div>
+                  <div dir="ltr" className="font-mono font-bold break-all">
+                    {licenseStatus.hwid || "—"}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3 space-y-1">
+                  <div className="text-[11px] text-slate-500">{isAr ? "رمز الطلب (Request Code)" : "Request Code"}</div>
+                  <div className="flex items-center gap-1.5">
+                    <span dir="ltr" className="font-mono font-bold text-[11px] truncate flex-1">
+                      {licenseStatus.request_code || "—"}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopy(licenseStatus.request_code, "cp-req-code", "Request Code")}
+                      className="p-1 rounded-md border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+                      title={isAr ? "نسخ رمز الطلب" : "Copy Request Code"}
+                    >
+                      <Copy className="w-3 h-3" />
+                    </button>
+                  </div>
+                </div>
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3 space-y-0.5">
+                  <div className="text-[11px] text-slate-500">{isAr ? "أنماط التشغيل المسموحة" : "Allowed Modes"}</div>
+                  <div dir="ltr" className="font-mono font-bold uppercase">
+                    {(licenseStatus.allowed_modes || []).join(", ") || "—"}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3 space-y-0.5">
+                  <div className="text-[11px] text-slate-500">{isAr ? "المقاعد والمستخدمون" : "Seats / Max Users"}</div>
+                  <div dir="ltr" className="font-mono font-bold">
+                    {licenseStatus.seats?.used_users ?? licenseStatus.active_seats ?? 0} / {licenseStatus.max_users ?? "—"}
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="py-6 text-center text-xs text-slate-500">
+                {isAr ? "جاري فحص حالة الترخيص..." : "Checking active license..."}
+              </div>
+            )}
+          </div>
+
+          <form
+            onSubmit={handleActivatePlatformLicense}
+            className="card-surface rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-4"
+          >
+            <div className="flex items-center gap-2 font-black text-sm border-b border-slate-200 dark:border-slate-800 pb-3">
+              <KeyRound className="w-4 h-4 text-emerald-600" />
+              <span>{isAr ? "تفعيل أو تجديد ترخيص النظام (UASKEY / .uas)" : "Activate or Renew License (UASKEY / .uas)"}</span>
+            </div>
+
+            <div>
+              <label htmlFor={`${formUid}-lic-activation-input`} className="block text-xs font-bold mb-1">
+                {isAr ? "مفتاح التفعيل (UASKEY-...) أو محتوى JSON لملف .uas" : "UASKEY-... Token or .uas JSON Content"}
+              </label>
+              <textarea
+                id={`${formUid}-lic-activation-input`}
+                name="licenseActivationInput"
+                rows={4}
+                dir="ltr"
+                value={activationPayloadText}
+                onChange={(e) => setActivationPayloadText(e.target.value)}
+                placeholder="UASKEY-... or { &quot;license_id&quot;: ... }"
+                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent p-3 font-mono text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <label
+                  htmlFor={`${formUid}-lic-file-upload`}
+                  className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>{isAr ? "استيراد ملف .uas" : "Load .uas File"}</span>
+                </label>
+                <input
+                  id={`${formUid}-lic-file-upload`}
+                  name="licenseFileUpload"
+                  type="file"
+                  accept=".uas,.txt,.json"
+                  onChange={handleReadUasFileUpload}
+                  className="sr-only"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={activatingLicense}
+                className="min-h-[42px] px-5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs inline-flex items-center gap-2 disabled:opacity-60"
+              >
+                {activatingLicense ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
+                <span>{isAr ? "تفعيل الترخيص الآن" : "Activate License Now"}</span>
+              </button>
+            </div>
+          </form>
         </div>
       )}
 
@@ -2214,10 +2908,10 @@ export function PlatformControlPanel({
             </div>
 
             <div>
-              <label className="block text-[11px] font-bold mb-1">
+              <label htmlFor={`${formUid}-f10`} className="block text-[11px] font-bold mb-1">
                 {confirmDialog.reasonLabel || (isAr ? "ملاحظة / سبب (اختياري)" : "Reason / Note (optional)")}
               </label>
-              <input
+              <input id={`${formUid}-f10`} name="text_field_10"
                 type="text"
                 value={confirmReason}
                 onChange={(e) => setConfirmReason(e.target.value)}

@@ -9,11 +9,13 @@ import {
   ClipboardList,
   CreditCard,
   Download,
+  ExternalLink,
   Globe2,
   Lock,
   MapPin,
   MessageCircle,
   Monitor,
+  Package,
   Phone,
   Plus,
   QrCode,
@@ -21,6 +23,7 @@ import {
   ShieldCheck,
   ShoppingBag,
   Sparkles,
+  Store,
   TrendingUp,
   UserPlus,
   Users,
@@ -37,7 +40,6 @@ import {
   buildTenantMarketplaceUrl,
   extractSubdomainSlugFromHost,
 } from "@/lib/tenant/tenantSlug";
-import { OpenMarketplaceHub } from "@/components/landing/OpenMarketplaceHub";
 import type { LanguageCode, TabId, ThemeName, UasBootstrapState, UasUser } from "@/types/uas";
 import { SubscriptionSignup } from "@/components/SubscriptionSignup";
 import { MotionModeToggle, SlideIn, Tilt3DCard, type SlideDirection } from "@/components/SlideMotion";
@@ -117,7 +119,14 @@ export function LandingPage({
   const [publicMetrics, setPublicMetrics] = useState<PublicSummary | null>(null);
   const [tenantSearchQuery, setTenantSearchQuery] = useState("");
   const [activeTenants, setActiveTenants] = useState<
-    Array<{ slug: string; nameAr: string; nameEn: string; tenantUrl: string }>
+    Array<{
+      slug: string;
+      nameAr: string;
+      nameEn: string;
+      tenantUrl: string;
+      brandColor?: string;
+      publishedItemCount?: number;
+    }>
   >([]);
   const [tenantClientCards, setTenantClientCards] = useState<
     Array<{
@@ -932,20 +941,129 @@ export function LandingPage({
           </section>
         )}
 
-        {/* Open Agricultural & Qat Marketplace Hub (Apex qat.world) */}
+        {/* Compact Live Agricultural Marketplace Summary Banner (Apex qat.world) */}
         {!isTenantBranded && (
-          <div id="marketplace" className="pb-10">
-            <OpenMarketplaceHub
-              isAr={isAr}
-              displayRootDomain="qat.world"
-              fallbackTenants={activeTenants.map((t) => ({
-                slug: t.slug,
-                nameAr: t.nameAr,
-                nameEn: t.nameEn,
-                tenantUrl: t.tenantUrl,
-              }))}
-            />
-          </div>
+          <section
+            id="live-marketplace-showcase"
+            data-testid="landing-marketplace-banner"
+            className="max-w-7xl mx-auto px-4 sm:px-8 py-6 sm:py-8"
+          >
+            <SlideIn direction="curtain-up" durationMs={650}>
+              <div className="relative overflow-hidden rounded-3xl border border-emerald-500/30 dark:border-emerald-400/25 bg-[var(--bg-card)] shadow-xl">
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -top-24 -start-20 w-80 h-80 rounded-full bg-emerald-500/20 blur-3xl"
+                />
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -bottom-28 -end-20 w-96 h-96 rounded-full bg-amber-500/15 blur-3xl"
+                />
+                <div className="relative grid grid-cols-1 lg:grid-cols-12 gap-6 p-6 sm:p-9 items-center">
+                  <div className="lg:col-span-7 space-y-4">
+                    <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full accent-badge text-xs font-black">
+                      <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                      <Store className="w-3.5 h-3.5" />
+                      <span>
+                        {isAr ? "السوق الزراعي المفتوح المباشر" : "Live Agricultural Marketplace"}
+                      </span>
+                      <span className="font-mono text-[10px] opacity-80" dir="ltr">
+                        market.qat.world
+                      </span>
+                    </div>
+
+                    <h3 className="text-2xl sm:text-3xl font-black leading-tight tracking-tight text-[var(--text-primary)]">
+                      {isAr
+                        ? "اكتشف عروض القطفات والمحاصيل المباشرة من المزارع والوكالات المعتمدة"
+                        : "Discover Live Harvest Offers & Verified Farm Agencies"}
+                    </h3>
+
+                    <p className="text-sm text-[var(--text-secondary)] leading-relaxed max-w-2xl">
+                      {isAr
+                        ? "منصة سوق مستقلة بواجهة عرض متكاملة، تحويل فوري لوحدات البيع (علاقية / ربطة / كرتون / كجم)، مشاركة سريعة للعروض، وطلب مباشر للأفراد وتجار الجملة B2B عبر market.qat.world."
+                        : "Dedicated marketplace platform with Multi-UOM harvest pricing (bunch / bundle / carton / kg), instant offer sharing, and unified Guest & B2B supply requests at market.qat.world."}
+                    </p>
+
+                    <div className="flex flex-wrap items-center gap-3 pt-1">
+                      <a
+                        href={buildMarketplaceHubUrl("qat.world")}
+                        data-testid="landing-banner-marketplace-cta"
+                        className="inline-flex items-center gap-2 px-6 py-3 rounded-2xl accent-bg text-sm font-black shadow-lg hover:opacity-95 transition"
+                      >
+                        <ShoppingBag className="w-4 h-4" />
+                        <span>
+                          {isAr ? "تصفح السوق الزراعي المباشر" : "Open Live Marketplace"}
+                        </span>
+                        <ExternalLink className="w-4 h-4" />
+                      </a>
+                      <a
+                        href={`${buildMarketplaceHubUrl("qat.world")}/?mode=b2b`}
+                        data-testid="landing-banner-b2b-cta"
+                        className="inline-flex items-center gap-2 px-5 py-3 rounded-2xl border border-[var(--border-color)] bg-[var(--bg-elevated)] hover:opacity-90 text-xs sm:text-sm font-extrabold text-[var(--text-primary)] transition"
+                      >
+                        <Store className="w-4 h-4 text-[var(--accent)]" />
+                        <span>{isAr ? "طلبات التوريد B2B" : "B2B Supply Requests"}</span>
+                      </a>
+                    </div>
+                  </div>
+
+                  <div className="lg:col-span-5 space-y-3">
+                    <div className="grid grid-cols-2 gap-3">
+                      <div className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-elevated)]/80 backdrop-blur-md p-4">
+                        <div className="text-[11px] font-bold text-[var(--text-secondary)] flex items-center gap-1.5">
+                          <Store className="w-3.5 h-3.5 text-[var(--accent)]" />
+                          {isAr ? "المزارع والوكالات النشطة" : "Active Farms & Agencies"}
+                        </div>
+                        <div className="text-2xl font-black text-[var(--accent)] mt-1">
+                          {fmtNum(activeTenants.length)}
+                        </div>
+                      </div>
+                      <div className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-elevated)]/80 backdrop-blur-md p-4">
+                        <div className="text-[11px] font-bold text-[var(--text-secondary)] flex items-center gap-1.5">
+                          <Package className="w-3.5 h-3.5 text-amber-500" />
+                          {isAr ? "الأصناف المعروضة" : "Published Items"}
+                        </div>
+                        <div className="text-2xl font-black text-amber-600 dark:text-amber-400 mt-1">
+                          {(() => {
+                            const total = activeTenants.reduce(
+                              (sum, t) => sum + (Number(t.publishedItemCount) || 0),
+                              0
+                            );
+                            return total > 0 ? fmtNum(total) : isAr ? "مباشر" : "Live";
+                          })()}
+                        </div>
+                      </div>
+                    </div>
+
+                    {activeTenants.length > 0 && (
+                      <div className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-primary)]/70 p-3.5 space-y-2">
+                        <div className="text-[11px] font-extrabold text-[var(--text-secondary)]">
+                          {isAr ? "وكالات ومزارع مشاركة في السوق:" : "Featured Agencies & Farms:"}
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          {activeTenants.slice(0, 6).map((t) => (
+                            <a
+                              key={t.slug}
+                              href={buildTenantMarketplaceUrl(t.slug, "qat.world")}
+                              data-testid={`landing-merchant-storefront-pill-${t.slug}`}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-[var(--border-color)] bg-[var(--bg-card)] hover:border-[var(--accent)] text-[11px] font-bold transition max-w-full"
+                            >
+                              <span
+                                className="w-2.5 h-2.5 rounded-full shrink-0"
+                                style={{ backgroundColor: t.brandColor || "#059669" }}
+                              />
+                              <span className="truncate max-w-[160px]">
+                                {isAr ? t.nameAr : t.nameEn || t.nameAr}
+                              </span>
+                            </a>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </SlideIn>
+          </section>
         )}
 
         {/* Active UAS Tenants Directory (Root apex qat.world only — placed directly above UAS Architecture) */}

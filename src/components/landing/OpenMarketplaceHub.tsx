@@ -49,7 +49,7 @@ export interface MarketplaceCartItem {
 }
 
 const SECTOR_LABELS: Record<string, { ar: string; en: string }> = {
-  HARVEST: { ar: "تجارة عامة وجملة", en: "General & Wholesale Trading" },
+  HARVEST: { ar: "القطاعات الزراعية والقطفات", en: "Agricultural Sectors & Harvests" },
   FMCG: { ar: "مواد استهلاكية سريعة", en: "FMCG" },
   FOOD_GROCERY: { ar: "مواد غذائية وتموين", en: "Food & Groceries" },
   BEVERAGES: { ar: "مشروبات وعصائر", en: "Beverages" },

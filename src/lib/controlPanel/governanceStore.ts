@@ -3,6 +3,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { resolveLicenseDataDirectory } from "@/lib/licensing/verifier";
 import { normalizeTenantId } from "@/lib/tenant/tenantContext";
+import {
+  deleteGovernanceStateFromDbAsync,
+  ensureGovernanceBackfilledToDb,
+  persistAuditLogToDbAsync,
+  persistGovernanceStateToDbAsync,
+} from "./governanceDbStore";
 
 export type LicenseGovernanceStatus = "active" | "suspended" | "revoked" | "expired";
 
@@ -52,12 +58,17 @@ export interface ControlPanelAuditEntry {
   id: string;
   timestamp: string;
   actorEmail: string;
+  actorUserId?: string | null;
   actorRole: string;
   actionType: string;
   targetTenantSlug: string | null;
-  targetEntityType: "TENANT" | "LICENSE" | "DEVICE" | "USER";
+  targetEntityType: "TENANT" | "LICENSE" | "DEVICE" | "USER" | "PLATFORM" | "POLICY" | "BROADCAST" | "COMMUNICATIONS";
   targetEntityId: string;
   details: string;
+  reason?: string | null;
+  beforeJson?: string | null;
+  afterJson?: string | null;
+  ipAddress?: string | null;
   metadata?: Record<string, unknown>;
 }
 
@@ -129,14 +140,24 @@ function loadState(): GovernanceStateFile {
   return cachedState;
 }
 
+function writeFileAtomic(targetPath: string, content: string): void {
+  const dir = path.dirname(targetPath);
+  if (!fs.existsSync(/*turbopackIgnore: true*/ dir)) {
+    fs.mkdirSync(/*turbopackIgnore: true*/ dir, { recursive: true, mode: 0o700 });
+  }
+  const tmpPath = path.join(
+    /*turbopackIgnore: true*/ dir,
+    `.${path.basename(targetPath)}.tmp.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}`
+  );
+  fs.writeFileSync(/*turbopackIgnore: true*/ tmpPath, content, { encoding: "utf8", mode: 0o600 });
+  fs.renameSync(/*turbopackIgnore: true*/ tmpPath, targetPath);
+}
+
 function saveState(state: GovernanceStateFile): void {
   const filePath = getGovernanceFilePath();
   const dir = path.dirname(filePath);
-  if (!fs.existsSync(/*turbopackIgnore: true*/ dir)) {
-    fs.mkdirSync(/*turbopackIgnore: true*/ dir, { recursive: true });
-  }
   const serialized = JSON.stringify(state, null, 2);
-  fs.writeFileSync(/*turbopackIgnore: true*/ filePath, serialized, "utf8");
+  writeFileAtomic(filePath, serialized);
   cachedState = state;
   cachedFilePath = filePath;
   try {
@@ -161,8 +182,7 @@ function saveState(state: GovernanceStateFile): void {
         fs.existsSync(path.join(/*turbopackIgnore: true*/ projectRoot, ".next", "standalone")) &&
         path.resolve(standalonePath) !== path.resolve(filePath)
       ) {
-        fs.mkdirSync(path.dirname(standalonePath), { recursive: true });
-        fs.writeFileSync(/*turbopackIgnore: true*/ standalonePath, serialized, "utf8");
+        writeFileAtomic(standalonePath, serialized);
       }
     } catch {
       // Non-fatal mirror
@@ -217,6 +237,13 @@ export function setTenantGovernanceRecord(
   };
   state.tenants[key] = record;
   saveState(state);
+  persistGovernanceStateToDbAsync({
+    recordType: "TENANT",
+    recordKey: key,
+    tenantSlug: record.slug,
+    payload: record,
+    updatedBy: record.updatedBy,
+  });
   return record;
 }
 
@@ -226,13 +253,21 @@ export function recordRotatedLicenseKey(entry: RotatedKeyRecord): void {
   const filtered = state.rotatedKeys.filter(
     (k) => !(k.licenseId.toUpperCase() === cleanId && normalizeSlugKey(k.slug) === normalizeSlugKey(entry.slug))
   );
-  filtered.unshift({
+  const stored: RotatedKeyRecord = {
     ...entry,
     licenseId: cleanId,
     slug: normalizeSlugKey(entry.slug),
-  });
+  };
+  filtered.unshift(stored);
   state.rotatedKeys = filtered;
   saveState(state);
+  persistGovernanceStateToDbAsync({
+    recordType: "ROTATED_KEY",
+    recordKey: `${stored.slug}::${stored.licenseId}`,
+    tenantSlug: stored.slug,
+    payload: stored,
+    updatedBy: stored.actorEmail,
+  });
 }
 
 export function listRotatedLicenseKeys(slug?: string): RotatedKeyRecord[] {
@@ -399,6 +434,13 @@ export function recordUserSessionRevocation(
   };
   state.userSessionRevocations[key] = next;
   saveState(state);
+  persistGovernanceStateToDbAsync({
+    recordType: "USER_REVOCATION",
+    recordKey: key,
+    tenantSlug: next.tenantId,
+    payload: next,
+    updatedBy: next.updatedBy,
+  });
   return next;
 }
 
@@ -441,6 +483,13 @@ export function clearUserSignInBlock(
   };
   state.userSessionRevocations[key] = next;
   saveState(state);
+  persistGovernanceStateToDbAsync({
+    recordType: "USER_REVOCATION",
+    recordKey: key,
+    tenantSlug: next.tenantId,
+    payload: next,
+    updatedBy: next.updatedBy,
+  });
   return next;
 }
 
@@ -469,6 +518,13 @@ export function recordDeviceSessionRevocation(
   };
   state.deviceSessionRevocations[key] = next;
   saveState(state);
+  persistGovernanceStateToDbAsync({
+    recordType: "DEVICE_REVOCATION",
+    recordKey: key,
+    tenantSlug: next.tenantId,
+    payload: next,
+    updatedBy: next.updatedBy,
+  });
   return next;
 }
 
@@ -492,6 +548,7 @@ export function clearDeviceSessionRevocation(tenantId: string, deviceId: string)
   if (state.deviceSessionRevocations && state.deviceSessionRevocations[key]) {
     delete state.deviceSessionRevocations[key];
     saveState(state);
+    deleteGovernanceStateFromDbAsync("DEVICE_REVOCATION", key);
   }
 }
 
@@ -503,12 +560,17 @@ export function appendControlPanelAudit(
     id: `cpa_${crypto.randomBytes(8).toString("hex")}`,
     timestamp: entry.timestamp || new Date().toISOString(),
     actorEmail: entry.actorEmail,
+    ...(entry.actorUserId ? { actorUserId: entry.actorUserId } : {}),
     actorRole: entry.actorRole,
     actionType: entry.actionType,
     targetTenantSlug: entry.targetTenantSlug,
     targetEntityType: entry.targetEntityType,
     targetEntityId: entry.targetEntityId,
     details: entry.details,
+    ...(entry.reason ? { reason: entry.reason } : {}),
+    ...(entry.beforeJson !== undefined ? { beforeJson: entry.beforeJson } : {}),
+    ...(entry.afterJson !== undefined ? { afterJson: entry.afterJson } : {}),
+    ...(entry.ipAddress ? { ipAddress: entry.ipAddress } : {}),
     ...(entry.metadata ? { metadata: entry.metadata } : {}),
   };
   state.auditLogs.unshift(record);
@@ -516,7 +578,17 @@ export function appendControlPanelAudit(
     state.auditLogs.length = MAX_AUDIT_ENTRIES;
   }
   saveState(state);
+  persistAuditLogToDbAsync(record);
   return record;
+}
+
+export function getGovernanceSnapshotForBackfill() {
+  const state = loadState();
+  return state;
+}
+
+export async function triggerGovernanceDbBackfill(): Promise<void> {
+  await ensureGovernanceBackfilledToDb(loadState());
 }
 
 export function listControlPanelAudits(filters?: {

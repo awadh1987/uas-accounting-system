@@ -5,12 +5,38 @@ import {
   isAdminPortalRequestHeaders,
 } from "@/lib/licensing/adminPortalHost";
 import {
+  SESSION_COOKIE_NAME,
   extractSubdomainSlugFromHost,
   getActiveCustomDomainSlugFromMemory,
   isApexCloudHost,
+  readUnverifiedSessionTenantFromCookie,
   resolveMarketplaceHostInfo,
 } from "@/lib/tenant/edgeHostRouting";
 import { buildCorsHeaders } from "@/lib/cors";
+
+const PROTECTED_ERP_PREFIXES = [
+  "/dashboard",
+  "/sales",
+  "/inventory",
+  "/accounting",
+  "/procurement",
+  "/customers",
+  "/workers",
+  "/expenses",
+  "/reports",
+  "/ledger",
+  "/coa",
+  "/system",
+  "/audit",
+  "/harvest",
+  "/commercial",
+  "/inbound-outbound",
+  "/payments",
+] as const;
+
+function matchesPathPrefix(pathname: string, prefixes: readonly string[]): boolean {
+  return prefixes.some((p) => pathname === p || pathname.startsWith(`${p}/`));
+}
 
 const TENANT_FAVICON_ROUTES = new Set<string>([
   "/apple-touch-icon.png",
@@ -160,6 +186,27 @@ export function proxy(request: NextRequest) {
     return applySensitiveAdminHeaders(
       NextResponse.redirect(`https://adminportal.${rootDomain}${pathname}${request.nextUrl.search}`, 307)
     );
+  }
+
+  // Unauthenticated access to deep ERP workspace routes
+  const isProtectedErpPath = !isApiRoute && matchesPathPrefix(pathname, PROTECTED_ERP_PREFIXES);
+  if (isProtectedErpPath) {
+    const sessionCookieVal = request.cookies.get(SESSION_COOKIE_NAME)?.value || null;
+    const sessionCookieTid = readUnverifiedSessionTenantFromCookie(sessionCookieVal);
+    if (resolvedSlug) {
+      const expectedSlug = resolvedSlug.toLowerCase();
+      const matchesTenant = Boolean(
+        sessionCookieVal &&
+        sessionCookieTid &&
+        sessionCookieTid !== "default" &&
+        sessionCookieTid.replace(/_/g, "-") === expectedSlug
+      );
+      if (!matchesTenant) {
+        return applySensitiveAdminHeaders(NextResponse.redirect(new URL("/admin", request.url), 307));
+      }
+    } else if (!marketHostInfo.isMarketplaceHost && isApexCloudHost(effectiveHost)) {
+      return NextResponse.redirect(new URL("/", request.url), 307);
+    }
   }
 
   const requestHeaders = new Headers(request.headers);
