@@ -114,8 +114,36 @@ export function DashboardTab({
   }, [filterFarmId, filterSubId, filterHarvest, filterPeriod]);
 
   useEffect(() => {
-    void loadExecutiveSummary();
-  }, [loadExecutiveSummary]);
+    let cancelled = false;
+    const controller = new AbortController();
+    const qs = new URLSearchParams();
+    if (filterFarmId && filterFarmId !== "ALL") qs.set("projectId", filterFarmId);
+    if (filterSubId && filterSubId !== "ALL") qs.set("subProjectId", filterSubId);
+    if (filterHarvest && filterHarvest !== "ALL") qs.set("harvest", filterHarvest);
+    if (filterPeriod !== "all") {
+      const days = filterPeriod === "7d" ? 7 : filterPeriod === "30d" ? 30 : 90;
+      const from = new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);
+      qs.set("from", from);
+    }
+    fetch(`/api/ops/dashboard-summary?${qs.toString()}`, {
+      cache: "no-store",
+      credentials: "include",
+      signal: controller.signal,
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (cancelled || !data?.success) return;
+        setLiveSummary(data);
+        setLastRefreshedAt(data.generatedAt || new Date().toISOString());
+      })
+      .catch(() => {
+        // Non-fatal fallback to local state KPIs (or aborted on filter change)
+      });
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [filterFarmId, filterSubId, filterHarvest, filterPeriod]);
 
   const availableFilterSubs = useMemo(() => {
     const target = filterFarmId && filterFarmId !== "ALL"
