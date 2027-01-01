@@ -1,0 +1,17 @@
+{
+  "identifier": "default",
+  "description": "Default capabilities for UAS Agri desktop window",
+  "local": true,
+  "windows": ["main"],
+  "remote": {
+    "urls": [
+      "https://qat.world/*",
+      "https://*.qat.world/*",
+      "http://127.0.0.1:*/*",
+      "http://localhost:*/*"
+    ]
+  },
+  "permissions": [
+    "core:default"
+  ]
+}

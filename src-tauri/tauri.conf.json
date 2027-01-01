@@ -1,0 +1,51 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "UAS Agri",
+  "version": "1.1.0",
+  "identifier": "com.uas.qat",
+  "mainBinaryName": "uas-agri",
+  "build": {
+    "frontendDist": "../out"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "UAS Agri",
+        "url": "https://qat.world",
+        "width": 1366,
+        "height": 840,
+        "minWidth": 960,
+        "minHeight": 640,
+        "resizable": true,
+        "center": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self' https://qat.world https://*.qat.world; script-src 'self' 'unsafe-inline' https://qat.world https://*.qat.world; style-src 'self' 'unsafe-inline' https://qat.world https://*.qat.world; img-src 'self' data: blob: https:; font-src 'self' data: https:; connect-src 'self' https://qat.world https://*.qat.world wss://qat.world wss://*.qat.world; frame-ancestors 'none'; object-src 'none'; base-uri 'self';"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "nsis"
+    ],
+    "publisher": "UAS Agri",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.png",
+      "icons/icon.ico"
+    ],
+    "windows": {
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper"
+      },
+      "nsis": {
+        "installMode": "currentUser",
+        "startMenuFolder": "UAS Agri"
+      }
+    }
+  }
+}

@@ -1,0 +1,55 @@
+{
+  "version": "1.1.0",
+  "versionCode": 2,
+  "appName": "UAS Agri",
+  "domain": "qat.world",
+  "fileName": "UAS-Mobile-Release-qat.world.apk",
+  "downloadUrl": "/downloads/UAS-Mobile-Release-qat.world.apk",
+  "sizeBytes": 5549489,
+  "sizeFormatted": "5.29 MB",
+  "fileSize": 5549489,
+  "fileSizeFormatted": "5.29 MB",
+  "sha256": "a4d41638521396f5793fc05e3e04e0adeecd6658743ad1abf188d0abcc9de504",
+  "updatedAt": "2027-01-01T18:45:59.912Z",
+  "apk": {
+    "file": "UAS-Mobile-Release-qat.world.apk",
+    "mirror": "uas-qat.apk",
+    "size": 5549489,
+    "sha256": "a4d41638521396f5793fc05e3e04e0adeecd6658743ad1abf188d0abcc9de504"
+  },
+  "exe": {
+    "file": "UAS-Setup-Win64-qat.world.exe",
+    "mirror": "uas-qat-setup.exe",
+    "size": 4020146,
+    "sha256": "6066f0cee7566266163f1e8e23200bdc3159a958fc96d3020989d1a7a240bfb7"
+  },
+  "packages": {
+    "android": {
+      "fileName": "UAS-Mobile-Release-qat.world.apk",
+      "downloadUrl": "/downloads/UAS-Mobile-Release-qat.world.apk",
+      "mirrorFileName": "uas-qat.apk",
+      "mirrorDownloadUrl": "/downloads/uas-qat.apk",
+      "applicationId": "com.uas.accounting.qat",
+      "appName": "UAS Agri",
+      "defaultServerUrl": "https://qat.world",
+      "version": "1.1.0",
+      "versionCode": 2,
+      "sizeBytes": 5549489,
+      "sizeFormatted": "5.29 MB",
+      "sha256": "a4d41638521396f5793fc05e3e04e0adeecd6658743ad1abf188d0abcc9de504"
+    },
+    "windows": {
+      "fileName": "UAS-Setup-Win64-qat.world.exe",
+      "downloadUrl": "/downloads/UAS-Setup-Win64-qat.world.exe",
+      "mirrorFileName": "uas-qat-setup.exe",
+      "mirrorDownloadUrl": "/downloads/uas-qat-setup.exe",
+      "identifier": "com.uas.qat",
+      "productName": "UAS Agri",
+      "defaultServerUrl": "https://qat.world",
+      "version": "1.1.0",
+      "sizeBytes": 4020146,
+      "sizeFormatted": "3.83 MB",
+      "sha256": "6066f0cee7566266163f1e8e23200bdc3159a958fc96d3020989d1a7a240bfb7"
+    }
+  }
+}

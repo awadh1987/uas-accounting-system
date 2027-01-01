@@ -1,14 +1,14 @@
 import type { CapacitorConfig } from "@capacitor/cli";
 
-const serverUrl = process.env.CAPACITOR_SERVER_URL?.trim();
+const serverUrl = process.env.CAPACITOR_SERVER_URL?.trim() || "https://qat.world";
 
 const config: CapacitorConfig = {
-  appId: "com.uas.accounting",
-  appName: "UAS Accounting",
+  appId: "com.uas.accounting.qat",
+  appName: "UAS Agri",
   webDir: "out",
-  backgroundColor: "#f8fafc",
+  backgroundColor: "#14532d",
   server: {
-    ...(serverUrl ? { url: serverUrl } : {}),
+    url: serverUrl,
     androidScheme: "https",
     iosScheme: "capacitor",
     cleartext: false,

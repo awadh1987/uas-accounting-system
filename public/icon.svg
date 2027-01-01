@@ -1,18 +1,68 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
   <defs>
-    <linearGradient id="agriBg" x1="0" y1="0" x2="1" y2="1">
+    <radialGradient id="bgGrad" cx="50%" cy="38%" r="70%">
       <stop offset="0%" stop-color="#166534"/>
-      <stop offset="100%" stop-color="#15803d"/>
-    </linearGradient>
-    <linearGradient id="goldRing" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#facc15"/>
-      <stop offset="100%" stop-color="#ca8a04"/>
-    </linearGradient>
+      <stop offset="62%" stop-color="#14532D"/>
+      <stop offset="100%" stop-color="#0B3B1E"/>
+    </radialGradient>
+    <clipPath id="clip"><rect x="0" y="0" width="512" height="512" rx="108" ry="108"/></clipPath>
   </defs>
-  <rect width="64" height="64" rx="15" fill="url(#agriBg)"/>
-  <rect x="4" y="4" width="56" height="56" rx="12" fill="none" stroke="url(#goldRing)" stroke-width="2.75"/>
-  <circle cx="44" cy="19" r="5.5" fill="#facc15"/>
-  <path d="M47 17C28 17 17 25 17 40c0 2.2.4 4.2 1 6 1.8.6 3.9 1 6.2 1 15 0 22.8-10.2 22.8-30Z" fill="#ffffff" fill-opacity="0.96"/>
-  <path d="M18 46c7.5-7.5 14.5-14 24.5-20" stroke="#ca8a04" stroke-width="3.2" stroke-linecap="round"/>
-  <path d="M14 52h36" stroke="#facc15" stroke-width="3" stroke-linecap="round"/>
+  <g clip-path="url(#clip)">
+    <rect x="0" y="0" width="512" height="512" rx="108" ry="108" fill="url(#bgGrad)"/>
+    
+    
+    <g transform="translate(256, 238) scale(0.82) translate(-256, -256)">
+      <!-- Subtle soft halo behind sprout -->
+      <circle cx="256" cy="214" r="142" fill="#22C55E" fill-opacity="0.12"/>
+
+      <!-- Left botanical leaf (mint-white outer, lime inner vein) -->
+      <path d="M 252 292
+               C 162 288, 108 228, 112 142
+               C 192 138, 250 184, 252 292 Z"
+            fill="#ECFDF5"/>
+      <path d="M 244 282
+               C 212 246, 174 206, 138 168"
+            fill="none" stroke="#14532D" stroke-width="10" stroke-linecap="round"/>
+
+      <!-- Right botanical leaf (fresh lime green) -->
+      <path d="M 260 292
+               C 350 288, 404 228, 400 142
+               C 320 138, 262 184, 260 292 Z"
+            fill="#22C55E"/>
+      <path d="M 268 282
+               C 300 246, 338 206, 374 168"
+            fill="none" stroke="#14532D" stroke-width="10" stroke-linecap="round"/>
+
+      <!-- Top center young sprout leaf -->
+      <path d="M 256 218
+               C 218 168, 224 98, 256 62
+               C 288 98, 294 168, 256 218 Z"
+            fill="#4ADE80"/>
+      <path d="M 256 206 L 256 96"
+            fill="none" stroke="#14532D" stroke-width="9" stroke-linecap="round"/>
+
+      <!-- Central stem -->
+      <path d="M 256 322 L 256 216"
+            fill="none" stroke="#ECFDF5" stroke-width="14" stroke-linecap="round"/>
+
+      <!-- Agricultural terrace / soil wave arcs -->
+      <path d="M 142 330 Q 256 296 370 330"
+            fill="none" stroke="#ECFDF5" stroke-width="14" stroke-linecap="round"/>
+      <path d="M 178 358 Q 256 334 334 358"
+            fill="none" stroke="#22C55E" stroke-width="10" stroke-linecap="round" stroke-opacity="0.9"/>
+    </g>
+  
+    
+          <g>
+            <rect x="138" y="362" width="236" height="80" rx="40" fill="#ECFDF5" stroke="#14532D" stroke-width="8"/>
+            <g fill="none" stroke="#14532D" stroke-width="13" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="198.0" cy="400.2" r="17.6"/>
+              <path d="M 205.0 408.2 L 218.0 426.0"/>
+              <path d="M 236.0 424.0 L 256.0 380.0 L 276.0 424.0 M 244.8 409.0 L 267.2 409.0"/>
+              <path d="M 294.0 380.0 L 334.0 380.0 M 314.0 380.0 L 314.0 424.0"/>
+            </g>
+          </g>
+        
+    <rect x="20" y="20" width="472" height="472" rx="92" ry="92" fill="none" stroke="#22C55E" stroke-width="16" stroke-opacity="0.95"/>
+  </g>
 </svg>

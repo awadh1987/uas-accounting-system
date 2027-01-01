@@ -6,11 +6,15 @@ const rootDir = process.cwd();
 const apiDir = path.join(rootDir, "src", "app", "api");
 const controlPanelPageDir = path.join(rootDir, "src", "app", "control-panel");
 const superadminPageDir = path.join(rootDir, "src", "app", "superadmin");
+const adminPageDir = path.join(rootDir, "src", "app", "admin");
+const marketplacePageDir = path.join(rootDir, "src", "app", "marketplace");
 const proxyFile = path.join(rootDir, "src", "proxy.ts");
 const backupDir = path.join(rootDir, ".capacitor-api-backup");
 const backupApiDir = path.join(backupDir, "api");
 const backupControlPanelDir = path.join(backupDir, "control-panel");
 const backupSuperadminDir = path.join(backupDir, "superadmin");
+const backupAdminDir = path.join(backupDir, "admin");
+const backupMarketplaceDir = path.join(backupDir, "marketplace");
 const backupProxyFile = path.join(backupDir, "proxy.ts");
 const nextCacheDir = path.join(rootDir, ".next");
 const apkStashDir = path.join(rootDir, ".capacitor-apk-stash");
@@ -44,6 +48,8 @@ const stashedApks = [];
 let movedApi = false;
 let movedControlPanel = false;
 let movedSuperadmin = false;
+let movedAdmin = false;
+let movedMarketplace = false;
 let movedProxy = false;
 let isCleaningUp = false;
 
@@ -115,6 +121,14 @@ function restoreWorkspace() {
     if ((movedSuperadmin || !fs.existsSync(superadminPageDir)) && fs.existsSync(backupSuperadminDir)) {
       movePathSafe(backupSuperadminDir, superadminPageDir);
       movedSuperadmin = false;
+    }
+    if ((movedAdmin || !fs.existsSync(adminPageDir)) && fs.existsSync(backupAdminDir)) {
+      movePathSafe(backupAdminDir, adminPageDir);
+      movedAdmin = false;
+    }
+    if ((movedMarketplace || !fs.existsSync(marketplacePageDir)) && fs.existsSync(backupMarketplaceDir)) {
+      movePathSafe(backupMarketplaceDir, marketplacePageDir);
+      movedMarketplace = false;
     }
     if ((movedProxy || !fs.existsSync(proxyFile)) && fs.existsSync(backupProxyFile)) {
       movePathSafe(backupProxyFile, proxyFile);
@@ -213,6 +227,8 @@ try {
   movedApi = movePathSafe(apiDir, backupApiDir);
   movedControlPanel = movePathSafe(controlPanelPageDir, backupControlPanelDir);
   movedSuperadmin = movePathSafe(superadminPageDir, backupSuperadminDir);
+  movedAdmin = movePathSafe(adminPageDir, backupAdminDir);
+  movedMarketplace = movePathSafe(marketplacePageDir, backupMarketplaceDir);
   movedProxy = movePathSafe(proxyFile, backupProxyFile);
 
   if (fs.existsSync(nextCacheDir)) {
@@ -232,8 +248,8 @@ try {
     },
   });
 
-  // Ensure no excluded root-platform routes leaked into ./out
-  for (const excludedOut of ["control-panel", "superadmin"]) {
+  // Ensure no excluded root-platform or dynamic SSR routes leaked into ./out
+  for (const excludedOut of ["control-panel", "superadmin", "admin", "marketplace"]) {
     const excludedPath = path.join(rootDir, "out", excludedOut);
     if (fs.existsSync(excludedPath)) {
       fs.rmSync(excludedPath, { recursive: true, force: true });

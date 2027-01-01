@@ -61,3 +61,6 @@ remediation-backups/
 *.key
 *.jks
 *.keystore
+.cache/
+src-tauri/target/
+src-tauri/gen/
