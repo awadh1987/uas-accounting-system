@@ -1,5 +1,7 @@
 "use client";
 
+import { useConfirmAction } from "@/components/ui/useConfirmAction";
+
 import { CostCenterSelector } from "@/components/CostCenterSelector";
 import { SaveDraftButton } from "@/components/SaveDraftButton";
 
@@ -196,6 +198,7 @@ export function MultiUnitInventoryPanel({
   onToast,
 }: MultiUnitInventoryPanelProps) {
   const isAr = lang === "ar";
+  const { confirmAction, confirmDialog } = useConfirmAction(isAr ? "rtl" : "ltr");
   const notify = useCallback((msg: string) => onToast?.(msg), [onToast]);
 
   const [units, setUnits] = useState<UomRecord[]>([]);
@@ -369,13 +372,15 @@ export function MultiUnitInventoryPanel({
 
   const handleDeleteItem = useCallback(
     async (item: InventoryItemRecord, skipConfirm = false) => {
-      if (
-        !skipConfirm &&
-        !confirm(
-          `هل أنت متأكد من حذف الصنف (${item.nameAr})؟ في حال وجود حركات مخزنية أو فواتير مرتبطة سيتم أرشفته آلياً حفاظاً على التاريخ المالي.`
-        )
-      )
-        return;
+      if (!skipConfirm) {
+        const ok = await confirmAction({
+          title: isAr ? "تأكيد حذف / أرشفة الصنف" : "Delete / Archive Item",
+          description: `هل أنت متأكد من حذف الصنف (${item.nameAr})؟ في حال وجود حركات مخزنية أو فواتير مرتبطة سيتم أرشفته آلياً حفاظاً على التاريخ المالي.`,
+          confirmLabel: isAr ? "حذف / أرشفة" : "Delete / Archive",
+          tone: "danger",
+        });
+        if (!ok) return;
+      }
       try {
         const res = await safeFetchJson<{ message?: string; error?: string }>("/api/system/lifecycle", {
           method: "POST",
@@ -390,7 +395,7 @@ export function MultiUnitInventoryPanel({
         notify(msg);
       }
     },
-    [loadAll, notify]
+    [confirmAction, isAr, loadAll, notify]
   );
 
   const [prevSectorFilter, setPrevSectorFilter] = useState(sectorFilter);
@@ -2204,6 +2209,7 @@ export function MultiUnitInventoryPanel({
           </div>
         )}
       </div>
+      {confirmDialog}
     </div>
   );
 }

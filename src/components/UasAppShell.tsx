@@ -2700,7 +2700,9 @@ export function UasAppShell() {
                   />
                 )}
 
-                {activeTab === "prompt" && <PromptTab onToast={showToast} />}
+                {process.env.NODE_ENV === "development" && activeTab === "prompt" && (
+                  <PromptTab onToastAction={showToast} />
+                )}
               </TabErrorBoundary>
             </main>
           </div>

@@ -177,7 +177,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
           isActive: true,
         },
       });
-      // Accounting-Core: every warehouse owns a Gen-6 inventory GL leaf + Cost Center
+      // Accounting-Core: every warehouse owns a dedicated inventory GL leaf + Cost Center
       const prov = await provisionEntityGen6AccountAndCostCenter({
         entityType: "WAREHOUSE",
         entityId: warehouse.id,

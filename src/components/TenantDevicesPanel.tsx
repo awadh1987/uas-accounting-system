@@ -1,5 +1,7 @@
 "use client";
 
+import { useConfirmAction } from "@/components/ui/useConfirmAction";
+
 import { useId, useCallback, useEffect, useState } from "react";
 import {
   AlertTriangle,
@@ -84,6 +86,7 @@ export function TenantDevicesPanel({
   const formUid = useId();
   const isAr = lang === "ar";
   const [devices, setDevices] = useState<UasTenantDevice[]>([]);
+  const { confirmAction, confirmDialog } = useConfirmAction(isAr ? "rtl" : "ltr");
   const [seatUsage, setSeatUsage] = useState<SeatUsage | null>(null);
   const [myRequests, setMyRequests] = useState<SeatDeviceRequestSummary[]>([]);
   const [canManageSeats, setCanManageSeats] = useState(false);
@@ -231,16 +234,20 @@ export function TenantDevicesPanel({
     extra?: Record<string, unknown>
   ) {
     if (readOnly) return;
-    if ((action === "REVOKE" || action === "REJECT") && typeof window !== "undefined") {
-      const ok = window.confirm(
-        action === "REJECT"
-          ? isAr
-            ? `هل تريد رفض طلب تفعيل الجهاز "${device.deviceLabel || device.deviceId}"؟`
-            : `Reject device activation request for "${device.deviceLabel || device.deviceId}"?`
-          : isAr
-            ? `هل تريد إلغاء صلاحية الجهاز "${device.deviceLabel || device.deviceId}" نهائياً ومسح بيانات الجلسة وتحرير مقعد الترخيص؟`
-            : `Revoke device "${device.deviceLabel || device.deviceId}", wipe its session credentials, and release its license seat?`
-      );
+    if (action === "REVOKE" || action === "REJECT") {
+      const ok = await confirmAction({
+        title: action === "REJECT" ? (isAr ? "تأكيد رفض الجهاز" : "Reject Device") : (isAr ? "تأكيد إلغاء الجهاز" : "Revoke Device"),
+        description:
+          action === "REJECT"
+            ? isAr
+              ? `هل تريد رفض طلب تفعيل الجهاز "${device.deviceLabel || device.deviceId}"؟`
+              : `Reject device activation request for "${device.deviceLabel || device.deviceId}"?`
+            : isAr
+              ? `هل تريد إلغاء صلاحية الجهاز "${device.deviceLabel || device.deviceId}" نهائياً ومسح بيانات الجلسة وتحرير مقعد الترخيص؟`
+              : `Revoke device "${device.deviceLabel || device.deviceId}", wipe its session credentials, and release its license seat?`,
+        confirmLabel: action === "REJECT" ? (isAr ? "رفض" : "Reject") : (isAr ? "إلغاء الصلاحية" : "Revoke"),
+        tone: "danger",
+      });
       if (!ok) return;
     }
 
@@ -288,12 +295,15 @@ export function TenantDevicesPanel({
     deviceName?: string;
   }) {
     if (readOnly) return;
-    if (params.action === "REVOKE" && typeof window !== "undefined") {
-      const ok = window.confirm(
-        isAr
+    if (params.action === "REVOKE") {
+      const ok = await confirmAction({
+        title: isAr ? "تأكيد إلغاء الجهاز" : "Revoke Device",
+        description: isAr
           ? `هل تريد إلغاء صلاحية الجهاز (${params.deviceId}) للمستخدم ${params.userEmail}؟`
-          : `Revoke device ${params.deviceId} for ${params.userEmail}?`
-      );
+          : `Revoke device ${params.deviceId} for ${params.userEmail}?`,
+        confirmLabel: isAr ? "إلغاء الصلاحية" : "Revoke",
+        tone: "danger",
+      });
       if (!ok) return;
     }
 
@@ -349,14 +359,15 @@ export function TenantDevicesPanel({
 
   async function handleDeleteDevice(device: UasTenantDevice) {
     if (readOnly) return;
-    if (typeof window !== "undefined") {
-      const ok = window.confirm(
-        isAr
-          ? `هل تريد حذف سجل الجهاز "${device.deviceLabel || device.deviceId}" نهائياً وتحرير مقعد الترخيص المرتبط به؟`
-          : `Delete device "${device.deviceLabel || device.deviceId}" permanently and release its bound license seat?`
-      );
-      if (!ok) return;
-    }
+    const ok = await confirmAction({
+      title: isAr ? "تأكيد حذف الجهاز" : "Delete Device",
+      description: isAr
+        ? `هل تريد حذف سجل الجهاز "${device.deviceLabel || device.deviceId}" نهائياً وتحرير مقعد الترخيص المرتبط به؟`
+        : `Delete device "${device.deviceLabel || device.deviceId}" permanently and release its bound license seat?`,
+      confirmLabel: isAr ? "حذف نهائي" : "Delete",
+      tone: "danger",
+    });
+    if (!ok) return;
 
     setBusyDeviceId(device.deviceId);
     try {
@@ -1021,6 +1032,7 @@ export function TenantDevicesPanel({
           })}
         </div>
       )}
+      {confirmDialog}
     </div>
   );
 }

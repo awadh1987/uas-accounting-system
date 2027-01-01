@@ -15,6 +15,8 @@ import {
 import { EmptyState } from "@/components/EmptyState";
 import { SlideOverDrawer } from "@/components/SlideOverDrawer";
 import { ActionOverflowMenu } from "@/components/ActionOverflowMenu";
+import { useConfirmAction } from "@/components/ui/useConfirmAction";
+import { makeClientIdempotencyKey } from "@/lib/idempotencyKey";
 import { UasDateInput } from "@/components/UasDateInput";
 import { computeWorkerWageTotals, fmtNum } from "@/lib/formulas";
 import { formatIsoToDmy, formatRefreshTimestamp } from "@/lib/uiFormatters";
@@ -119,6 +121,9 @@ export function WorkersTab({
   const [filterWorker, setFilterWorker] = useState("ALL");
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [lifecycleBusyId, setLifecycleBusyId] = useState<string | null>(null);
+  const { confirmAction, confirmDialog } = useConfirmAction("rtl");
   const [accountingDir, setAccountingDir] = useState<AccountingDirectionValue>({
     accountCode: "511101",
     isCustom: false,
@@ -199,6 +204,7 @@ export function WorkersTab({
     const harv =
       activeProj?.harvests.includes(harvest) ? harvest : activeProj?.harvests[0] || "القطفة الأولى";
 
+    if (isSubmitting) return;
     // Non-blocking Duplicate Entry Warning
     if (!editingId) {
       const wageTotal = (Number(dailyWage) || 0) * (Number(days) || 1);
@@ -209,9 +215,12 @@ export function WorkersTab({
           Math.abs(Number(w.total) - wageTotal) < 0.01
       );
       if (isDuplicate) {
-        const proceed = window.confirm(
-          `⚠️ تنبيه بوجود سجل أجور مماثل:\nتم العثور على سجل سابق لنفس العامل (${name.trim()}) في هذا المشروع بنفس المبلغ (${wageTotal.toLocaleString()} ريال).\n\nهل ترغب في المتابعة وتأكيد تسجيل السجل؟`
-        );
+        const proceed = await confirmAction({
+          title: "تنبيه بوجود سجل أجور مماثل",
+          description: `تم العثور على سجل سابق لنفس العامل (${name.trim()}) في هذا المشروع بنفس المبلغ (${wageTotal.toLocaleString()} ريال).\n\nهل ترغب في المتابعة وتأكيد تسجيل السجل؟`,
+          confirmLabel: "متابعة وتسجيل",
+          tone: "warning",
+        });
         if (!proceed) return;
       }
     }
@@ -232,10 +241,16 @@ export function WorkersTab({
       expenseAccountCode: accountingDir.accountCode || "511101",
       customAccount: accountingDir.isCustom ? accountingDir.customAccount : undefined,
     };
-    const ok =
-      editingId && onEditWorker
-        ? await onEditWorker(editingId, payload)
-        : await onAddWorker(payload);
+    setIsSubmitting(true);
+    let ok = false;
+    try {
+      ok =
+        editingId && onEditWorker
+          ? await onEditWorker(editingId, payload)
+          : await onAddWorker(payload);
+    } finally {
+      setIsSubmitting(false);
+    }
     if (ok) {
       setEditingId(null);
       setName("");
@@ -274,10 +289,15 @@ export function WorkersTab({
 
   const handleArchiveMasterWorker = React.useCallback(
     async (w: WorkerMasterItem) => {
+      if (lifecycleBusyId) return;
+      setLifecycleBusyId(w.id);
       try {
         const res = await fetch("/api/system/lifecycle", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            "X-Idempotency-Key": makeClientIdempotencyKey(`worker-archive-${w.id}`),
+          },
           body: JSON.stringify({ entityType: "Worker", id: w.id, action: "ARCHIVE" }),
         });
         const data = await res.json();
@@ -287,17 +307,24 @@ export function WorkersTab({
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : "تعذر أرشفة العامل";
         onToast(msg);
+      } finally {
+        setLifecycleBusyId(null);
       }
     },
-    [loadMasterWorkers, onToast]
+    [lifecycleBusyId, loadMasterWorkers, onToast]
   );
 
   const handleRestoreMasterWorker = React.useCallback(
     async (w: WorkerMasterItem) => {
+      if (lifecycleBusyId) return;
+      setLifecycleBusyId(w.id);
       try {
         const res = await fetch("/api/system/lifecycle", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            "X-Idempotency-Key": makeClientIdempotencyKey(`worker-restore-${w.id}`),
+          },
           body: JSON.stringify({ entityType: "Worker", id: w.id, action: "RESTORE" }),
         });
         const data = await res.json();
@@ -307,9 +334,11 @@ export function WorkersTab({
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : "تعذر استعادة العامل";
         onToast(msg);
+      } finally {
+        setLifecycleBusyId(null);
       }
     },
-    [loadMasterWorkers, onToast]
+    [lifecycleBusyId, loadMasterWorkers, onToast]
   );
 
   const [refreshing, setRefreshing] = useState(false);
@@ -331,17 +360,24 @@ export function WorkersTab({
 
   const handleDeleteMasterWorker = React.useCallback(
     async (w: WorkerMasterItem, skipConfirm = false) => {
-      if (
-        !skipConfirm &&
-        !confirm(
-          `هل أنت متأكد من حذف العامل (${w.name})؟ في حال وجود سجلات أجور أو قيود مرتبطة سيتم أرشفته آلياً حفاظاً على التاريخ المالي.`
-        )
-      )
-        return;
+      if (lifecycleBusyId) return;
+      if (!skipConfirm) {
+        const ok = await confirmAction({
+          title: "تأكيد حذف / أرشفة العامل",
+          description: `هل أنت متأكد من حذف العامل (${w.name})؟ في حال وجود سجلات أجور أو قيود مرتبطة سيتم أرشفته آلياً حفاظاً على التاريخ المالي.`,
+          confirmLabel: "حذف / أرشفة",
+          tone: "danger",
+        });
+        if (!ok) return;
+      }
+      setLifecycleBusyId(w.id);
       try {
         const res = await fetch("/api/system/lifecycle", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            "X-Idempotency-Key": makeClientIdempotencyKey(`worker-del-${w.id}`),
+          },
           body: JSON.stringify({ entityType: "Worker", id: w.id, action: "SAFE_DELETE" }),
         });
         const data = await res.json();
@@ -351,9 +387,11 @@ export function WorkersTab({
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : "تعذر حذف العامل";
         onToast(msg);
+      } finally {
+        setLifecycleBusyId(null);
       }
     },
-    [loadMasterWorkers, onToast]
+    [confirmAction, lifecycleBusyId, loadMasterWorkers, onToast]
   );
 
   return (
@@ -544,8 +582,16 @@ export function WorkersTab({
             onToast={onToast}
             className="w-full"
           />
-          <button type="submit" className="w-full py-2.5 rounded-xl accent-bg font-bold shadow-sm">
-            {editingId ? "حفظ تعديلات سجل العامل" : "+ إضافة سجل أجر العامل"}
+          <button
+            type="submit"
+            disabled={isSubmitting}
+            className="w-full py-2.5 rounded-xl accent-bg font-bold shadow-sm disabled:opacity-60 disabled:cursor-not-allowed"
+          >
+            {isSubmitting
+              ? "جارٍ الحفظ..."
+              : editingId
+                ? "حفظ تعديلات سجل العامل"
+                : "+ إضافة سجل أجر العامل"}
           </button>
         </form>
       </SlideOverDrawer>
@@ -1030,6 +1076,7 @@ export function WorkersTab({
         }}
         onToast={onToast}
       />
+      {confirmDialog}
     </section>
   );
 }

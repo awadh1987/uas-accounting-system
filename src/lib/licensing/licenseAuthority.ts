@@ -101,7 +101,7 @@ export async function releaseKeySeat(
 }
 
 /**
- * Cloud license authority (trading-ye.online `/api/licensing/verify-key`).
+ * Cloud license authority (qat.world `/api/licensing/verify-key`).
  *
  * The UASKEY token carries the Ed25519-signed license, so verification is stateless; only seat
  * bindings are stored (LicenseDeviceBinding + LicenseSeatDeviceRequest) — through the very same

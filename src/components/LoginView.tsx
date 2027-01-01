@@ -1,5 +1,7 @@
 "use client";
 
+import { useConfirmAction } from "@/components/ui/useConfirmAction";
+
 import React, { useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import {
@@ -97,6 +99,7 @@ export function LoginView({
   onToast,
 }: LoginViewProps) {
   const isAr = lang === "ar";
+  const { confirmAction, confirmDialog } = useConfirmAction(isAr ? "rtl" : "ltr");
   const isInstalledApp = useSyncExternalStore(
     loginNoopSubscribe,
     getClientInstalledSnapshot,
@@ -314,7 +317,7 @@ export function LoginView({
     }
   }
 
-  function handleApplyServerUrl(urlToApply: string) {
+  async function handleApplyServerUrl(urlToApply: string) {
     const clean = urlToApply.trim().replace(/\/+$/, "");
     if (!clean) {
       const restored = resetApiBaseUrl({
@@ -335,8 +338,13 @@ export function LoginView({
       targetUrl: clean,
       currentOrigin,
     });
-    if (drift.requiresConfirmation && typeof window !== "undefined") {
-      const proceed = window.confirm(isAr ? drift.messageAr : drift.messageEn);
+    if (drift.requiresConfirmation) {
+      const proceed = await confirmAction({
+        title: isAr ? "تأكيد تغيير عنوان الخادم" : "Confirm Server Endpoint Change",
+        description: isAr ? drift.messageAr : drift.messageEn,
+        confirmLabel: isAr ? "متابعة وحفظ" : "Proceed & Save",
+        tone: "warning",
+      });
       if (!proceed) return;
     }
 
@@ -1013,6 +1021,7 @@ export function LoginView({
           </div>
         </div>
       )}
+      {confirmDialog}
     </div>
   );
 }

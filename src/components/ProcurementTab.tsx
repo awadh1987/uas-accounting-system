@@ -5,6 +5,8 @@ import { SaveDraftButton } from "@/components/SaveDraftButton";
 import { PhoneContactInput } from "@/components/PhoneContactInput";
 
 import React, { useCallback, useEffect, useState } from "react";
+import { useConfirmAction } from "@/components/ui/useConfirmAction";
+import { makeClientIdempotencyKey } from "@/lib/idempotencyKey";
 import {
   Archive,
   CheckCircle2,
@@ -166,6 +168,8 @@ export function ProcurementTab({
   const [editingPoId, setEditingPoId] = useState<string | null>(null);
   const [editingBillId, setEditingBillId] = useState<string | null>(null);
   const [editingPaymentId, setEditingPaymentId] = useState<string | null>(null);
+  const [submittingAction, setSubmittingAction] = useState(false);
+  const { confirmAction, confirmDialog } = useConfirmAction("rtl");
   const [poDate, setPoDate] = useState(new Date().toISOString().slice(0, 10));
   const [billDate, setBillDate] = useState(new Date().toISOString().slice(0, 10));
   const [payDate, setPayDate] = useState(new Date().toISOString().slice(0, 10));
@@ -295,7 +299,10 @@ export function ProcurementTab({
       try {
         const res = await fetch("/api/system/lifecycle", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            "X-Idempotency-Key": makeClientIdempotencyKey(`vendor-archive-${v.id}`),
+          },
           body: JSON.stringify({ entityType: "Vendor", id: v.id, action: "ARCHIVE" }),
         });
         const data = await res.json();
@@ -315,7 +322,10 @@ export function ProcurementTab({
       try {
         const res = await fetch("/api/system/lifecycle", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            "X-Idempotency-Key": makeClientIdempotencyKey(`vendor-restore-${v.id}`),
+          },
           body: JSON.stringify({ entityType: "Vendor", id: v.id, action: "RESTORE" }),
         });
         const data = await res.json();
@@ -332,17 +342,22 @@ export function ProcurementTab({
 
   const handleDeleteVendor = useCallback(
     async (v: VendorItem, skipConfirm = false) => {
-      if (
-        !skipConfirm &&
-        !confirm(
-          `هل أنت متأكد من حذف المورد (${v.nameAr})؟ في حال وجود حركات أو فواتير مرتبطة سيتم أرشفته آلياً حفاظاً على التاريخ المالي.`
-        )
-      )
-        return;
+      if (!skipConfirm) {
+        const ok = await confirmAction({
+          title: "تأكيد حذف / أرشفة المورد",
+          description: `هل أنت متأكد من حذف المورد (${v.nameAr})؟ في حال وجود حركات أو فواتير مرتبطة سيتم أرشفته آلياً حفاظاً على التاريخ المالي.`,
+          confirmLabel: "حذف / أرشفة",
+          tone: "danger",
+        });
+        if (!ok) return;
+      }
       try {
         const res = await fetch("/api/system/lifecycle", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            "X-Idempotency-Key": makeClientIdempotencyKey(`vendor-del-${v.id}`),
+          },
           body: JSON.stringify({ entityType: "Vendor", id: v.id, action: "SAFE_DELETE" }),
         });
         const data = await res.json();
@@ -354,7 +369,7 @@ export function ProcurementTab({
         onToast(msg);
       }
     },
-    [loadAll, onToast]
+    [confirmAction, loadAll, onToast]
   );
 
   useEffect(() => {
@@ -433,16 +448,26 @@ export function ProcurementTab({
           )
       );
       if (isDuplicate) {
-        const proceed = window.confirm(
-          "⚠️ تنبيه بوجود أمر شراء مماثل:\nتم العثور على أمر شراء سابق لنفس المورد والمشروع بنفس الصنف والسعر.\n\nهل ترغب في المتابعة وتأكيد إصدار أمر الشراء؟"
-        );
+        const proceed = await confirmAction({
+          title: "تنبيه بوجود أمر شراء مماثل",
+          description: "تم العثور على أمر شراء سابق لنفس المورد والمشروع بنفس الصنف والسعر.\n\nهل ترغب في المتابعة وتأكيد إصدار أمر الشراء؟",
+          confirmLabel: "متابعة وإصدار",
+          tone: "warning",
+        });
         if (!proceed) return;
       }
     }
 
-    const res = await fetch("/api/procurement/pos", {
-      method: isEdit ? "PATCH" : "POST",
-      headers: { "Content-Type": "application/json" },
+    if (submittingAction) return;
+    setSubmittingAction(true);
+    let res: Response;
+    try {
+      res = await fetch("/api/procurement/pos", {
+        method: isEdit ? "PATCH" : "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Idempotency-Key": makeClientIdempotencyKey(isEdit ? `po-edit-${editingPoId}` : "po-create"),
+        },
       body: JSON.stringify({
         ...(isEdit ? { id: editingPoId } : {}),
         vendorId: poVendorId,
@@ -473,19 +498,32 @@ export function ProcurementTab({
     setDrawerKind(null);
     onToast(isEdit ? "✅ تم حفظ تعديلات أمر الشراء (PO)" : "✅ تم إصدار أمر الشراء (PO) بنجاح");
     await loadAll();
+    } finally {
+      setSubmittingAction(false);
+    }
   }
 
   async function handleReceiveGrn(po: PurchaseOrderItem) {
-    const res = await fetch("/api/procurement/pos", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        action: "CREATE_GRN",
-        purchaseOrderId: po.id,
-        receivedTotal: po.grandTotal,
-        warehouseNotes: `استلام مخزني مطابق لأمر الشراء ${po.poNumber}`,
-      }),
-    });
+    if (submittingAction) return;
+    setSubmittingAction(true);
+    let res: Response;
+    try {
+      res = await fetch("/api/procurement/pos", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Idempotency-Key": makeClientIdempotencyKey(`grn-${po.id}`),
+        },
+        body: JSON.stringify({
+          action: "CREATE_GRN",
+          purchaseOrderId: po.id,
+          receivedTotal: po.grandTotal,
+          warehouseNotes: `استلام مخزني مطابق لأمر الشراء ${po.poNumber}`,
+        }),
+      });
+    } finally {
+      setSubmittingAction(false);
+    }
     if (!res.ok) {
       onToast("تعذر تسجيل إشعار الاستلام المخزني");
       return;
@@ -512,16 +550,22 @@ export function ProcurementTab({
           Math.abs(Number(b.totalAmount) - numericAmt) < 0.01
       );
       if (isDuplicate) {
-        const proceed = window.confirm(
-          `⚠️ تنبيه بوجود فاتورة مورد مماثلة:\nتم العثور على فاتورة سابقة لنفس المورد والمشروع بنفس المبلغ (${numericAmt.toLocaleString()} ريال).\n\nهل ترغب في المتابعة وتأكيد إصدار الفاتورة؟`
-        );
+        const proceed = await confirmAction({
+          title: "تنبيه بوجود فاتورة مورد مماثلة",
+          description: `تم العثور على فاتورة سابقة لنفس المورد والمشروع بنفس المبلغ (${numericAmt.toLocaleString()} ريال).\n\nهل ترغب في المتابعة وتأكيد إصدار الفاتورة؟`,
+          confirmLabel: "متابعة وإصدار",
+          tone: "warning",
+        });
         if (!proceed) return;
       }
     }
 
     const res = await fetch("/api/procurement/bills", {
       method: isEdit ? "PATCH" : "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        "X-Idempotency-Key": makeClientIdempotencyKey(isEdit ? `bill-edit-${editingBillId}` : "bill-create"),
+      },
       body: JSON.stringify(
         isEdit
           ? {
@@ -585,16 +629,22 @@ export function ProcurementTab({
           (payBillId ? p.billId === payBillId : true)
       );
       if (isDuplicate) {
-        const proceed = window.confirm(
-          `⚠️ تنبيه بوجود سند صرف مماثل:\nتم العثور على سند صرف سابق لنفس المورد بنفس المبلغ (${amt.toLocaleString()} ريال).\n\nهل ترغب في المتابعة وتأكيد إصدار السند؟`
-        );
+        const proceed = await confirmAction({
+          title: "تنبيه بوجود سند صرف مماثل",
+          description: `تم العثور على سند صرف سابق لنفس المورد بنفس المبلغ (${amt.toLocaleString()} ريال).\n\nهل ترغب في المتابعة وتأكيد إصدار السند؟`,
+          confirmLabel: "متابعة وإصدار",
+          tone: "warning",
+        });
         if (!proceed) return;
       }
     }
 
     const res = await fetch("/api/procurement/payments", {
       method: isEdit ? "PATCH" : "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        "X-Idempotency-Key": makeClientIdempotencyKey(isEdit ? `pay-edit-${editingPaymentId}` : "pay-create"),
+      },
       body: JSON.stringify(
         isEdit
           ? {
@@ -668,16 +718,22 @@ export function ProcurementTab({
       return;
     }
     if (!skipConfirm) {
-      const confirmed = window.confirm(
-        `هل أنت متأكد من حذف فاتورة المورد (${bill.billNumber}) بمبلغ ${Number(bill.totalAmount).toLocaleString()} ${bill.currency}؟ سيتم إلغاء القيد المحاسبي المرتبط بها.`
-      );
+      const confirmed = await confirmAction({
+        title: "تأكيد حذف فاتورة المورد",
+        description: `هل أنت متأكد من حذف فاتورة المورد (${bill.billNumber}) بمبلغ ${Number(bill.totalAmount).toLocaleString()} ${bill.currency}؟ سيتم إلغاء القيد المحاسبي المرتبط بها.`,
+        confirmLabel: "حذف الفاتورة",
+        tone: "danger",
+      });
       if (!confirmed) return;
     }
 
     try {
       const res = await fetch(`/api/procurement/bills?id=${encodeURIComponent(bill.id)}`, {
         method: "DELETE",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "X-Idempotency-Key": makeClientIdempotencyKey(`bill-del-${bill.id}`),
+        },
         body: JSON.stringify({ id: bill.id, actor: actorPayload }),
       });
       const data = (await res.json()) as { error?: string; success?: boolean };
@@ -695,16 +751,22 @@ export function ProcurementTab({
 
   async function handleDeletePayment(payment: PaymentVoucherItem, skipConfirm = false) {
     if (!skipConfirm) {
-      const confirmed = window.confirm(
-        `هل أنت متأكد من حذف سند الصرف (${payment.voucherNumber}) بمبلغ ${Number(payment.amount).toLocaleString()} ${payment.currency}؟ سيتم إعادة رصيد الفاتورة المرتبطة وعكس القيد المحاسبي.`
-      );
+      const confirmed = await confirmAction({
+        title: "تأكيد حذف سند الصرف",
+        description: `هل أنت متأكد من حذف سند الصرف (${payment.voucherNumber}) بمبلغ ${Number(payment.amount).toLocaleString()} ${payment.currency}؟ سيتم إعادة رصيد الفاتورة المرتبطة وعكس القيد المحاسبي.`,
+        confirmLabel: "حذف السند",
+        tone: "danger",
+      });
       if (!confirmed) return;
     }
 
     try {
       const res = await fetch(`/api/procurement/payments?id=${encodeURIComponent(payment.id)}`, {
         method: "DELETE",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "X-Idempotency-Key": makeClientIdempotencyKey(`pay-del-${payment.id}`),
+        },
         body: JSON.stringify({ id: payment.id, actor: actorPayload }),
       });
       const data = (await res.json()) as { error?: string; success?: boolean };
@@ -2017,6 +2079,7 @@ export function ProcurementTab({
         }}
         onToast={onToast}
       />
+      {confirmDialog}
     </section>
   );
 }

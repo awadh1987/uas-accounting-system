@@ -137,7 +137,7 @@ function toDeviceRequestRecord(row: {
   };
 }
 
-/** SeatStore backed by Prisma `LicenseDeviceBinding` + `LicenseSeatDeviceRequest` (local SQLite, LAN server, or trading-ye.online). */
+/** SeatStore backed by Prisma `LicenseDeviceBinding` + `LicenseSeatDeviceRequest` (local SQLite, LAN server, or qat.world). */
 export function createPrismaSeatStore(db: Db = prisma, root: PrismaClient = prisma): SeatStore {
   return {
     async list(licenseId) {

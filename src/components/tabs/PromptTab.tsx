@@ -2,7 +2,7 @@
 
 import { masterAgentPromptText } from "@/lib/agentPrompt";
 
-export function PromptTab({ onToast }: { onToast: (msg: string) => void }) {
+export function PromptTab({ onToastAction }: { onToastAction: (msg: string) => void }) {
   if (process.env.NODE_ENV !== "development") {
     return (
       <section className="card-surface rounded-2xl p-6 text-center text-xs font-bold text-slate-500">
@@ -14,9 +14,9 @@ export function PromptTab({ onToast }: { onToast: (msg: string) => void }) {
   async function copyPrompt() {
     try {
       await navigator.clipboard.writeText(masterAgentPromptText);
-      onToast("تم نسخ أمر وكيل البرمجة إلى الحافظة");
+      onToastAction("تم نسخ أمر وكيل البرمجة إلى الحافظة");
     } catch {
-      onToast("يرجى النسخ يدوياً");
+      onToastAction("يرجى النسخ يدوياً");
     }
   }
 

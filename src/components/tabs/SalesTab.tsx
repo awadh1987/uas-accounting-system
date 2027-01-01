@@ -23,6 +23,8 @@ import { CostCenterSelector } from "@/components/CostCenterSelector";
 import { SaveDraftButton } from "@/components/SaveDraftButton";
 import { SelectWithOther } from "@/components/SelectWithOther";
 import { ActionOverflowMenu } from "@/components/ActionOverflowMenu";
+import { useConfirmAction } from "@/components/ui/useConfirmAction";
+import { makeClientIdempotencyKey } from "@/lib/idempotencyKey";
 import { TenantClientPortalAdminPanel } from "@/components/portal-admin/TenantClientPortalAdminPanel";
 import { UasDateInput } from "@/components/UasDateInput";
 import { PhoneContactInput } from "@/components/PhoneContactInput";
@@ -127,6 +129,8 @@ export function SalesTab({
   onRefreshState,
   onToast,
 }: SalesTabProps) {
+  const { confirmAction, confirmDialog } = useConfirmAction("rtl");
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [projectId, setProjectId] = useState(projects[0]?.id || "");
   const activeProj = projects.find((p) => p.id === projectId) || projects[0];
   const [harvest, setHarvest] = useState(activeProj?.harvests[0] || "");
@@ -370,6 +374,7 @@ export function SalesTab({
     const harv =
       activeProj?.harvests.includes(harvest) ? harvest : activeProj?.harvests[0] || "القطفة الأولى";
 
+    if (isSubmitting) return;
     // Non-blocking Duplicate Entry Warning (same party, project, and amount)
     if (!editingId) {
       const saleTotal = (Number(bundles) || 0) * (Number(price) || 0);
@@ -380,9 +385,12 @@ export function SalesTab({
           Math.abs(Number(s.total) - saleTotal) < 0.01
       );
       if (isDuplicate) {
-        const proceed = window.confirm(
-          `⚠️ تنبيه بوجود عملية مبيعات مماثلة:\nتم العثور على عملية سابقة مسجلة لنفس العميل (${customer.trim()}) في هذا المشروع بنفس المبلغ (${saleTotal.toLocaleString()} ريال).\n\nهل ترغب في المتابعة وتأكيد تسجيل العملية؟`
-        );
+        const proceed = await confirmAction({
+          title: "تنبيه بوجود عملية مبيعات مماثلة",
+          description: `تم العثور على عملية سابقة مسجلة لنفس العميل (${customer.trim()}) في هذا المشروع بنفس المبلغ (${saleTotal.toLocaleString()} ريال).\n\nهل ترغب في المتابعة وتأكيد تسجيل العملية؟`,
+          confirmLabel: "متابعة وتسجيل",
+          tone: "warning",
+        });
         if (!proceed) return;
       }
     }
@@ -417,10 +425,16 @@ export function SalesTab({
       allowNegativeStock: allowNegativeStock || undefined,
     };
 
-    const ok =
-      editingId && onEditSale
-        ? await onEditSale(editingId, payload)
-        : await onAddSale(payload);
+    setIsSubmitting(true);
+    let ok = false;
+    try {
+      ok =
+        editingId && onEditSale
+          ? await onEditSale(editingId, payload)
+          : await onAddSale(payload);
+    } finally {
+      setIsSubmitting(false);
+    }
 
     if (ok) {
       setEditingId(null);
@@ -709,7 +723,10 @@ export function SalesTab({
                         try {
                           const res = await fetch("/api/portal-admin/requests", {
                             method: "POST",
-                            headers: { "Content-Type": "application/json" },
+                            headers: {
+                              "Content-Type": "application/json",
+                              "X-Idempotency-Key": makeClientIdempotencyKey(`handover-${d.id}`),
+                            },
                             body: JSON.stringify({
                               requestId: d.payload.portalRequestId,
                               action: "HANDOVER",
@@ -1160,10 +1177,17 @@ export function SalesTab({
           />
           <button
             type="submit"
-            className="w-full py-2.5 rounded-xl accent-bg font-extrabold shadow-sm flex items-center justify-center gap-1.5"
+            disabled={isSubmitting}
+            className="w-full py-2.5 rounded-xl accent-bg font-extrabold shadow-sm flex items-center justify-center gap-1.5 disabled:opacity-60 disabled:cursor-not-allowed"
           >
             <Plus className="w-4 h-4" />
-            <span>{editingId ? "حفظ تعديلات عملية البيع" : "ترحيل عملية البيع وإصدار السند فوراً"}</span>
+            <span>
+              {isSubmitting
+                ? "جارٍ الحفظ..."
+                : editingId
+                  ? "حفظ تعديلات عملية البيع"
+                  : "ترحيل عملية البيع وإصدار السند فوراً"}
+            </span>
           </button>
         </form>
       </SlideOverDrawer>
@@ -1647,6 +1671,7 @@ export function SalesTab({
       </div>
         </>
       )}
+      {confirmDialog}
     </section>
   );
 }

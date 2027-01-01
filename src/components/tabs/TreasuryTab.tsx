@@ -1,6 +1,8 @@
 "use client";
 
 import React, { useState } from "react";
+import { useConfirmAction } from "@/components/ui/useConfirmAction";
+import { makeClientIdempotencyKey } from "@/lib/idempotencyKey";
 import {
   Archive,
   ArrowLeftRight,
@@ -219,6 +221,7 @@ export function TreasuryTab({
   const [txReference, setTxReference] = useState("");
   const [txNotes, setTxNotes] = useState("");
   const [submittingTransfer, setSubmittingTransfer] = useState(false);
+  const { confirmAction, confirmDialog } = useConfirmAction("rtl");
 
   // Reconciliation Drawer state
   const [reconcileDrawerOpen, setReconcileDrawerOpen] = useState(false);
@@ -423,18 +426,23 @@ export function TreasuryTab({
         ? "استعادة"
         : "حذف";
 
-    if (
-      !skipConfirm &&
-      action === "SAFE_DELETE" &&
-      !confirm(`هل أنت متأكد من حذف الحساب (${t.nameAr || t.name})؟ إذا كان مرتبطاً بحركات مالية فسيتم أرشفته بأمان لمنع اختلال القيود.`)
-    ) {
-      return;
+    if (!skipConfirm && action === "SAFE_DELETE") {
+      const ok = await confirmAction({
+        title: "تأكيد حذف / أرشفة الحساب",
+        description: `هل أنت متأكد من حذف الحساب (${t.nameAr || t.name})؟ إذا كان مرتبطاً بحركات مالية فسيتم أرشفته بأمان لمنع اختلال القيود.`,
+        confirmLabel: "حذف / أرشفة",
+        tone: "danger",
+      });
+      if (!ok) return;
     }
 
     try {
       const res = await fetch("/api/system/lifecycle", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "X-Idempotency-Key": makeClientIdempotencyKey(`treasury-${action.toLowerCase()}-${t.id}`),
+        },
         body: JSON.stringify({
           entityType: "TreasuryAccount",
           id: t.id,
@@ -468,7 +476,10 @@ export function TreasuryTab({
     try {
       const res = await fetch("/api/treasury/transfer", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "X-Idempotency-Key": makeClientIdempotencyKey("treasury-transfer"),
+        },
         body: JSON.stringify({
           fromTreasuryId: fromId,
           toTreasuryId: toId,
@@ -530,7 +541,10 @@ export function TreasuryTab({
     try {
       const res = await fetch("/api/treasury/reconcile", {
         method: "PATCH",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "X-Idempotency-Key": makeClientIdempotencyKey(`reconcile-toggle-${entry.journalEntryId}`),
+        },
         body: JSON.stringify({
           treasuryId: reconcileData.treasury.id,
           toggleEntryId: entry.journalEntryId,
@@ -555,7 +569,10 @@ export function TreasuryTab({
     try {
       const res = await fetch("/api/treasury/reconcile", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "X-Idempotency-Key": makeClientIdempotencyKey("reconcile-save"),
+        },
         body: JSON.stringify({
           treasuryId: reconcileData.treasury.id,
           statementBalance: Number(stmtBalance) || 0,
@@ -607,7 +624,10 @@ export function TreasuryTab({
 
       const res = await fetch("/api/treasury/batch-export", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "X-Idempotency-Key": makeClientIdempotencyKey("treasury-batch-export"),
+        },
         body: JSON.stringify({
           treasuryAccountId: reconcileData.treasury.id,
           treasuryName: reconcileData.treasury.nameAr,
@@ -665,7 +685,10 @@ export function TreasuryTab({
           const base64 = (event.target?.result as string).split(",")[1];
           const res = await fetch("/api/treasury/reconcile-import", {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: {
+              "Content-Type": "application/json",
+              "X-Idempotency-Key": makeClientIdempotencyKey("reconcile-import"),
+            },
             body: JSON.stringify({
               treasuryAccountId: reconcileData.treasury.id,
               base64File: base64,
@@ -2029,6 +2052,7 @@ export function TreasuryTab({
         }}
         onToast={onToast}
       />
+      {confirmDialog}
     </section>
   );
 }

@@ -345,7 +345,7 @@ export function LicenseActivationModal({
         }
         : payload;
 
-      // 1. Android APK online UASKEY-... flow: verify against Cloud/LAN server (defaults to https://trading-ye.online)
+      // 1. Android APK online UASKEY-... flow: verify against Cloud/LAN server (defaults to https://qat.world)
       //    and persist verified license + seat binding into localStorage immediately.
       if (onAndroid && normalizedPayload.activationKey) {
         const targetServer = resolveApiBaseUrl({ preferCloudFallback: true });

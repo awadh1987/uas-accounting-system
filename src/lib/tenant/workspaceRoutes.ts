@@ -30,7 +30,12 @@ export const WORKSPACE_ROUTE_SECTIONS: Record<string, WorkspaceRouteSection> = {
   expenses: { tab: "expenses", sector: "HARVEST" },
   workers: { tab: "workers", sector: "HARVEST" },
   system: { tab: "system", sector: "HARVEST" },
+  mobile: { tab: "mobile", sector: "HARVEST" },
   audit: { tab: "audit", sector: "HARVEST" },
+};
+
+export const WORKSPACE_SYSTEM_SUBSECTIONS: Record<string, WorkspaceRouteSection> = {
+  mobile: { tab: "mobile", sector: "HARVEST" },
 };
 
 export const WORKSPACE_SALES_SUBSECTIONS: Record<string, WorkspaceRouteSection> = {
@@ -50,6 +55,11 @@ export function resolveWorkspaceRouteSection(
     const sub = clean.slice("sales/".length);
     if (!sub || sub.includes("/")) return null;
     return WORKSPACE_SALES_SUBSECTIONS[sub] || null;
+  }
+  if (clean.startsWith("system/")) {
+    const sub = clean.slice("system/".length);
+    if (!sub || sub.includes("/")) return null;
+    return WORKSPACE_SYSTEM_SUBSECTIONS[sub] || null;
   }
   if (clean.includes("/")) return null;
   const matched = WORKSPACE_ROUTE_SECTIONS[clean];
@@ -94,6 +104,8 @@ export function resolveCanonicalWorkspacePath(params: {
       return "/workers";
     case "system":
       return "/system";
+    case "mobile":
+      return "/system/mobile";
     case "audit":
       return "/audit";
     case "dashboard":

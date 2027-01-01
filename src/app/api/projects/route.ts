@@ -191,7 +191,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
           },
         });
 
-        // Accounting-Core: Gen-6 project GL leaf + Cost Center
+        // Accounting-Core: dedicated project GL leaf + Cost Center
         await provisionEntityGen6AccountAndCostCenter(
           { entityType: "PROJECT", entityId: project.id, nameAr: name, nameEn },
           tx

@@ -1,6 +1,8 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { useConfirmAction } from "@/components/ui/useConfirmAction";
+import { makeClientIdempotencyKey } from "@/lib/idempotencyKey";
 import {
   Archive,
   Edit3,
@@ -225,6 +227,7 @@ export function CustomersTab({
   onRefreshState,
   onToast,
 }: CustomersTabProps) {
+  const { confirmAction, confirmDialog } = useConfirmAction("rtl");
   const [selectedCustomer, setSelectedCustomer] = useState("ALL");
   const [customers, setCustomers] = useState<CustomerMasterItem[]>([]);
   const [createOpen, setCreateOpen] = useState(false);
@@ -283,11 +286,22 @@ export function CustomersTab({
 
   const handleArchiveCustomer = useCallback(
     async (c: CustomerMasterItem, skipConfirm = false) => {
-      if (!skipConfirm && !confirm(`هل أنت متأكد من أرشفة العميل (${c.nameAr})؟`)) return;
+      if (!skipConfirm) {
+        const ok = await confirmAction({
+          title: "تأكيد أرشفة العميل",
+          description: `هل أنت متأكد من أرشفة العميل (${c.nameAr})؟`,
+          confirmLabel: "أرشفة",
+          tone: "warning",
+        });
+        if (!ok) return;
+      }
       try {
         const res = await fetch("/api/system/lifecycle", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            "X-Idempotency-Key": makeClientIdempotencyKey(`cust-archive-${c.id}`),
+          },
           body: JSON.stringify({ entityType: "Customer", id: c.id, action: "ARCHIVE" }),
         });
         const data = await res.json();
@@ -299,7 +313,7 @@ export function CustomersTab({
         onToast?.(msg);
       }
     },
-    [loadCustomers, onToast]
+    [confirmAction, loadCustomers, onToast]
   );
 
   const handleRestoreCustomer = useCallback(
@@ -307,7 +321,10 @@ export function CustomersTab({
       try {
         const res = await fetch("/api/system/lifecycle", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            "X-Idempotency-Key": makeClientIdempotencyKey(`cust-restore-${c.id}`),
+          },
           body: JSON.stringify({ entityType: "Customer", id: c.id, action: "RESTORE" }),
         });
         const data = await res.json();
@@ -324,17 +341,22 @@ export function CustomersTab({
 
   const handleDeleteCustomer = useCallback(
     async (c: CustomerMasterItem, skipConfirm = false) => {
-      if (
-        !skipConfirm &&
-        !confirm(
-          `هل أنت متأكد من حذف العميل (${c.nameAr})؟ في حال وجود حركات مرتبطة سيتم أرشفته آلياً حفاظاً على التاريخ المالي.`
-        )
-      )
-        return;
+      if (!skipConfirm) {
+        const ok = await confirmAction({
+          title: "تأكيد حذف / أرشفة العميل",
+          description: `هل أنت متأكد من حذف العميل (${c.nameAr})؟ في حال وجود حركات مرتبطة سيتم أرشفته آلياً حفاظاً على التاريخ المالي.`,
+          confirmLabel: "حذف / أرشفة",
+          tone: "danger",
+        });
+        if (!ok) return;
+      }
       try {
         const res = await fetch("/api/system/lifecycle", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            "X-Idempotency-Key": makeClientIdempotencyKey(`cust-del-${c.id}`),
+          },
           body: JSON.stringify({ entityType: "Customer", id: c.id, action: "SAFE_DELETE" }),
         });
         const data = await res.json();
@@ -346,7 +368,7 @@ export function CustomersTab({
         onToast?.(msg);
       }
     },
-    [loadCustomers, onToast]
+    [confirmAction, loadCustomers, onToast]
   );
 
   useEffect(() => {
@@ -395,7 +417,10 @@ export function CustomersTab({
     try {
       const res = await fetch("/api/sales/customers", {
         method: "PATCH",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "X-Idempotency-Key": makeClientIdempotencyKey(`cust-edit-${editingCustomer.id}`),
+        },
         body: JSON.stringify({
           id: editingCustomer.id,
           nameAr: editNameAr.trim(),
@@ -925,6 +950,7 @@ export function CustomersTab({
           </div>
         )}
       </div>
+      {confirmDialog}
     </section>
   );
 }

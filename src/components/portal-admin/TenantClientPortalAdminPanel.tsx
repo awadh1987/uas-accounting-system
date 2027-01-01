@@ -1,5 +1,7 @@
 "use client";
 
+import { useConfirmAction } from "@/components/ui/useConfirmAction";
+
 import { useCallback, useEffect, useState } from "react";
 import {
   Archive,
@@ -202,6 +204,7 @@ export function TenantClientPortalAdminPanel({
   onRefreshState,
   onToast,
 }: TenantClientPortalAdminPanelProps) {
+  const { confirmAction, confirmDialog } = useConfirmAction("rtl");
   const [section, setSection] = useState<
     | "registrations"
     | "requests"
@@ -414,13 +417,13 @@ export function TenantClientPortalAdminPanel({
   }
 
   async function handleStaffResetClientPassword(client: StaffClientAccount) {
-    if (
-      !confirm(
-        `هل تريد إعادة تعيين كلمة مرور العميل (${client.fullName})؟ سيتم إنهاء جلساته الحالية وإلزامه بتغيير كلمة المرور عند الدخول وتجهيز إشعار للمراجعة.`
-      )
-    ) {
-      return;
-    }
+    const ok = await confirmAction({
+      title: "إعادة تعيين كلمة مرور العميل",
+      description: `هل تريد إعادة تعيين كلمة مرور العميل (${client.fullName})؟ سيتم إنهاء جلساته الحالية وإلزامه بتغيير كلمة المرور عند الدخول وتجهيز إشعار للمراجعة.`,
+      confirmLabel: "إعادة التعيين",
+      tone: "warning",
+    });
+    if (!ok) return;
     setResetBusyClientId(client.id);
     try {
       const res = await fetch("/api/portal-admin/clients", {
@@ -2435,6 +2438,7 @@ export function TenantClientPortalAdminPanel({
           )}
         </div>
       )}
+      {confirmDialog}
     </div>
   );
 }

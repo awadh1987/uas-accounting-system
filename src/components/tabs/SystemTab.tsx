@@ -1,5 +1,7 @@
 "use client";
 
+import { useConfirmAction } from "@/components/ui/useConfirmAction";
+
 import React, { useEffect, useState } from "react";
 import dynamic from "next/dynamic";
 import { createPortal } from "react-dom";
@@ -487,6 +489,7 @@ export function SystemTab({
   const [newPassword, setNewPassword] = useState("");
   const [showArchivedUsers, setShowArchivedUsers] = useState(false);
   const [userLifecycleBusyId, setUserLifecycleBusyId] = useState<string | null>(null);
+  const { confirmAction, confirmDialog } = useConfirmAction("rtl");
 
   async function handleArchiveOrRestoreUser(user: UasUser, action: "archive" | "restore") {
     if (user.id === currentUser.id) return;
@@ -498,7 +501,13 @@ export function SystemTab({
         : isAr
           ? `هل تريد استعادة المستخدم المؤرشف "${user.name}" وتفعيل حسابه؟`
           : `Restore archived user "${user.name}"?`;
-    if (typeof window !== "undefined" && !window.confirm(confirmText)) return;
+    const ok = await confirmAction({
+      title: isAr ? "تأكيد إجراء المستخدم" : "Confirm User Action",
+      description: confirmText,
+      confirmLabel: isAr ? "تأكيد" : "Confirm",
+      tone: "warning",
+    });
+    if (!ok) return;
 
     setUserLifecycleBusyId(user.id);
     try {
@@ -546,7 +555,13 @@ export function SystemTab({
     const confirmText = isAr
       ? `هل تريد حذف المستخدم "${user.name}"؟\nسيتم الحذف النهائي إذا لم توجد سجلات محاسبية أو تدقيقية مرتبطة به، أو أرشفته تلقائياً مع تحرير مقعد الترخيص إذا وُجدت سجلات مرتبطة.`
       : `Delete user "${user.name}"? Users with no linked records are permanently deleted; users with accounting/audit records are automatically archived and their license seat is released.`;
-    if (typeof window !== "undefined" && !window.confirm(confirmText)) return;
+    const ok = await confirmAction({
+      title: isAr ? "تأكيد حذف / أرشفة المستخدم" : "Delete / Archive User",
+      description: confirmText,
+      confirmLabel: isAr ? "حذف / أرشفة" : "Delete / Archive",
+      tone: "danger",
+    });
+    if (!ok) return;
 
     const activeTenantId = getStoredTenantId() || (currentUser as { tenantId?: string })?.tenantId || "default";
     setUserLifecycleBusyId(user.id);
@@ -1100,14 +1115,15 @@ export function SystemTab({
 
   async function handleDeleteSnapshot(filename: string) {
     if (readOnly) return;
-    if (typeof window !== "undefined") {
-      const ok = window.confirm(
-        isAr
-          ? `هل تريد حذف النسخة الاحتياطية "${filename}" نهائياً؟`
-          : `Permanently delete snapshot "${filename}"?`
-      );
-      if (!ok) return;
-    }
+    const ok = await confirmAction({
+      title: isAr ? "تأكيد حذف النسخة الاحتياطية" : "Delete Snapshot",
+      description: isAr
+        ? `هل تريد حذف النسخة الاحتياطية "${filename}" نهائياً؟`
+        : `Permanently delete snapshot "${filename}"?`,
+      confirmLabel: isAr ? "حذف نهائي" : "Delete",
+      tone: "danger",
+    });
+    if (!ok) return;
     setDeletingBackupName(filename);
     try {
       const res = await safeFetchJson<{ ok?: boolean; error?: string }>(
@@ -4364,6 +4380,7 @@ export function SystemTab({
           </div>,
           document.body
         )}
+      {confirmDialog}
     </section>
   );
 }

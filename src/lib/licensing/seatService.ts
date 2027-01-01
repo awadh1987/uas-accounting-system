@@ -12,7 +12,7 @@
  *
  * It is storage-agnostic (SeatStore) so the exact same rules run in:
  *   - local / LAN SQLite  (Prisma `LicenseDeviceBinding`)      → prismaSeatStore.ts
- *   - the trading-ye.online cloud authority (`/api/licensing/verify-key`) → prismaSeatStore.ts
+ *   - the qat.world cloud authority (`/api/licensing/verify-key`) → prismaSeatStore.ts
  *   - the Capacitor Android app when offline (localStorage)     → seatClient.ts
  *   - unit tests (in-memory)                                    → MemorySeatStore below
  *

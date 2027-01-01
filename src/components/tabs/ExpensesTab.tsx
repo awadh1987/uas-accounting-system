@@ -104,6 +104,7 @@ export function ExpensesTab({
   const [filterCat, setFilterCat] = useState("ALL");
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   const meta = CATEGORY_META[category] || CATEGORY_META["أخرى"];
   const previewTotal = computeOperatingExpenseTotal(Number(qty), Number(unitPrice));
@@ -152,6 +153,7 @@ export function ExpensesTab({
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (isSubmitting) return;
     const pid = activeProj?.id || projectId;
     const harv =
       activeProj?.harvests.includes(harvest) ? harvest : activeProj?.harvests[0] || "القطفة الأولى";
@@ -169,10 +171,16 @@ export function ExpensesTab({
       expenseAccountCode: expenseAccountCode || undefined,
       customAccount: expenseCustomAccount || undefined,
     };
-    const ok =
-      editingId && onEditExpense
-        ? await onEditExpense(editingId, payload)
-        : await onAddExpense(payload);
+    setIsSubmitting(true);
+    let ok = false;
+    try {
+      ok =
+        editingId && onEditExpense
+          ? await onEditExpense(editingId, payload)
+          : await onAddExpense(payload);
+    } finally {
+      setIsSubmitting(false);
+    }
     if (ok) {
       setEditingId(null);
       setSubType("");
@@ -352,8 +360,16 @@ export function ExpensesTab({
               />
             </div>
           </div>
-          <button type="submit" className="w-full py-2.5 rounded-xl accent-bg font-bold shadow-sm">
-            {editingId ? "حفظ تعديلات المصروف التشغيلي" : "+ إضافة المصروف التشغيلي"}
+          <button
+            type="submit"
+            disabled={isSubmitting}
+            className="w-full py-2.5 rounded-xl accent-bg font-bold shadow-sm disabled:opacity-60 disabled:cursor-not-allowed"
+          >
+            {isSubmitting
+              ? "جارٍ الحفظ..."
+              : editingId
+                ? "حفظ تعديلات المصروف التشغيلي"
+                : "+ إضافة المصروف التشغيلي"}
           </button>
         </form>
       </SlideOverDrawer>

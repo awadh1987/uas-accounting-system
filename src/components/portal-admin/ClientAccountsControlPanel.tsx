@@ -1,5 +1,7 @@
 "use client";
 
+import { useConfirmAction } from "@/components/ui/useConfirmAction";
+
 import { useCallback, useEffect, useState } from "react";
 import {
   SECTOR_MODE_LABEL_AR,
@@ -40,6 +42,7 @@ const STATUS_FILTERS = ["ALL", "ACTIVE", "SUSPENDED", "ARCHIVED", "PENDING_APPRO
 
 /** Tenant-side Sector Access Control Panel + full client account management (إدارة حسابات العملاء). */
 export function ClientAccountsControlPanel({ onToast, signature }: Props) {
+  const { confirmAction, promptAction, confirmDialog } = useConfirmAction("rtl");
   const [defaultMode, setDefaultMode] = useState<SectorMode>("BOTH");
   const [allowPref, setAllowPref] = useState(false);
   const [clients, setClients] = useState<ManagedClient[]>([]);
@@ -114,7 +117,13 @@ export function ClientAccountsControlPanel({ onToast, signature }: Props) {
   }
 
   async function resetPassword(c: ManagedClient) {
-    if (!confirm(`إعادة تعيين كلمة مرور (${c.fullName})؟ سيُطلب منه تغييرها عند الدخول وتُنهى جلساته.`)) return;
+    const ok = await confirmAction({
+      title: "إعادة تعيين كلمة المرور",
+      description: `إعادة تعيين كلمة مرور (${c.fullName})؟ سيُطلب منه تغييرها عند الدخول وتُنهى جلساته.`,
+      confirmLabel: "إعادة التعيين",
+      tone: "warning",
+    });
+    if (!ok) return;
     const data = (await post({ clientAccountId: c.id, action: "RESET_PASSWORD" })) as
       | { temporaryPassword?: string }
       | null;
@@ -367,8 +376,15 @@ export function ClientAccountsControlPanel({ onToast, signature }: Props) {
                         <button
                           type="button"
                           disabled={busy}
-                          onClick={() => {
-                            const v = prompt("الحد الائتماني الجديد", String(c.creditLimit || 0));
+                          onClick={async () => {
+                            const v = await promptAction({
+                              title: "تعديل الحد الائتماني",
+                              description: `أدخل الحد الائتماني الجديد للحساب (${c.fullName})`,
+                              label: "الحد الائتماني الجديد",
+                              defaultValue: String(c.creditLimit || 0),
+                              inputType: "number",
+                              confirmLabel: "حفظ",
+                            });
                             if (v !== null) void post({ clientAccountId: c.id, action: "SET_CREDIT_LIMIT", creditLimit: Number(v) });
                           }}
                           className="px-2 py-1 rounded-lg border border-slate-400 font-bold"
@@ -390,6 +406,7 @@ export function ClientAccountsControlPanel({ onToast, signature }: Props) {
           </table>
         </div>
       </section>
+      {confirmDialog}
     </div>
   );
 }

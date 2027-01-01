@@ -5,7 +5,7 @@
  * bundled directly into Next.js client components and the static Capacitor Android APK (`out/`).
  *
  * Shares the exact same `enforceActivationPolicy`, `evaluateCompanyLock`, `checkProfileUpdateAgainstLock`,
- * `bindSeat`, and `releaseSeat` functions used by local SQLite and `https://trading-ye.online`.
+ * `bindSeat`, and `releaseSeat` functions used by local SQLite and `https://qat.world`.
  */
 import {
   canonicalizeLicensePayload,

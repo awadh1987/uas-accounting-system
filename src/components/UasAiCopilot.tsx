@@ -1,5 +1,7 @@
 "use client";
 
+import { useConfirmAction } from "@/components/ui/useConfirmAction";
+
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   AlertTriangle,
@@ -409,6 +411,7 @@ export function UasAiCopilot({
   onApplyState,
   onToast,
 }: UasAiCopilotProps) {
+  const { confirmAction, confirmDialog } = useConfirmAction("rtl");
   const copilotHydrated = useSyncExternalStore(
     copilotNoopSubscribe,
     getHydratedClientSnapshot,
@@ -1825,14 +1828,15 @@ export function UasAiCopilot({
   };
 
   const handleResetLearnedDialect = async () => {
-    if (typeof window !== "undefined") {
-      const ok = window.confirm(
-        isAr
-          ? "هل تريد مسح مفردات وتفضيلات اللهجة المكتسبة لهذا المستخدم وإعادتها للوضع الافتراضي؟ (لن تتأثر قواعد المنشأة المحاسبية)"
-          : "Reset all learned dialect phrases for this user back to default? (Tenant accounting rules remain intact.)"
-      );
-      if (!ok) return;
-    }
+    const ok = await confirmAction({
+      title: isAr ? "تأكيد إعادة ضبط اللهجة" : "Reset Learned Dialect",
+      description: isAr
+        ? "هل تريد مسح مفردات وتفضيلات اللهجة المكتسبة لهذا المستخدم وإعادتها للوضع الافتراضي؟ (لن تتأثر قواعد المنشأة المحاسبية)"
+        : "Reset all learned dialect phrases for this user back to default? (Tenant accounting rules remain intact.)",
+      confirmLabel: isAr ? "إعادة الضبط" : "Reset",
+      tone: "warning",
+    });
+    if (!ok) return;
 
     setMemoryBusy(true);
     try {
@@ -5356,6 +5360,7 @@ export function UasAiCopilot({
           )}
         </div>
       )}
+      {confirmDialog}
     </div>
   );
 }
