@@ -26,9 +26,22 @@ services:
         condition: service_healthy
     environment:
       DATABASE_URL: "postgresql://${POSTGRES_USER:-uas}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@postgres:5432/${POSTGRES_DB:-uas_accounting}?schema=public"
+      DIRECT_URL: "postgresql://${POSTGRES_USER:-uas}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@postgres:5432/${POSTGRES_DB:-uas_accounting}?schema=public"
+      SESSION_SECRET: ${SESSION_SECRET:?SESSION_SECRET must be set}
+      UAS_SESSION_SECRET: ${UAS_SESSION_SECRET:-${SESSION_SECRET:?SESSION_SECRET must be set}}
+      TENANT_DB_ENCRYPTION_KEY: ${TENANT_DB_ENCRYPTION_KEY:?TENANT_DB_ENCRYPTION_KEY must be set}
+      UAS_BACKUP_ENCRYPTION_KEY: ${UAS_BACKUP_ENCRYPTION_KEY:?UAS_BACKUP_ENCRYPTION_KEY must be set}
+      UAS_BACKUP_OFFSITE_HOOK: ${UAS_BACKUP_OFFSITE_HOOK:-}
+      UAS_RCLONE_REMOTE: ${UAS_RCLONE_REMOTE:-}
+      UAS_OFFSITE_RSYNC_TARGET: ${UAS_OFFSITE_RSYNC_TARGET:-}
       NEXT_PUBLIC_APP_NAME: "النظام المحاسبي الموحد (UAS)"
+    volumes:
+      - uas_backups_data:/app/backups
+      - uas_uploads_data:/app/data
     ports:
       - "127.0.0.1:3000:3000"
 
 volumes:
   uas_pg_data:
+  uas_backups_data:
+  uas_uploads_data:

@@ -142,31 +142,92 @@ export const FULL_SCHEMA_TABLE_ORDER = [
 ] as const;
 
 /**
- * QAT-HIGH-030: AES-256-GCM backup encryption/decryption helpers (used when UAS_BACKUP_ENCRYPTION_KEY is set).
+ * Resolves backup encryption key with strict precedence:
+ * 1. UAS_BACKUP_ENCRYPTION_KEY
+ * 2. UAS_BACKUP_PASSPHRASE
+ * 3. UAS_MASTER_KEY
+ * 4. Domain-separated TENANT_DB_ENCRYPTION_KEY
  */
-export function encryptBackupBufferIfConfigured(buf: Buffer): { buffer: Buffer; encrypted: boolean; sha256: string } {
+export function resolveBackupEncryptionKey(): {
+  key: Buffer | null;
+  source:
+    | "UAS_BACKUP_ENCRYPTION_KEY"
+    | "UAS_BACKUP_PASSPHRASE"
+    | "UAS_MASTER_KEY"
+    | "TENANT_DB_ENCRYPTION_KEY"
+    | null;
+} {
+  const candidates: Array<{
+    envName:
+      | "UAS_BACKUP_ENCRYPTION_KEY"
+      | "UAS_BACKUP_PASSPHRASE"
+      | "UAS_MASTER_KEY"
+      | "TENANT_DB_ENCRYPTION_KEY";
+    domainPrefix?: string;
+  }> = [
+    { envName: "UAS_BACKUP_ENCRYPTION_KEY" },
+    { envName: "UAS_BACKUP_PASSPHRASE" },
+    { envName: "UAS_MASTER_KEY" },
+    { envName: "TENANT_DB_ENCRYPTION_KEY", domainPrefix: "uas-backup-key-v1:" },
+  ];
+  for (const c of candidates) {
+    const raw = (process.env[c.envName] || "").trim();
+    if (raw.length > 0) {
+      const material = c.domainPrefix ? `${c.domainPrefix}${raw}` : raw;
+      return {
+        key: crypto.createHash("sha256").update(material, "utf8").digest(),
+        source: c.envName,
+      };
+    }
+  }
+  return { key: null, source: null };
+}
+
+/**
+ * QAT-HIGH-030 / Phase 4: Fail-closed AES-256-GCM backup encryption/decryption helpers.
+ * Fails closed in production / cloud mode when no encryption key is configured unless
+ * `ALLOW_UNENCRYPTED_BACKUPS=1` is explicitly set in non-production environments.
+ */
+export function encryptBackupBufferIfConfigured(
+  buf: Buffer
+): { buffer: Buffer; encrypted: boolean; source: string | null; sha256: string } {
   const sha256 = crypto.createHash("sha256").update(buf).digest("hex");
-  const rawKey = (process.env.UAS_BACKUP_ENCRYPTION_KEY || "").trim();
-  if (!rawKey) return { buffer: buf, encrypted: false, sha256 };
-  const key = crypto.createHash("sha256").update(rawKey).digest();
+  const { key, source } = resolveBackupEncryptionKey();
+  if (!key) {
+    const isProdOrCloud =
+      process.env.NODE_ENV === "production" || process.env.UAS_BUILD_TARGET === "cloud";
+    const allowUnencrypted = process.env.ALLOW_UNENCRYPTED_BACKUPS === "1";
+    if (isProdOrCloud && !allowUnencrypted) {
+      throw new Error(
+        "BACKUP_ENCRYPTION_KEY_REQUIRED: Refusing to write unencrypted backup in production/cloud mode. Set UAS_BACKUP_ENCRYPTION_KEY (or UAS_BACKUP_PASSPHRASE / UAS_MASTER_KEY / TENANT_DB_ENCRYPTION_KEY)."
+      );
+    }
+    return { buffer: buf, encrypted: false, source: null, sha256 };
+  }
   const iv = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv("aes-256-gcm", key, iv);
   const ct = Buffer.concat([cipher.update(buf), cipher.final()]);
   const tag = cipher.getAuthTag();
   const header = Buffer.from("UASE1", "ascii");
-  return { buffer: Buffer.concat([header, iv, tag, ct]), encrypted: true, sha256 };
+  return { buffer: Buffer.concat([header, iv, tag, ct]), encrypted: true, source, sha256 };
 }
 
 export function decryptBackupBufferIfEncrypted(buf: Buffer): Buffer {
-  if (buf.length < 33 || buf.subarray(0, 5).toString("ascii") !== "UASE1") return buf;
-  const rawKey = (process.env.UAS_BACKUP_ENCRYPTION_KEY || "").trim();
-  if (!rawKey) {
-    throw new Error("BACKUP_ENCRYPTION_KEY_REQUIRED: Backup is AES-256-GCM encrypted but UAS_BACKUP_ENCRYPTION_KEY is not set.");
+  const ENC_STR_PREFIX = "UASBAK_ENC_V1:";
+  let payload = buf;
+  if (buf.length > ENC_STR_PREFIX.length && buf.subarray(0, ENC_STR_PREFIX.length).toString("ascii") === ENC_STR_PREFIX) {
+    payload = Buffer.from(buf.subarray(ENC_STR_PREFIX.length).toString("ascii").trim(), "base64");
   }
-  const key = crypto.createHash("sha256").update(rawKey).digest();
-  const iv = buf.subarray(5, 17);
-  const tag = buf.subarray(17, 33);
-  const ct = buf.subarray(33);
+  if (payload.length < 33 || payload.subarray(0, 5).toString("ascii") !== "UASE1") return buf;
+  const { key } = resolveBackupEncryptionKey();
+  if (!key) {
+    throw new Error(
+      "BACKUP_ENCRYPTION_KEY_REQUIRED: Backup is AES-256-GCM encrypted but no backup encryption key is configured."
+    );
+  }
+  const iv = payload.subarray(5, 17);
+  const tag = payload.subarray(17, 33);
+  const ct = payload.subarray(33);
   const decipher = crypto.createDecipheriv("aes-256-gcm", key, iv);
   decipher.setAuthTag(tag);
   return Buffer.concat([decipher.update(ct), decipher.final()]);
@@ -1287,8 +1348,12 @@ export async function saveBackupEnvelopeToTenantDir(
   const tenantDir = getTenantBackupsDirectory(tenantId ?? getActiveTenantId());
   const fullPath = path.join(tenantDir, safeName);
   const tmpPath = `${fullPath}.${Date.now()}.tmp`;
-  fs.writeFileSync(tmpPath, JSON.stringify(envelope, null, 2), "utf8");
+  const rawBuf = Buffer.from(JSON.stringify(envelope, null, 2), "utf8");
+  const { buffer: outBuf } = encryptBackupBufferIfConfigured(rawBuf);
+  fs.writeFileSync(tmpPath, outBuf, { mode: 0o600 });
+  fs.chmodSync(tmpPath, 0o600);
   fs.renameSync(tmpPath, fullPath);
+  fs.chmodSync(fullPath, 0o600);
   return fullPath;
 }
 

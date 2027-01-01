@@ -46,10 +46,10 @@ jobs:
         run: npx prisma generate
 
       - name: Typecheck
-        run: ./node_modules/.bin/tsc --noEmit --incremental false
+        run: npm run typecheck
 
-      - name: Lint src/
-        run: ./node_modules/.bin/eslint -f stylish src/
+      - name: Lint src/ (zero warnings)
+        run: npx eslint --max-warnings=0 -f stylish src/
 
       - name: Run zero-DB unit tests
         run: |
