@@ -1951,8 +1951,8 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
         where: {
           customerId: customer.id,
           balanceDue: { gt: 0 },
-          status: { not: "VOIDED" },
-          documentStatus: { not: "VOIDED" },
+          status: { notIn: ["DRAFT", "VOIDED"] },
+          documentStatus: { notIn: ["DRAFT", "VOIDED"] },
           invoiceType: { not: "CREDIT_NOTE" },
         },
         select: { balanceDue: true, exchangeRate: true },
@@ -5033,7 +5033,7 @@ export async function updateSaleTransactionAtomic(input: {
 
       if (existing.journalEntryId) {
         const linkedInvoices = await tx.salesInvoice.findMany({
-          where: { journalEntryId: existing.journalEntryId, status: { not: "VOIDED" } },
+          where: { journalEntryId: existing.journalEntryId, status: { notIn: ["DRAFT", "VOIDED"] } },
           select: { id: true },
         });
         const linkedInvIds = linkedInvoices.map((i) => i.id);

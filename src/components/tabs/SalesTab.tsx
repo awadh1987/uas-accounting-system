@@ -27,6 +27,7 @@ import { useConfirmAction } from "@/components/ui/useConfirmAction";
 import { makeClientIdempotencyKey } from "@/lib/idempotencyKey";
 import { TenantClientPortalAdminPanel } from "@/components/portal-admin/TenantClientPortalAdminPanel";
 import { DirectSalesInvoiceComposer } from "@/components/sales/DirectSalesInvoiceComposer";
+import { WalkInGateQueuePanel } from "@/components/sales/WalkInGateQueuePanel";
 import { UasDateInput } from "@/components/UasDateInput";
 import { PhoneContactInput } from "@/components/PhoneContactInput";
 import {
@@ -174,7 +175,7 @@ export function SalesTab({
       : selectedGradePreset;
 
   const [costCenterId, setCostCenterId] = useState("");
-  const [salesSubView, setSalesSubView] = useState<"sales" | "composer" | "portal">("sales");
+  const [salesSubView, setSalesSubView] = useState<"sales" | "composer" | "gate" | "portal">("sales");
 
   // Filters
   const [filterProject, setFilterProject] = useState("ALL");
@@ -523,16 +524,16 @@ export function SalesTab({
           )}
           <button
             type="button"
-            data-testid="sales-subview-portal"
-            onClick={() => setSalesSubView("portal")}
+            data-testid="sales-subview-gate"
+            onClick={() => setSalesSubView("gate")}
             className={`px-3.5 py-2 rounded-xl transition inline-flex items-center gap-1.5 ${
-              salesSubView === "portal"
+              salesSubView === "gate"
                 ? "accent-bg shadow-sm"
                 : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
             }`}
           >
             <Users className="w-3.5 h-3.5" />
-            <span>بوابة العملاء والتحكم والأسعار</span>
+            <span>بوابة العملاء الحضورية (Gate Queue)</span>
           </button>
         </div>
         {onOpenClientPortalAdmin && salesSubView === "portal" && (
@@ -556,6 +557,18 @@ export function SalesTab({
           enterpriseProfile={enterpriseProfile}
           readOnly={readOnly}
           canEditDate={canEditDate}
+          onRefreshState={onRefreshState}
+          onToast={onToast}
+        />
+      ) : salesSubView === "gate" ? (
+        <WalkInGateQueuePanel
+          treasuryAccounts={treasuryAccounts}
+          readOnly={readOnly}
+          onOpenComposer={() => {
+            setEditingId(null);
+            setSalesSubView("composer");
+          }}
+          onOpenPortalAdmin={() => setSalesSubView("portal")}
           onRefreshState={onRefreshState}
           onToast={onToast}
         />

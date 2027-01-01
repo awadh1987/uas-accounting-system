@@ -246,6 +246,18 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         },
       });
 
+      const draftIdToClose = body.draftId ? String(body.draftId).trim() : null;
+      if (draftIdToClose) {
+        const existingDraft = await tx.salesInvoice.findFirst({
+          where: { id: draftIdToClose, status: "DRAFT" },
+          select: { id: true },
+        });
+        if (existingDraft) {
+          await tx.salesInvoiceItem.deleteMany({ where: { invoiceId: existingDraft.id } });
+          await tx.salesInvoice.delete({ where: { id: existingDraft.id } });
+        }
+      }
+
       if (stockGuard.overridden) {
         await appendAuditLogTx(tx, {
           ...actor,
